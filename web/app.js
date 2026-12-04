@@ -1,0 +1,1648 @@
+(function () {
+  'use strict';
+  var cfg = window.APP_CONFIG || {};
+  var THEME_KEY = 'olora.theme';
+  function applyTheme() {
+    var t = localStorage.getItem(THEME_KEY) || 'system';
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+    else document.documentElement.removeAttribute('data-theme');
+    if (localStorage.getItem('olora.motion') === 'reduce') document.documentElement.setAttribute('data-motion', 'reduce'); else document.documentElement.removeAttribute('data-motion');
+  }
+  var KEY = 'wcim.session';
+  var root = document.getElementById('app');
+  var state = { draft: {}, mode: 'login', error: '', pending: Object.create(null), intro: null, list: null, loading: false, search: null, compose: null,
+    tab: 'home', sub: null, conns: null, connFilter: 'all', connOpen: null, profile: null, blocks: null, load: {}, loadVersion: Object.create(null), found: null, unameCheck: null, unameVersion: 0,
+    data: Object.create(null), checks: Object.create(null), owner: null, results: null,
+    policy: null, consentManage: false, inbox: null, fresh: Object.create(null), allUpdates: false,
+    changed: Object.create(null) }; // resources changed by an action and not yet reloaded: never saved to the device
+  // Everything that belongs to one signed-in person. Wiped whenever the session's user changes (sign-out, expiry, another account).
+  var marking = null; // the newest notification a "mark as read" is in flight for
+  var resetHooks = [], afterRender = []; // afterRender runs right after the screen is redrawn, before scroll and focus are restored
+  function wipe() {
+    state.intro = state.list = state.search = state.compose = state.found = state.unameCheck = state.results = state.sub = null;
+    state.conns = state.profile = state.blocks = null; state.load = {}; state.data = Object.create(null); state.draft = {}; state.checks = Object.create(null);
+    csrfSet(''); state.pending = Object.create(null); state.connFilter = 'all'; state.changed = Object.create(null); forget();
+    state.policy = state.inbox = null; state.consentManage = state.allUpdates = state.checkAccount = false; state.moderation = null; state.fresh = Object.create(null); marking = null;
+    stopTelegram(); state.setupInfo = null; state.secSent = null; try { localStorage.removeItem('olora.setupOk'); } catch (e) { /* ignore */ }
+    state.step = null; state.country = null; state.setupView = null; state.inboxFilter = null; state.orbMin = false; state.orbMode = 'all'; state.moreOpen = false;
+    Object.keys(state.loadVersion).forEach(function (k) { state.loadVersion[k] += 1; }); // late answers for the previous person are ignored
+    resetHooks.forEach(function (f) { f(); });
+  }
+
+  function load(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+  // ---- saved data: the last answers for this person, kept on this device so the next launch shows them at once ----
+  var CACHE = 'olora.cache', CACHE_MS = 24 * 60 * 60 * 1000;
+  var FIELD = { profile: 'profile', conns: 'conns', intros: 'list', inbox: 'inbox', blocks: 'blocks', policy: 'policy' };
+  var KEPT = ['profile', 'conns']; // only these two are written to the device; introduction messages and updates are never stored here
+  function forget() { try { localStorage.removeItem(CACHE); } catch (e) { /* storage unavailable */ } }
+  function hydrate(userId) {
+    var c = load(CACHE); if (!c) return;
+    var s = load(KEY), over = !!(s && s.expiresAt && new Date(s.expiresAt).getTime() <= Date.now()); // an expired sign-in shows nothing saved
+    if (over || c.userId !== userId || !c.data || !(Date.now() - c.at < CACHE_MS)) { forget(); return; }
+    KEPT.forEach(function (k) { if (c.data[k]) state[FIELD[k]] = c.data[k]; });
+  }
+  /** Called only after the server has answered. Anything an action has just changed stays out until it is loaded again. */
+  function persist() {
+    var s = load(KEY); if (!s || !s.userId || s.userId !== state.owner) return;
+    var data = {}; KEPT.forEach(function (k) { if (!state.changed[k] && state[FIELD[k]]) data[k] = state[FIELD[k]]; });
+    save(CACHE, { userId: s.userId, at: Date.now(), data: data });
+  }
+  function held(k) { return FIELD[k] ? !!state[FIELD[k]] : state.data[k] !== undefined; }
+
+  // ---- haptics ----
+  // The Android app plays the phone's own predefined effects (OloraTouch). An app installed before that existed uses the
+  // Capacitor effects; a browser that can vibrate gets a very short pulse. The phone's own touch settings are respected.
+  var PULSE = { tick: 8, detent: 4, grab: 6, threshold: 14, thresholdOff: 6, select: 12, toggleOn: 12, toggleOff: 8, impact: 18, success: [10, 60, 14], warning: [24, 60, 24] };
+  function haptic(kind) {
+    try {
+      var c = cap(), own = c && c.OloraTouch, h = c && c.Haptics, p;
+      if (own) p = own.play({ kind: kind });
+      else if (h) {
+        if (kind === 'detent' || kind === 'thresholdOff') return; // the older effects are too long to repeat while moving: none is better than a buzz
+        p = kind === 'success' || kind === 'warning' ? h.notification({ type: kind.toUpperCase() }) : h.impact({ style: kind === 'impact' ? 'MEDIUM' : 'LIGHT' });
+      } else if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate(PULSE[kind] || PULSE.tick);
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) { /* no haptics on this device */ }
+  }
+  /** A question before something that cannot easily be undone. `yes` runs only if the person presses the button named `action`. */
+  var closeSheet = null;
+  function sure(question, action, yes) {
+    if (closeSheet) closeSheet();
+    var owner = state.owner, opener = document.activeElement;
+    // The screen may be redrawn while the question is open, so remember the button by what it does, not only as an element.
+    var again = opener && opener.getAttribute && opener.getAttribute('data-do') ? ['data-do', 'data-id', 'data-k', 'data-arg'].map(function (a) {
+      var v = opener.getAttribute(a); return v === null ? '' : '[' + a + '="' + String(v).replace(/["\\]/g, '') + '"]'; }).join('') : '';
+    var d = document.createElement('dialog'); d.className = 'sheet'; d.setAttribute('aria-labelledby', 'sheetQ');
+    d.innerHTML = '<p id="sheetQ">' + esc(question) + '</p><button type="button" class="danger" data-sheet="yes">' + esc(action) + '</button><button type="button" class="sec" data-sheet="no">Cancel</button>';
+    function close() {
+      if (closeSheet !== close) return;
+      closeSheet = null; if (d.open) d.close(); d.remove();
+      var back = opener && opener.isConnected ? opener : again ? root.querySelector(again) : null;
+      if (back && back.focus) back.focus({ preventScroll: true });
+      syncBack();
+    }
+    d.addEventListener('cancel', function (e) { e.preventDefault(); close(); });
+    d.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-sheet]');
+      if (!b) { var r = d.getBoundingClientRect(); if (e.target === d && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right)) close(); return; } // a tap outside
+      var go_ = b.getAttribute('data-sheet') === 'yes'; close();
+      if (go_ && state.owner === owner) yes();
+    });
+    document.body.appendChild(d); closeSheet = close; haptic('impact');
+    d.showModal(); d.querySelector('[data-sheet=no]').focus();
+    syncBack();
+  }
+
+  // ---- Back: Android's button and the browser's move within Olora before they leave it ----
+  /** How many steps "Back" can take from what is on screen now. */
+  function depth() {
+    if (state.owner === null) return (closeSheet ? 1 : 0) + (window.Olora && window.Olora.signedOut ? window.Olora.signedOut.depth() : 0);
+    var n = (closeSheet ? 1 : 0) + (closeCrop ? 1 : 0);
+    if (state.consentManage) return n + 1;
+    if (!root.querySelector('.tabs')) return n;
+    for (var s = state.sub; s; s = s.from) n++;
+    if (!state.sub && state.tab === 'search' && state.compose) n++;
+    return n + (state.tab !== 'home' ? 1 : 0) + (state.tab === 'search' ? 1 : 0);
+  }
+  function goBack() {
+    if (closeSheet) closeSheet();
+    else if (closeCrop) closeCrop(true);
+    else if (state.owner === null) return window.Olora.signedOut.back();
+    else if (state.consentManage || (state.sub && root.querySelector('.tabs'))) DO.back();
+    else if (!root.querySelector('.tabs')) return false;
+    else if (state.tab === 'search' && state.compose) DO.cancelCompose();
+    else if (state.tab === 'search') { state.tab = 'connections'; render(); enter(-0.5); focusHeading(); }
+    else if (state.tab !== 'home') { state.tab = 'home'; render(); enter(); focusHeading(); }
+    else return false;
+    return true;
+  }
+  var moving = false, movingT = null; // true while this code itself is moving through the browser's history
+  function mark() { return (window.history.state && window.history.state.olora) || 0; }
+  /** Keeps one browser history entry for each step Back can take. The Android app has its own button instead. */
+  function syncBack() {
+    if (cap() || moving) return;
+    var d = depth(), at = mark();
+    if (d > at) { for (var i = at + 1; i <= d; i++) window.history.pushState({ olora: i }, ''); }
+    else if (d < at) { moving = true; movingT = setTimeout(function () { moving = false; }, 1000); window.history.go(d - at); }
+  }
+  window.addEventListener('popstate', function () {
+    if (cap() || location.hash) return; // a fragment (an invitation link) is not a step back
+    if (moving) { moving = false; clearTimeout(movingT); syncBack(); return; }
+    var target = mark(), steps = 12;
+    moving = true;
+    while (depth() > target && steps-- > 0) { var before = depth(); if (!goBack() || depth() >= before) break; }
+    moving = false; syncBack();
+  });
+  if (mark()) window.history.replaceState(null, ''); // left over from before a reload
+  function apiBase() { return (cfg.apiBase || '').replace(/\/+$/, ''); } // fixed at build time; no user-editable server address
+  function uuid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  var MSG = { INVALID_CREDENTIALS: 'Wrong email or password.', EMAIL_TAKEN: 'That email is already registered.', RATE_LIMITED: 'Too many attempts. Wait a minute.',
+    OAUTH_DISABLED: 'Google sign-in is not enabled on the server.', UNAUTHENTICATED: 'Session expired. Please sign in again.', INVALID_INPUT: 'Check the fields and try again.', NOT_FOUND: 'Not found.', FORBIDDEN: 'Not allowed.',
+    INVALID_STATE: 'That action is not available right now.', DUPLICATE_OPEN: 'An open request for this already exists.', EXPIRED: 'This request has expired.',
+    NOT_ELIGIBLE: 'No eligible introduction path.', IDEMPOTENCY_CONFLICT: 'Conflicting retry. Try again.', TOO_MANY_OPEN: 'Too many open requests.', INTERNAL: 'Server error.',
+    ALREADY_CONNECTED: 'You already have a connection or pending request with this person.', USERNAME_TAKEN: 'That username is taken.', USERNAME_COOLDOWN: 'You changed your username recently. Try again later.',
+    PROFILE_PRIVATE: 'Turn on "Let people find me" in Privacy first.', QUOTA_EXCEEDED: 'You reached a limit. Try again later.',
+    SIGNUP_DISABLED: 'New email accounts are not open. Use Google to create an account.', CODE_REQUIRED: 'Confirm your email with a code to create the account. Reload and try again.',
+    PASSKEY_FAILED: 'That passkey did not work. Try again, or sign in another way.', PASSKEYS_OFF: 'Passkeys are not switched on for this server.', REAUTH_REQUIRED: 'Sign in again to do this.', PASSWORD_SAME: 'Choose a password different from the current one.', TERMS_REQUIRED: 'Accept the current terms to continue.',
+    ACCOUNT_RESTRICTED: 'Your account is restricted. See Profile → Trust & verification → Safety.', CONTACT_NOT_VERIFIED: 'Confirm your email first (Profile → Identity & Trust → Verification).',
+    DELIVERY_UNAVAILABLE: 'The email could not be sent. No code was created; try again later.', CODE_INVALID: 'That code is wrong, used or expired.',
+    REVIEW_UNAVAILABLE: 'Identity checks are not available on this server.', CONFLICT_OF_INTEREST: 'You cannot decide a case that involves you or your own earlier decision.',
+    NOT_APPOINTABLE: 'This member cannot be made an administrator.', ALREADY_EXISTS: 'This already exists.', COOLDOWN: 'Please wait before trying this again. A recently declined request cannot be repeated yet.', LAST_ADMIN: 'You are the only administrator, or you were removed. This cannot be done.' };
+
+  // fetch with a hard timeout so a sleeping/cold Render server can never leave the spinner on forever.
+  function fetchT(url, opts, ms) {
+    var ctl = window.AbortController ? new AbortController() : null, t = null;
+    if (ctl) { opts = Object.assign({}, opts, { signal: ctl.signal }); t = setTimeout(function () { ctl.abort(); }, ms || 40000); }
+    return fetch(url, opts).then(function (r) { clearTimeout(t); return r; },
+      function (e) { clearTimeout(t); throw e; });
+  }
+  function csrfGet() { try { return sessionStorage.getItem('olora.csrf') || ''; } catch (e) { return ''; } }
+  function csrfSet(v) { try { if (v) sessionStorage.setItem('olora.csrf', v); else sessionStorage.removeItem('olora.csrf'); } catch (e) { /* the next change fetches it again */ } }
+  function call(method, path, body, extra) {
+    var base = apiBase();
+    if (!base) return Promise.reject({ code: 'NO_API' });
+    var s = load(KEY), h = {}, viaCookie = !!(s && s.cookie && !(extra && extra.anon));
+    if (body !== undefined && body !== null) h['Content-Type'] = 'application/json';
+    if (s && s.token && !(extra && extra.anon)) h.Authorization = 'Bearer ' + s.token;
+    if (extra && extra.idem) h['Idempotency-Key'] = extra.idem;
+    // Cookie session: the browser sends the cookie itself; changes also carry the CSRF value, fetched once for a tab that does not have it yet.
+    var ready = !viaCookie || method === 'GET' || csrfGet() ? Promise.resolve() : fetchT(base + path.replace(/\/v1\/.*/, '/v1/auth/csrf'), { credentials: 'include' }, 15000).then(function (r) { return r.json(); }).then(function (j) { if (j && j.csrf) csrfSet(j.csrf); }, function () {});
+    if (viaCookie) h['X-CSRF'] = csrfGet() || '';
+    return ready.then(function () { if (viaCookie && !h['X-CSRF']) h['X-CSRF'] = csrfGet() || ''; return fetchT(base + path, { method: method, headers: h, credentials: cfg.cookieSession === true && !cap() ? 'include' : 'same-origin', body: body !== undefined && body !== null ? JSON.stringify(body) : undefined }, (extra && extra.ms) || 40000); })
+      .catch(function (e) { throw { code: e && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK' }; })
+      .then(function (r) {
+        if (r.status === 204) return {};
+        // An answer cut off part-way is a failed request, never an empty success.
+        return r.json().catch(function () { if (r.ok) throw { code: 'NETWORK' }; return {}; }).then(function (j) {
+          if (!r.ok) {
+            if (r.status === 401 && !(extra && (extra.anon || extra.keep)) && j && j.error && j.error.code === 'UNAUTHENTICATED') { localStorage.removeItem(KEY); }
+            if (j && j.error && j.error.code === 'TERMS_REQUIRED') termsChanged();
+            if (j && j.error && j.error.code === 'ACCOUNT_RESTRICTED') restricted();
+            throw { code: (j && j.error && j.error.code) || 'HTTP_' + r.status, status: r.status, detail: j && j.error && j.error.detail };
+          }
+          return j;
+        });
+      });
+  }
+  function explain(e) {
+    var m;
+    if (e && e.code === 'NO_API') m = 'This build has no server configured.';
+    else if (e && e.code === 'OAUTH_STATE') m = 'Google sign-in did not complete. Please try again.';
+    else if (e && e.code === 'OAUTH_EXCHANGE') m = 'Google sign-in did not complete. Please try again.';
+    else if (e && e.code === 'OAUTH_NETWORK') m = 'Could not reach Google sign-in. Check your connection and try again.';
+    else if (e && e.code === 'NETWORK') m = 'Cannot reach the server.';
+    else if (e && e.code === 'TIMEOUT') m = 'Server did not answer in time (it may be asleep). Try again.';
+    else m = MSG[e && e.code] || 'Something went wrong.';
+    return m;
+  }
+  function isBusy(key) { return !!state.pending[key]; }
+  function run(fn, key) {
+    key = key || 'action';
+    if (isBusy(key)) return Promise.resolve();
+    state.pending[key] = true; state.error = ''; render();
+    var slow = setTimeout(function () { if (isBusy(key)) toast('This is taking longer than expected. The server may be waking up.', true, true); }, 8000);
+    return Promise.resolve().then(fn).then(function () {
+      // Whatever the action marked as out of date must not be written back to the device as it was.
+      KEPT.forEach(function (k) { if (k in state.load && state.load[k] === undefined) state.changed[k] = true; });
+      persist();
+    }).catch(function (e) { state.error = explain(e); toast(state.error); state.error = ''; }).then(function () {
+      clearTimeout(slow); delete state.pending[key]; render();
+    });
+  }
+
+
+  // ---- Google sign-in through Supabase (PKCE, no SDK) ----
+  var PKCE = 'wcim.pkce';
+  function b64url(buf) { var s = ''; new Uint8Array(buf).forEach(function (b) { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+  function randomVerifier() { var a = new Uint8Array(48); crypto.getRandomValues(a); return b64url(a); }
+  function cap() { return window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; }
+  function redirectUri() { return cap() ? (cfg.appScheme || 'olora') + '://auth/callback' : location.origin + location.pathname; }
+  function oauthEnabled() { return !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.crypto && crypto.subtle); }
+  function startGoogle() {
+    var verifier = randomVerifier(), stateVal = randomVerifier().slice(0, 24);
+    try { if (apiBase()) fetchT(apiBase() + '/healthz', { method: 'GET' }, 60000).catch(function () {}); } catch (e) { /* the API wakes while Google asks */ }
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (d) {
+      localStorage.setItem(PKCE, JSON.stringify({ v: verifier, s: stateVal, t: Date.now() }));
+      var u = cfg.supabaseUrl.replace(/\/+$/, '') + '/auth/v1/authorize?provider=google&flow_type=pkce&code_challenge=' + b64url(d) +
+        '&code_challenge_method=s256&redirect_to=' + encodeURIComponent(redirectUri() + '?wcim_state=' + encodeURIComponent(stateVal));
+      var c = cap();
+      
+      if (c && c.Browser) return c.Browser.open({ url: u });
+      location.href = u;
+    });
+  }
+  function finishGoogle(code, stateVal) {
+    var saved = null; try { saved = JSON.parse(localStorage.getItem(PKCE) || 'null'); } catch (e) { /* none */ }
+    localStorage.removeItem(PKCE);
+    if (!saved || !stateVal || Date.now() - saved.t > 10 * 60 * 1000 || saved.s !== stateVal) { return Promise.reject({ code: 'OAUTH_STATE' }); }
+    
+    return fetchT(cfg.supabaseUrl.replace(/\/+$/, '') + '/auth/v1/token?grant_type=pkce', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseAnonKey },
+      body: JSON.stringify({ auth_code: code, code_verifier: saved.v }) }, 20000)
+      .catch(function () { throw { code: 'OAUTH_NETWORK' }; })
+      .then(function (r) { if (!r.ok) { throw { code: 'OAUTH_EXCHANGE', status: r.status }; } return r.json(); })
+      .then(function (j) { var go = function () { return call('POST', '/v1/auth/oauth/supabase', { accessToken: j.access_token }, { anon: true }); }; var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); }; var again = function (e) { return e && (e.code === 'NETWORK' || e.code === 'TIMEOUT'); }; return go().catch(function (e) { if (!again(e)) throw e; return wait(1500).then(go).catch(function (e2) { if (!again(e2)) throw e2; return wait(4000).then(go); }); }); })
+      .then(signedIn);
+  }
+  // Deep links: olora://introduction/<id> (also ?intro=<id> on the web) opens that introduction once signed in.
+  function ss(fn) { try { return fn(window.sessionStorage); } catch (e) { return null; } }
+  var UUID = /^[0-9a-fA-F-]{8,64}$/;
+  function introFromUrl(u) {
+    var id = u.hostname === 'introduction' ? u.pathname.replace(/^\/+/, '') : (u.searchParams.get('intro') || '');
+    return UUID.test(id) ? id : '';
+  }
+  function handleDeepLink(href) {
+    var u; try { u = new URL(href); } catch (e) { return false; }
+    if (u.protocol !== (cfg.appScheme || 'olora') + ':' && !/^https?:$/.test(u.protocol)) return false;
+    if (linkHooks.some(function (f) { return f(u); })) { render(); return true; }
+    var id = introFromUrl(u);
+    if (!id) return false;
+    save('wcim.pending', id);
+    state.intro = null; render();
+    return true;
+  }
+  var linkHooks = [], authHooks = [];
+  var lastCode = '';
+  function handleCallbackUrl(href) {
+    var u; try { u = new URL(href); } catch (e) { return false; }
+    var code = u.searchParams.get('code'), st = u.searchParams.get('wcim_state');
+    if (!code) return false;
+    
+    if (code === lastCode) return true;
+    lastCode = code;
+    run(function () { return finishGoogle(code, st); }, 'auth');
+    return true;
+  }
+
+  var STATUS = { pending_connector: ['Waiting for connector', ''], pending_target: ['Waiting for target', ''], accepted: ['Accepted', 'ok'], declined: ['Declined', 'bad'], cancelled: ['Cancelled', 'mute'], expired: ['Expired', 'mute'] };
+  var GLOGO = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+  var toastT = null;
+  function toast(msg, ok, quiet) {
+    if (!quiet) haptic(ok ? 'success' : 'warning');
+    var old = document.getElementById('toast'); if (old) old.remove();
+    var t = document.createElement('div'); t.id = 'toast'; t.className = 'toast' + (ok ? ' ok' : ''); t.setAttribute('role', ok ? 'status' : 'alert'); t.setAttribute('aria-live', ok ? 'polite' : 'assertive'); t.textContent = msg;
+    document.body.appendChild(t); clearTimeout(toastT); toastT = setTimeout(function () { t.remove(); }, 4200);
+  }
+  function spin(on, label) { return on ? '<span class="spin" aria-hidden="true"></span>' : label; }
+
+  // Replace the view without losing keyboard focus, text selection or page position.
+  // The app remains intentionally framework-free; this removes a common full-render UX regression.
+  var lastMarkup = null;
+  function setView(markup) {
+    if (markup === lastMarkup && root.firstChild) return; // nothing changed: leave the screen alone, so nothing blinks or restarts
+    lastMarkup = markup;
+    var active = document.activeElement;
+    var activeId = active && root.contains(active) ? active.id : '';
+    var activeDo = '';
+    if (!activeId && active && root.contains(active) && active.getAttribute('data-do')) {
+      activeDo = '[data-do="' + active.getAttribute('data-do') + '"]' + ['data-id', 'data-k', 'data-to', 'data-arg'].map(function (a) {
+        var v = active.getAttribute(a); return v === null ? '' : '[' + a + '="' + String(v).replace(/["\\]/g, '') + '"]'; }).join('');
+    }
+    var onHeading = !!(active && root.contains(active) && active.hasAttribute('data-heading')); // keep it there when late data redraws the screen
+    var onIntro = active && root.contains(active) ? active.getAttribute('data-intro') : null; // an opened introduction card keeps focus
+    var selection = null;
+    if (activeId && typeof active.selectionStart === 'number') {
+      selection = { start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
+    }
+    var scrollY = window.scrollY || 0;
+    var held = active && root.contains(active) ? active : null;
+    root.innerHTML = markup;
+    if (onHeading) { var head = root.querySelector('[data-heading]'); if (head) head.focus({ preventScroll: true }); }
+    if (onIntro) { var cardAgain = root.querySelector('[data-intro="' + onIntro.replace(/["\\]/g, '') + '"]'); if (cardAgain) cardAgain.focus({ preventScroll: true }); }
+    afterRender.forEach(function (f) { f(root); });
+    if (held && held.isConnected) held.focus({ preventScroll: true }); // an element that was moved back in, such as the orb
+    if (activeId) {
+      var next = document.getElementById(activeId);
+      if (next && !next.disabled) {
+        next.focus({ preventScroll: true });
+        if (selection && typeof next.setSelectionRange === 'function') {
+          try { next.setSelectionRange(selection.start, selection.end, selection.direction); } catch (e) {}
+        }
+      }
+    }
+    if (activeDo) { var again = root.querySelector(activeDo); if (again && !again.disabled) again.focus({ preventScroll: true }); }
+    if (Math.abs((window.scrollY || 0) - scrollY) > 2) window.scrollTo(0, scrollY);
+  }
+
+  function flush() { if (state.error) { toast(state.error); state.error = ''; } }
+
+  /** A new session from any way of signing in (web/signin.js, or Google above). */
+  function signedIn(j) {
+    arriving = true;
+    // Website with cookie sessions switched on and a server that sets the cookie: no token is kept where a page script could read it.
+    if (cfg.cookieSession === true && !cap() && j.csrf) { csrfSet(j.csrf); save(KEY, { userId: j.userId, expiresAt: j.expiresAt, cookie: true }); }
+    else save(KEY, { token: j.token, userId: j.userId, expiresAt: j.expiresAt });
+    clearDraft('em', 'pw', 'dn');
+  }
+
+  // ================================================================ helpers
+  function when(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
+  var TYPES = { acquaintance: 'Acquaintance', colleague: 'Colleague', classmate: 'Classmate', family: 'Family', community_member: 'Community member' };
+  function typeOpts() { return Object.keys(TYPES).map(function (k) { return '<option value="' + k + '">' + esc(TYPES[k]) + '</option>'; }).join(''); }
+  function safeAvatarUrl(value) {
+    if (typeof value !== 'string' || value.length > 500) return '';
+    if (/^\/v1\/avatars\/[A-Za-z0-9_-]{43}$/.test(value)) return apiBase() + value; // an uploaded photo, served by the API
+    try {
+      var u = new URL(value), host = u.hostname.toLowerCase();
+      if (u.protocol !== 'https:' || u.username || u.password || !host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return '';
+      // Avatar URLs must use a public DNS hostname; reject IP literals and local/private address forms.
+      if (host.charAt(0) === '[' || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.indexOf(':') >= 0) return '';
+      return u.href;
+    } catch (e) { return ''; }
+  }
+  function avatar(p) {
+    var u = safeAvatarUrl(p && p.avatarUrl);
+    if (u) return '<img class="av" src="' + esc(u) + '" alt="" referrerpolicy="no-referrer" loading="lazy">';
+    return '<span class="av ph" aria-hidden="true">' + esc(String((p && p.displayName) || '?').trim().charAt(0).toUpperCase() || '?') + '</span>';
+  }
+  function cleanUsername(v) { return String(v || '').trim().replace(/^@/, '').toLowerCase(); }
+  function handleOf(p) { return p && p.username ? '<span class="handle">@' + esc(p.username) + '</span>' : ''; }
+  function copy(text, okMsg) {
+    var ok = function () { toast(okMsg || 'Copied', true); }, bad = function () { toast('Copy failed. Select the text and copy it manually.'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, bad);
+    else { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { bad(); } ta.remove(); }
+  }
+  function status(code) { return code === 'permission' ? 'You do not have access to this.' : explain({ code: code }); }
+
+  // One loader per resource: loading / error (with retry) / loaded. Data stays visible while it reloads.
+  var RES = { conns: ['/v1/connections', function (j) { state.conns = j.connections || []; }],
+    profile: ['/v1/profile', function (j) { state.profile = j.profile; }], blocks: ['/v1/blocks', function (j) { state.blocks = j.blocks || []; }],
+    intros: ['/v1/introductions?limit=50', function (j) { state.list = j.introductions || []; }],
+    setupInfo: ['/v1/account/setup', function (j) { state.setupInfo = j.setup; }], policy: ['/v1/policy', function (j) { setPolicy(j); }], phone: ['/v1/contact/phone', function (j) { state.data.phone = j.contact; if (j.contact.phone) rememberPhone(); }], mine: ['/v1/moderation/me', function (j) { state.moderation = j.moderation; }], inbox: ['/v1/notifications', function (j) { state.inbox = j; }] };
+  function need(key) {
+    if (state.load[key]) return;
+    var version = (state.loadVersion[key] || 0) + 1; state.loadVersion[key] = version;
+    state.load[key] = 'loading';
+    call('GET', RES[key][0]).then(function (j) {
+      if (state.loadVersion[key] !== version) return;
+      RES[key][1](j); state.load[key] = 'ok'; delete state.changed[key]; persist();
+    }, function (e) {
+      if (state.loadVersion[key] !== version) return;
+      var code = e && e.status === 403 && e.code !== 'TERMS_REQUIRED' && e.code !== 'ACCOUNT_RESTRICTED' ? 'permission' : (e && e.code) || 'NETWORK';
+      var passing = !e || !e.status || e.status >= 500 || e.status === 429; // no answer, or "not now": what is already shown stays
+      if (passing && held(key)) { state.load[key] = 'old:' + code; return; }
+      state.load[key] = 'err:' + code;
+      if (e && e.status === 403 && KEPT.indexOf(key) >= 0) { state[FIELD[key]] = null; state.changed[key] = true; forget(); }
+    }).then(function () { if (state.loadVersion[key] === version) render(); });
+  }
+  /** Moving between tabs reuses what was loaded in the last 15 seconds. Anything changed by an action is marked stale directly, so it is never skipped. */
+  function stale() { for (var i = 0; i < arguments.length; i++) { var key = arguments[i]; state.loadVersion[key] = (state.loadVersion[key] || 0) + 1; state.load[key] = undefined; } }
+  // ---------------------------------------------------------------- placeholders shaped like what is coming
+  function bar(cls) { return '<span class="sk ' + (cls || '') + '"></span>'; }
+  function times(n, f) { var out = ''; for (var i = 0; i < n; i++) out += f(i); return out; }
+  var SHAPE = {
+    people: function (n) { return '<div class="card sk-card">' + times(n || 3, function () { return '<span class="sk-row">' + bar('sk-av') + '<span class="sk-lines">' + bar('w55') + bar('w35') + '</span>' + bar('sk-pill') + '</span>'; }) + '</div>'; },
+    list: function (n) { return '<div class="card sk-card">' + times(n || 4, function (i) { return '<span class="sk-item">' + bar(i % 2 ? 'w35' : 'w55') + '</span>'; }) + '</div>'; },
+    intros: function (n) { return times(n || 2, function () { return '<div class="card sk-card"><span class="sk-row">' + '<span class="sk-lines">' + bar('w55') + bar('w80') + '</span>' + bar('sk-pill') + '</span>' + bar('sk-block') + '<span class="sk-pair">' + bar('sk-btn') + bar('sk-btn') + '</span></div>'; }); },
+    form: function () { return '<div class="card sk-card">' + bar('w35') + bar('sk-field') + bar('w80') + bar('sk-btn') + '</div>'; },
+  };
+  /** Said aloud as loading; the shapes themselves are hidden from screen readers. */
+  function waiting(inner) { return '<div class="skeleton" role="status"><span class="sr">Loading…</span><div aria-hidden="true">' + inner + '</div></div>'; }
+  /** Inside a screen: `title` is the heading of the section being loaded, if it has one. */
+  function skeleton(title, shape) { return (title ? '<h2 class="sect">' + esc(title) + '</h2>' : '') + waiting(SHAPE[shape || 'people']()); }
+  /** A whole tab, for a launch with nothing saved on the device yet. */
+  function skeletonPage(tab) {
+    var title = '<span class="sk-title">' + bar('sk-h1') + '</span>';
+    if (tab === 'home') return '<span class="sk-title">' + bar('sk-h1') + '</span>' + bar('w55') + SHAPE.list(2);
+    if (tab === 'connections') return title + '<span class="sk-seg">' + times(4, function () { return bar(); }) + '</span>' + SHAPE.people(3);
+    if (tab === 'introductions') return title + SHAPE.intros(2);
+    if (tab === 'profile') return '<span class="sk-me">' + bar('sk-face') + '<span class="sk-lines">' + bar('w55') + bar('w35') + bar('w80') + '</span></span><span class="sk-pair">' + bar('sk-btn') + bar('sk-btn') + '</span>' + SHAPE.list(4);
+    return title + '<span class="sk-stage">' + bar('sk-orb') + '</span>' + SHAPE.form() + SHAPE.list(2);
+  }
+  /** The header and tabs, as they will be, around placeholders for the chosen tab. */
+  var waitingSince = 0; // so that a redraw part-way through does not start the "still connecting" delay again
+  function loadingView() {
+    if (!waitingSince) waitingSince = Date.now();
+    return chrome('<div class="view-shell" data-loading>' + waiting(skeletonPage(state.tab)) +
+      '<p class="meta center sk-slow' + (Date.now() - waitingSince >= 6000 ? ' now' : '') + '">Still connecting. The server may be waking up, which can take a minute.</p></div>', false);
+  }
+  /** Shown when the server could not be reached and saved or earlier data is on screen. */
+  function offlineNote() {
+    var old = Object.keys(state.load).filter(function (k) { return String(state.load[k]).indexOf('old:') === 0; });
+    if (!old.length) return '';
+    var why = state.load[old[0]].slice(4);
+    return '<div class="offline" role="status"><span>' + esc(why === 'NETWORK' ? 'Cannot reach the server.' : status(why)) + ' Showing what was last loaded.</span><button type="button" class="sec small" data-do="refresh">Try again</button></div>';
+  }
+  /** Ask again for everything that could not be refreshed. */
+  function retryOld() {
+    var any = false;
+    Object.keys(state.load).forEach(function (k) { if (String(state.load[k]).indexOf('old:') === 0) { stale(k); any = true; } });
+    if (any) render();
+  }
+  function panel(key, title, body, emptyMsg, isEmpty) {
+    var st = state.load[key] || 'loading';
+    if (st.indexOf('err:') === 0) return '<div class="card"><h2>' + esc(title) + '</h2><p class="empty" role="alert">' + esc(status(st.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="' + key + '">Try again</button></div>';
+    if (st === 'loading' && !held(key)) return skeleton('', key === 'intros' ? 'intros' : 'people');
+    if (isEmpty) return '<div class="card"><h2>' + esc(title) + '</h2><p class="empty">' + esc(emptyMsg) + '</p></div>';
+    return body;
+  }
+
+  /** A server resource owned by a screen: returns the data (or undefined while first loading) and starts the request if needed. */
+  function res(key, url, field) {
+    if (!RES[key]) RES[key] = [url, function (j) { state.data[key] = field ? j[field] : j; }];
+    need(key); return state.data[key];
+  }
+  /** Loading, error-with-retry, or content, for one or more resources. `specs` is [[key, url, field], …]. */
+  function loaded(title, specs, body) {
+    var values = specs.map(function (x) { return res(x[0], x[1], x[2]); });
+    for (var i = 0; i < specs.length; i++) {
+      var st = state.load[specs[i][0]] || '';
+      if (st.indexOf('err:') === 0) return '<div class="card"><h2>' + esc(title) + '</h2><p class="empty" role="alert">' + esc(status(st.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="' + esc(specs[i][0]) + '">Try again</button></div>';
+    }
+    if (values.some(function (v) { return v === undefined; })) return skeleton(title, 'list');
+    return body.apply(null, values);
+  }
+  /** Asks the server again for everything this screen shows. What is on screen stays until the answers arrive. */
+  function refresh() {
+    stale.apply(null, Object.keys(state.load).filter(function (k) { return state.load[k] && state.load[k] !== 'loading'; }));
+    render();
+    return new Promise(function (done) {
+      var until = Date.now() + 20000;
+      (function wait() {
+        var busy = Object.keys(state.load).some(function (k) { return state.load[k] === 'loading'; });
+        if (busy && Date.now() < until) setTimeout(wait, 120); else done(!busy && !Object.keys(state.load).some(function (k) { return /^(old|err):/.test(String(state.load[k])); }));
+      })();
+    });
+  }
+  /** Mark every resource whose key starts with one of the prefixes as out of date. */
+  function staleLike() {
+    var prefixes = Array.prototype.slice.call(arguments);
+    Object.keys(state.load).forEach(function (k) { if (prefixes.some(function (p) { return k.indexOf(p) === 0; })) stale(k); });
+  }
+  function focusHeading() { var h = root.querySelector('[data-heading]'); if (h) h.focus({ preventScroll: false }); }
+  /** Open a screen on top of the current tab. */
+  function go(name, arg) {
+    var from = state.sub && state.sub.name === name ? state.sub.from : state.sub;
+    state.sub = { name: name, arg: arg === undefined ? null : arg, from: from };
+    render(); window.scrollTo(0, 0); focusHeading(); if (!from || from !== state.sub) enter(1);
+  }
+  /** Modules register screens (`views[name](arg, me)`), blocks (`hubs[tab]`), click handlers and form handlers. */
+  var views = Object.create(null), hubs = Object.create(null);
+  function hub(tab) { return (hubs[tab] || []).map(function (f) { return f(); }).join(''); }
+  function pageHead(title, sub) { return '<header class="page"><h1 tabindex="-1" data-heading>' + esc(title) + '</h1>' + (sub ? '<p class="sub">' + esc(sub) + '</p>' : '') + '</header>'; }
+  function subHeader(eyebrow, title, sub) {
+    return '<button type="button" class="ghost back" data-do="back">← Back</button>' + pageHead(title, sub);
+  }
+
+  // ================================================================ introductions (unchanged semantics)
+  var introExtras = [];
+  /** Which inbox group an introduction belongs to for this person. */
+  function introCat(i, me) {
+    if (i.status === 'accepted') return 'completed';
+    if (i.status === 'declined' || i.status === 'cancelled' || i.status === 'expired') return 'ended'; // closed without an introduction: kept in the history, apart from the ones that succeeded
+    if ((i.connectorId === me && i.status === 'pending_connector') || (i.targetId === me && i.status === 'pending_target')) return 'needs';
+    return 'waiting';
+  }
+  function introCard(i, me) {
+    var st = STATUS[i.status] || [i.status || 'Unknown', 'mute'];
+    var roles = []; if (i.requesterId === me) roles.push('requester'); if (i.connectorId === me) roles.push('connector'); if (i.targetId === me) roles.push('target');
+    var acts = [], mine = introCat(i, me) === 'needs';
+    if (roles.indexOf('connector') >= 0 && i.status === 'pending_connector') acts.push(['connector_accept', 'Accept request', ''], ['connector_decline', 'Decline', 'danger']);
+    if (roles.indexOf('target') >= 0 && i.status === 'pending_target') acts.push(['target_accept', 'Accept request', ''], ['target_decline', 'Decline', 'danger']);
+    if (roles.indexOf('requester') >= 0 && (i.status === 'pending_connector' || i.status === 'pending_target')) acts.push(['requester_cancel', 'Cancel request', 'sec full']);
+    var role = roles.length ? 'Your part: ' + (roles[0] === 'requester' ? 'you asked for this' : roles[0] === 'connector' ? 'you are the person who can introduce them' : 'you are the person being introduced') : '';
+    var who = i.requesterName ? (i.requesterId === me ? 'You' : i.requesterName) + ' would like to meet ' + (i.targetId === me ? 'you' : i.targetName) + (i.connectorId === me ? ', and you are the connector.' : ', through ' + i.connectorName + '.') : '';
+    var outcome = i.status === 'pending_connector' ? (roles.indexOf('connector') >= 0 ? 'If you accept, the request goes to ' + (i.targetName || 'them') + ', who then decides separately. If you decline, it ends here and nothing is shared.' : 'Waiting for ' + (i.connectorName || 'the connector') + ' to decide whether to pass it on.')
+      : i.status === 'pending_target' ? (roles.indexOf('target') >= 0 ? 'If you accept, you and ' + (i.requesterName || 'they') + ' are introduced and can start a conversation. If you decline, nothing is shared and ' + (i.requesterName || 'they') + ' is told only that it was declined.' : 'Waiting for ' + (i.targetName || 'them') + ' to agree. Nothing is shared until they do.') : '';
+    return '<div class="card" data-intro="' + esc(i.id) + '" tabindex="-1"><div class="row"><h2>' + esc(mine ? 'Needs your answer' : 'Introduction') + '</h2><span class="pill ' + st[1] + '">' + esc(st[0]) + '</span></div>' +
+      (who ? '<p class="who-line">' + esc(who) + '</p>' : '') + (i.purpose && PURPOSE[i.purpose] ? '<p class="meta">Purpose: ' + esc(PURPOSE[i.purpose]) + '</p>' : '') + chain(i) + (i.requesterName ? track(i) : '') + (i.message ? '<div class="msg">' + esc(i.message) + '</div>' : '') +
+      (outcome ? '<p class="meta">' + esc(outcome) + '</p>' : '') + (i.status === 'accepted' ? '<div class="notice ok" role="status"><strong>Introduced.</strong> Everyone agreed. Olora does not share anyone’s email or phone: start the conversation in a way you both choose.</div>' : '') +
+      '<p class="meta">' + esc(role) + (i.expiresAt ? (role ? ' · ' : '') + 'expires ' + esc(when(i.expiresAt)) : '') + '</p>' +
+      (acts.length ? '<div class="actions">' + acts.map(function (a) { return '<button class="' + a[2] + '" data-do="intro" data-act="' + a[0] + '" data-id="' + esc(i.id) + '"' + (isBusy('intro:' + i.id) ? ' disabled' : '') + '>' + a[1] + '</button>'; }).join('') + '</div>' : '') +
+      introExtras.map(function (f) { return f(i, me); }).join('') + '</div>';
+  }
+  var PURPOSE = { meet: 'Meet a person', career: 'Career opportunity', mentorship: 'Mentorship', business: 'Business connection', education: 'Education', collaboration: 'Collaboration', advice: 'Professional advice', other: 'Other' };
+  /** Real stages only, from the server's own record: nothing is shown as done until it happened. */
+  function track(i) {
+    var ended = i.status === 'declined' || i.status === 'cancelled' || i.status === 'expired', gone = i.status === 'declined' ? 'Declined' : i.status === 'cancelled' ? 'Cancelled by the requester' : 'Expired without an answer';
+    var cn = i.connectorName || 'The connector', tn = i.targetName || 'The person';
+    var s1 = ['Request sent', 'done', when(i.createdAt)];
+    var s2 = i.connectorAcceptedAt ? [cn + ' agreed to pass it on', 'done', when(i.connectorAcceptedAt)] : i.status === 'pending_connector' ? ['Waiting for ' + cn, 'now', 'They decide without pressure'] : ended ? [cn + ': ' + gone, 'end', ''] : [cn + ' to decide', 'todo', ''];
+    var s3 = i.status === 'accepted' ? [tn + ' agreed', 'done', i.decidedAt ? when(i.decidedAt) : ''] : i.status === 'pending_target' ? ['Waiting for ' + tn, 'now', 'Nothing is shared until they agree'] : ended && i.connectorAcceptedAt ? [tn + ': ' + gone, 'end', ''] : [tn + ' to agree', 'todo', ''];
+    var s4 = i.status === 'accepted' ? ['Introduction completed', 'done', ''] : ['Introduction completed', 'todo', ''];
+    return '<ol class="track" aria-label="Progress of this introduction">' + [s1, s2, s3, s4].map(function (x) { return '<li class="' + x[1] + '"><span class="dot" aria-hidden="true"></span><span><strong>' + esc(x[0]) + '</strong>' + (x[2] ? '<small>' + esc(x[2]) + '</small>' : '') + '</span><span class="sr"> (' + (x[1] === 'done' ? 'done' : x[1] === 'now' ? 'waiting now' : x[1] === 'end' ? 'ended here' : 'not reached') + ')</span></li>'; }).join('') + '</ol>';
+  }
+  function chain(i) { return i.requesterName ? '<p class="meta chain">' + esc(i.requesterName) + ' → ' + esc(i.connectorName) + ' → ' + esc(i.targetName) + '</p>' : ''; }
+
+  // ================================================================ find someone by username
+  function routeRow(r) {
+    var hops = r.hops === 2 ? 'has a confirmed connection with them' : r.hops + ' steps away';
+    return '<div class="route"><div><strong>' + esc(r.connector.displayName || 'Someone you know') + '</strong><p class="meta">' + esc(hops) + '</p></div>' +
+      (r.canRequest ? '<button type="button" class="sec" data-do="ask" data-c="' + esc(r.connector.id) + '" data-name="' + esc(r.connector.displayName) + '">Ask</button>' : '<span class="pill mute">Not yet</span>') + '</div>';
+  }
+  function routeBlock() {
+    var s = state.search; if (!s) return '';
+    if (s.error) return '<div class="card"><p class="empty" role="alert">' + esc(s.error) + '</p></div>';
+    if (!s.result) return '';
+    var res = s.result;
+    return '<div class="card" id="routes"><h2>Routes to ' + esc(res.target.displayName) + '</h2>' + (res.status === 'found'
+      ? window.Olora.routeOrb(res, state.found) + '<p class="meta route-intro">Choose a connector who can pass your request along. They can decline, and the recipient decides separately.</p><div class="routes">' + res.routes.map(routeRow).join('') + '</div>' + (res.complete ? '' : '<p class="meta">Search stopped early. There may be more routes.</p>') +
+        '<p class="meta">Routes use only connections both people confirmed.</p>'
+      : '<p class="empty">No introduction route right now. It may appear once someone you know confirms a connection toward them.</p>') + '</div>';
+  }
+  function composeBlock() {
+    var c = state.compose; if (!c) return '';
+    return '<form class="card" id="composeForm"><h2>Ask ' + esc(c.name || 'your contact') + '</h2><p class="sub">They see your message and decide whether to pass it on to ' + esc(c.target || 'them') + '.</p>' +
+      '<label for="pu">What is this for?</label><select id="pu"><option value="">Choose (optional)</option>' + Object.keys(PURPOSE).map(function (k) { return '<option value="' + k + '">' + esc(PURPOSE[k]) + '</option>'; }).join('') + '</select>' +
+      '<label for="ms">Your message</label><textarea id="ms" rows="3" maxlength="1000" placeholder="Say why you would like to meet" required></textarea>' +
+      '<div class="actions"><button type="submit"' + (isBusy('compose') ? ' disabled' : '') + '>' + spin(isBusy('compose'), 'Send request') + '</button><button type="button" class="sec" data-do="cancelCompose">Cancel</button></div></form>';
+  }
+  // ---- Home: an overview. The Living Thread is a single quiet line; what it says comes only from the person's real data.
+  function greeting() {
+    var h = new Date().getHours(), hi = h < 5 ? 'Hello' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+    var first = String((state.profile && state.profile.displayName) || '').trim().split(/\s+/)[0];
+    return first ? hi + ', ' + first : hi;
+  }
+  /** One sentence from real counts, most pressing first. With nothing to say it welcomes instead of inventing anything. */
+  function threadFacts() {
+    var n = state.inbox, c = state.conns || [], known = c.filter(function (x) { return x.status === 'confirmed'; }).length;
+    var waitI = n ? n.waiting.introductions : 0, waitC = n ? n.waiting.connections : 0, unread = n ? n.unread : 0;
+    var text, mood;
+    if (waitI > 0) { mood = 'waiting'; text = waitI === 1 ? 'One introduction is waiting for your answer.' : waitI + ' introductions are waiting for your answer.'; }
+    else if (waitC > 0) { mood = 'waiting'; text = waitC === 1 ? 'One connection request is waiting for you.' : waitC + ' connection requests are waiting for you.'; }
+    else if (unread > 0) { mood = 'live'; text = unread === 1 ? 'You have one new update.' : 'You have ' + unread + ' new updates.'; }
+    else if (known > 0) { mood = 'live'; text = 'Your network has ' + known + ' confirmed connection' + (known > 1 ? 's' : '') + '.'; }
+    else { mood = 'quiet'; text = 'Welcome to Olora. Your network starts with people you know.'; }
+    return { text: text, mood: mood, known: known, active: c.filter(function (x) { return x.status === 'confirmed' && x.introductionsActive; }).length, waiting: waitI + waitC };
+  }
+  /** The Living Thread: a dense ribbon of fine strands that gathers to a point at both ends and swells to a lens in the middle, with a dot for each confirmed connection (up to 40).
+   *  Strands grow with confirmed connections (30 to 78); with none there are no dots. Drawn from fixed numbers (no randomness), so a redraw never changes it. Decoration of real counts only. */
+  function thread(known) {
+    var dots = Math.min(known, 40), n = 30 + Math.min(known, 24) * 2, W = 320, H = 96, C = H / 2, out = '', pulses = '', pts = '', grp = ['', '', '', ''];
+    var seed = function (i, m) { var v = Math.sin(i * 12.9898 + m * 78.233) * 43758.5453; return v - Math.floor(v); };
+    var env = function (x) { return 0.06 + 0.94 * Math.pow(Math.sin(Math.PI * x / W), 1.15); };
+    var lane = [];
+    for (var k = 0; k < n; k++) {
+      var t = (seed(k, 1) * 2 - 1), ph = seed(k, 2) * 6.28, f1 = 0.018 + seed(k, 3) * 0.02, f2 = 0.05 + seed(k, 4) * 0.04, amp = 12 + seed(k, 5) * 14, d, pp = [];
+      for (var x = 0; x <= W; x += 8) {
+        var e = env(x), y = C + e * (t * 40 + amp * Math.sin(x * f1 + ph) * 0.6 + 4 * Math.sin(x * f2 + ph * 2)) + 0.8 * Math.sin(x * 0.06 + k);
+        pp.push([x, y]);
+      }
+      lane.push({ t: t, ph: ph, f1: f1, f2: f2, amp: amp });
+      d = 'M' + pp[0][0] + ' ' + pp[0][1].toFixed(1);
+      for (var i = 1; i < pp.length - 1; i++) d += ' Q' + pp[i][0] + ' ' + pp[i][1].toFixed(1) + ' ' + ((pp[i][0] + pp[i + 1][0]) / 2) + ' ' + ((pp[i][1] + pp[i + 1][1]) / 2).toFixed(1);
+      d += ' L' + pp[pp.length - 1][0] + ' ' + pp[pp.length - 1][1].toFixed(1);
+      if (k === 3 || k === (n >> 1) || k === n - 4) pulses += '<path class="t-pulse p' + (pulses.split('t-pulse').length - 1) % 3 + '" pathLength="100" d="' + d + '"/>';
+      grp[k % 4] += '<path class="t-layer l' + (k % 4) + '" d="' + d + '" stroke-width="' + (0.45 + seed(k, 6) * 0.55).toFixed(2) + '" opacity="' + (0.28 + seed(k, 7) * 0.5).toFixed(2) + '"/>';
+    }
+    for (var g = 0; g < 4; g++) out += '<g class="t-grp g' + g + '">' + grp[g] + '</g>';
+    for (var j = 0; j < dots; j++) { // one dot per confirmed connection, resting on one of the strands
+      var L = lane[Math.floor(seed(j, 8) * lane.length)], dx = 36 + seed(j, 9) * (W - 72), e2 = env(dx), dy = C + e2 * (L.t * 30 + L.amp * Math.sin(dx * L.f1 + L.ph) * 0.6 + 4 * Math.sin(dx * L.f2 + L.ph * 2));
+      pts += '<circle class="t-dot" cx="' + dx.toFixed(1) + '" cy="' + dy.toFixed(1) + '" r="' + (1.1 + seed(j, 10) * 1.3).toFixed(1) + '"/>';
+    }
+    return '<svg class="thread" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">' + out + pulses + pts + '<circle class="t-knot" cx="' + (W - 6) + '" cy="' + C + '" r="2.8"/></svg>';
+  }
+  function homeTab() {
+    need('conns');
+    var f = threadFacts(), snap = '';
+    if (state.conns && f.known > 0) {
+      snap = '<section class="card home-sec" aria-labelledby="hnTitle"><h2 id="hnTitle">Your network</h2><ul class="plain stats"><li><strong>' + f.known + '</strong> confirmed connection' + (f.known > 1 ? 's' : '') + '</li>' +
+        (f.active ? '<li><strong>' + f.active + '</strong> active for introductions</li>' : '') + (f.waiting ? '<li><strong>' + f.waiting + '</strong> waiting for you</li>' : '') +
+        '</ul><div class="actions"><button type="button" class="sec" data-do="tab" data-k="connections">Open Connections</button></div></section>';
+    }
+    return '<header class="page"><h1 tabindex="-1" data-heading>' + esc(greeting()) + '</h1></header>' +
+      '<section class="card home-moment" data-mood="' + f.mood + '" aria-label="Today">' + thread(f.known) + '<p class="lead" role="status">' + esc(f.text) + '</p></section>' +
+      (window.Olora.homeWorth ? window.Olora.homeWorth() : '') + (window.Olora.homeWeek ? window.Olora.homeWeek() : '') + snap + (window.Olora.journalEntry ? window.Olora.journalEntry() : '') + (window.Olora.homePeople ? window.Olora.homePeople() : '') + (window.Olora.devAskCard ? window.Olora.devAskCard() : '');
+  }
+  /** The Connections hub: one quiet row that moves between its sections, so finding people is part of Connections and not a tab of its own. */
+  function connNav(on) {
+    var items = [['connections', 'My connections', 'tab'], ['search', 'Find people', 'tab'], ['finding', 'Nearby and contacts', 'go'], ['communities', 'Communities', 'go']];
+    return '<nav class="seg connnav" aria-label="Connections sections">' + items.map(function (i) {
+      var cur = i[0] === on;
+      return '<button type="button" class="chip' + (cur ? ' on' : '') + '"' + (cur ? ' aria-current="page"' : '') + ' data-do="' + i[2] + '" data-' + (i[2] === 'tab' ? 'k' : 'to') + '="' + i[0] + '">' + i[1] + '</button>';
+    }).join('') + '</nav>';
+  }
+  function searchTab() {
+    need('conns');
+    // Search comes first. The orb is a folded extra below it, with the same information written out for anyone who cannot use it.
+    var looking = state.compose || state.found || state.results;
+    return pageHead('Who are you trying to reach?', looking ? '' : 'Find someone and see whether a person you both know can introduce you.') + connNav('search') +
+      composeBlock() + hub('search');
+  }
+  var INBOX = [['needs', 'Needs your response'], ['waiting', 'In progress'], ['completed', 'Completed'], ['ended', 'Declined or expired']];
+  /** One inbox for every introduction: between members, and requests about people who are not on Olora yet. */
+  function introductionsTab(me) {
+    need('intros');
+    var items = (state.list || []).map(function (i) { return { cat: introCat(i, me), html: introCard(i, me), open: state.intro && state.intro.id === i.id }; });
+    var opened = state.intro && !(state.list || []).some(function (x) { return x.id === state.intro.id; });
+    if (opened) items.unshift({ cat: introCat(state.intro, me), html: introCard(state.intro, me), open: true });
+    var off = window.Olora.offnetItems ? window.Olora.offnetItems() : { list: [] };
+    if (off && off.list) items = items.concat(off.list);
+    var counts = {}; INBOX.forEach(function (g) { counts[g[0]] = 0; }); items.forEach(function (x) { counts[x.cat]++; });
+    var f = state.inboxFilter || (counts.needs ? 'needs' : counts.waiting ? 'waiting' : counts.completed ? 'completed' : counts.ended ? 'ended' : 'needs'); // until chosen, the first group that has something
+    if (state.intro && items.some(function (x) { return x.open && x.cat !== f; })) f = items.filter(function (x) { return x.open; })[0].cat; // an opened link shows its own card
+    var chips = INBOX.map(function (g) { return '<button type="button" class="chip' + (f === g[0] ? ' on' : '') + '" data-do="inboxFilter" data-k="' + g[0] + '" aria-pressed="' + (f === g[0]) + '">' + esc(g[1]) + (counts[g[0]] ? ' <span class="count">' + counts[g[0]] + '</span>' : '') + '</button>'; }).join('');
+    var loadingIntros = !state.list && String(state.load.intros).indexOf('err:') !== 0, shown = items.filter(function (x) { return x.cat === f; });
+    var empty = { needs: 'Nothing needs your response.', waiting: 'Nothing in progress.', completed: 'Nothing completed yet.', ended: 'Nothing declined, cancelled or expired.' }[f];
+    var none = !items.length && !loadingIntros && off !== null;
+    return pageHead('Introduction', 'Nobody is introduced until each person agrees.') + updatesBlock() +
+      (none ? '<div class="card empty-state"><h2>No introductions yet</h2><p class="sub">Find a person, then choose someone you both know.</p><button type="button" data-do="tab" data-k="search">Find a person</button></div>'
+        : '<div class="chips segmented" role="group" aria-label="Filter introductions">' + chips + '</div>' +
+          panel('intros', 'Introductions', shown.map(function (x) { return x.html; }).join('') || '<div class="card"><p class="empty">' + esc(empty) + '</p></div>', '', false)) +
+      '<div class="card list"><button type="button" class="rowlink" data-do="go" data-to="offnet">Reach someone who is not on Olora yet</button></div>' + hub('introductions');
+  }
+
+  // ================================================================ connections
+  function connCard(c) {
+    var pill = c.status === 'confirmed' ? ['Connected', 'ok'] : c.status === 'pending' ? [c.awaiting === 'you' ? 'Needs your answer' : 'Waiting for their confirmation', ''] : [c.endedByMe ? 'You ended this' : 'Connection ended', 'mute'];
+    var acts = '', id = esc(c.id), busy = isBusy('connection:' + c.id) ? ' disabled' : '', open = state.connOpen === c.id;
+    var report = '<button type="button" class="link more" data-do="reportConn" data-id="' + id + '" data-name="' + esc(c.other.displayName) + '">Report</button>';
+    if (c.status === 'pending') acts = '<div class="actions">' + (c.awaiting === 'you' ? '<button data-do="confirm" data-id="' + id + '"' + busy + '>Confirm</button><button class="sec" data-do="declineConn" data-id="' + id + '"' + busy + '>Decline</button>' : '<button class="sec" data-do="withdraw" data-id="' + id + '"' + busy + '>Withdraw request</button>') + '</div>';
+    if (c.status === 'pending') acts += report;
+    var more = c.status !== 'confirmed' ? '' : '<button type="button" class="ghost manage" data-do="connMore" data-id="' + id + '" aria-expanded="' + open + '" aria-label="' + (open ? 'Close' : 'Manage') + ' ' + esc(c.other.displayName) + '">' + (open ? 'Close' : 'Manage') + '</button>';
+    if (open && c.status === 'confirmed') {
+      acts += '<div class="inset"><p class="meta">Confirmed by both of you ' + esc(when(c.confirmedAt)) + '</p><label class="switch"><input type="checkbox" data-do="perm" data-id="' + id + '"' + (isBusy('permission:' + c.id) ? ' disabled' : '') + (c.yourPermission === 'granted' ? ' checked' : '') + '> <span>Allow introductions through this connection</span></label>' +
+        '<p class="meta">' + (c.introductionsActive ? 'Active for introduction routes.' : 'Not used for introduction routes right now.') + '</p>' +
+        '<div class="actions"><button class="sec" data-do="revoke" data-id="' + id + '" data-name="' + esc(c.other.displayName) + '"' + busy + '>Remove</button><button class="danger" data-do="blockConn" data-id="' + id + '" data-name="' + esc(c.other.displayName) + '"' + (isBusy('block:' + c.id) ? ' disabled' : '') + '>Block</button></div>' + report + '</div>';
+    }
+    var sub = [handleOf(c.other), esc(TYPES[c.relationshipType] || c.relationshipType)].filter(Boolean).join(' · ');
+    var when_ = c.status === 'confirmed' ? '' : c.status === 'pending' ? 'Expires ' + esc(when(c.confirmBy)) : c.endedByMe ? 'You ended this connection' : 'This connection ended';
+    var mark = '<span class="pill ' + pill[1] + '">' + pill[0] + '</span>', calm = c.status === 'confirmed'; // a confirmed connection is one calm row
+    return '<article class="person"><div class="row"><div class="who">' + avatar(c.other) + '<div><h2>' + esc(c.other.displayName) + '</h2><p class="meta">' + sub + (calm ? ' ' + mark : '') + '</p></div></div>' + (calm ? more : mark) + '</div>' +
+      (c.note && (c.status !== 'confirmed' || open) ? '<div class="msg">' + esc(c.note) + '</div>' : '') + (when_ ? '<p class="meta">' + when_ + '</p>' : '') + acts + '</article>';
+  }
+  function connectionsTab() {
+    need('conns');
+    var all = state.conns || [];
+    function group(title, list, note) { return list.length ? '<section class="group"><h2 class="sect">' + esc(title) + ' <span class="count">' + list.length + '</span></h2>' + (note ? '<p class="meta">' + esc(note) + '</p>' : '') + '<div class="card people">' + list.map(connCard).join('') + '</div></section>' : ''; }
+    var known = all.filter(function (c) { return c.status === 'confirmed'; }), incoming = all.filter(function (c) { return c.status === 'pending' && c.awaiting === 'you'; }),
+      sent = all.filter(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }), ended = all.filter(function (c) { return c.status === 'ended'; });
+    var confirmed = known.length, open = !state.orbMin;
+    var orb = window.Olora.myOrb ? '<details class="fold orbfold" id="orbFold"' + (open ? ' open' : '') + '><summary>Your network at a glance</summary>' + (!open ? '' : '<div class="card inner">' +
+      '' +
+      '<p class="meta" id="orbText">' + (state.conns ? (confirmed ? 'You have ' + confirmed + ' confirmed connection' + (confirmed > 1 ? 's' : '') + '.' : 'You have no confirmed connections yet.') : 'Loading your connections…') + '</p>' +
+      (confirmed ? '<div class="seg orbmodes" role="group" aria-label="How to look at your network">' + [['all', 'Everyone'], ['new', 'New'], ['history', 'History']].map(function (m) { return '<button type="button" class="chip' + ((state.orbMode || 'all') === m[0] ? ' on' : '') + '" data-do="orbMode" data-k="' + m[0] + '" aria-pressed="' + ((state.orbMode || 'all') === m[0]) + '">' + m[1] + '</button>'; }).join('') + '</div>' : '') + '<div class="orbbox">' + window.Olora.myOrb(state.conns, state.orbMode || 'all') + '</div></div>') + '</details>' : '';
+    var body = group('Received', incoming, '') + group('Your connections', known, '') + group('Sent', sent, '') +
+      (ended.length ? '<details class="fold"><summary>Past connections (' + ended.length + ')</summary><div class="card people">' + ended.map(connCard).join('') + '</div></details>' : '');
+    var empty = '<div class="card empty-state"><h2>Your network starts with people you know.</h2><p class="sub">A connection exists only when both of you confirm it.</p><div class="actions"><button type="button" data-do="tab" data-k="search">Find someone</button><button type="button" class="sec" data-do="go" data-to="invites">Invite someone</button></div></div>';
+    return pageHead('Connections', 'People you know. Both of you confirm.') + connNav('connections') + orb +
+      panel('conns', 'Connections', body, '', false).replace(/^$/, '') + (state.conns && !all.length ? empty : '') +
+      (all.length ? hub('connections') : '') +
+      '<p class="meta">Both of you confirmed these. Use Manage to pause, remove, block or report.</p>';
+  }
+
+  // ================================================================ terms and age confirmation
+  var AGREED = 'olora.policy'; // remembers that this person has accepted, so a later launch does not wait for the answer
+  function setPolicy(p) {
+    state.policy = p;
+    var s = load(KEY);
+    try { if (p.accepted && s) localStorage.setItem(AGREED, JSON.stringify({ userId: s.userId })); else localStorage.removeItem(AGREED); } catch (e) { /* storage unavailable */ }
+  }
+  /** The server refused a request because the current terms are not accepted: ask it again what it wants. */
+  function termsChanged() {
+    try { localStorage.removeItem(AGREED); } catch (e) { /* storage unavailable */ }
+    // Ask again whatever the earlier answer was, including "this server has no such thing" from before it was updated.
+    var st = state.load.policy;
+    if (st && st !== 'loading' && !(state.policy && !state.policy.accepted)) { state.policy = null; stale('policy'); setTimeout(render, 0); }
+  }
+  /** null = continue into the app; otherwise the screen to show first. A server without this feature (404) asks nothing. */
+  function termsScreen(userId) {
+    need('policy');
+    var p = state.policy, st = state.load.policy || '';
+    if (p) return p.accepted ? null : state.consentManage ? '<div class="view-shell solo">' + views.account() + '</div>' : consentView();
+    if (st === 'err:HTTP_404' || st === 'err:NOT_FOUND') return null;
+    var before = load(AGREED); if (before && before.userId === userId) return null;
+    if (st.indexOf('err:') === 0) return '<div class="auth"><div class="card"><p class="empty" role="alert">' + esc(status(st.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="policy">Try again</button></div><button type="button" class="link" data-do="out">Sign out</button></div>';
+    return arriving ? gettingReady() : loadingView();
+  }
+  function consentView() {
+    var ready = state.checks.c18 && state.checks.cterms;
+    return step('terms', 'Meet the right people through trusted connections.', 'Olora helps you reach someone through a person you both know. Everyone involved agrees before anything happens, and nobody is added to your network without their say.',
+      '<form class="card" id="consentForm"><label class="switch"><input type="checkbox" id="c18"> <span>I am 18 or older.</span></label>' +
+      '<label class="switch"><input type="checkbox" id="cterms"> <span>I accept the <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</span></label>' +
+      '<button type="submit" id="consentGo"' + (isBusy('consent') || !ready ? ' disabled' : '') + '>' + spin(isBusy('consent'), 'Get started') + '</button></form>' +
+      '<button type="button" class="link" data-do="consentManage">Download or delete my data</button>');
+  }
+
+  // ================================================================ getting started: age and terms, username, phone number
+  var STEPS = ['terms', 'username', 'visibility', 'network'], arriving = false; // arriving: signed in a moment ago, nothing shown yet
+  /** One frame for every step: the same header and progress line, so that only the content moves. */
+  function step(name, title, tag, body, back) {
+    var n = STEPS.indexOf(name) + 1;
+    return '<div class="auth flow" data-step="' + name + '"><div class="flow-top"><img class="logo-lg" src="logo.svg" alt="olora"><span class="meta" role="status">Step ' + n + ' of ' + STEPS.length + '</span></div>' +
+      '<div class="flow-line" aria-hidden="true"><span class="at-' + n + '"></span></div>' +
+      '<div class="flow-body">' + (back ? '<button type="button" class="ghost back" data-do="stepBack" data-k="' + back + '">← Back</button>' : '') + '<h1 tabindex="-1" data-heading>' + title + '</h1><p class="tag">' + tag + '</p>' + body + '<button type="button" class="link" data-do="out">Sign out</button></div></div>';
+  }
+  function gettingReady() { return '<div class="auth ready" role="status"><img class="logo-lg" src="logo.svg" alt=""><p class="meta"><span class="spin dark" aria-hidden="true"></span> Getting things ready…</p></div>'; }
+  function calm() { return (function () { try { if (localStorage.getItem('olora.motion') === 'reduce') return true; } catch (e) { /* storage unavailable */ } return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); })(); }
+  var EASE = 'cubic-bezier(.2,.8,.2,1)';
+  /** Shows a step. When it is a different step from the one on screen, the old one slides away as the new one arrives. */
+  function showStep(markup) {
+    var before = root.querySelector('.flow'), from = before && before.getAttribute('data-step');
+    var ghost = from ? before.querySelector('.flow-body').cloneNode(true) : null, top = ghost ? before.querySelector('.flow-body').offsetTop : 0;
+    setView(markup);
+    var now = root.querySelector('.flow'); if (!now) return;
+    var to = now.getAttribute('data-step'), changed = state.step !== to; state.step = to; arriving = false;
+    if (!changed) return;
+    window.scrollTo(0, 0);
+    var head = now.querySelector('[data-heading]'); if (head) head.focus({ preventScroll: true });
+    if (calm() || !now.animate) return;
+    var body = now.querySelector('.flow-body'), moved = from && from !== to;
+    now.classList.add('moving'); setTimeout(function () { now.classList.remove('moving'); }, 800); // no sideways scroll while things are off to one side
+    if (moved) {
+      // A picture of the previous step: nothing in it can be pressed, found by id or read aloud.
+      Array.prototype.forEach.call(ghost.querySelectorAll('*'), function (e) { ['id', 'name', 'data-do', 'data-heading'].forEach(function (x) { e.removeAttribute(x); }); if (e.tagName === 'BUTTON' || e.tagName === 'INPUT') e.disabled = true; });
+      ghost.className = 'flow-body flow-ghost'; ghost.setAttribute('aria-hidden', 'true'); ghost.setAttribute('inert', ''); ghost.style.top = top + 'px'; now.appendChild(ghost);
+      var out = ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-36px)' }], { duration: 220, easing: 'ease-in', fill: 'forwards' });
+      out.onfinish = out.oncancel = function () { ghost.remove(); };
+      var line = now.querySelector('.flow-line span'), a = STEPS.indexOf(from) + 1, b = STEPS.indexOf(to) + 1;
+      if (line && a > 0 && b > 0) line.animate([{ transform: 'scaleX(' + a / STEPS.length + ')' }, { transform: 'scaleX(' + b / STEPS.length + ')' }], { duration: 520, easing: EASE });
+    }
+    Array.prototype.forEach.call(body.children, function (child, i) {
+      child.animate([{ opacity: 0, transform: moved ? 'translateX(32px)' : 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: (moved ? 90 : 40) + i * 55, easing: EASE, fill: 'backwards' });
+    });
+  }
+  /** The last step is done: the app itself rises into view. */
+  function arrive() {
+    if (calm()) return;
+    var v = root.querySelector('.view-shell'), t = root.querySelector('.tabs');
+    if (v && v.animate) v.animate([{ opacity: 0, transform: 'translateY(22px)' }, { opacity: 1, transform: 'none' }], { duration: 520, easing: EASE });
+    if (t && t.animate && matchMedia('(max-width: 899px)').matches) t.animate([{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 460, delay: 120, easing: EASE, fill: 'backwards' });
+  }
+
+  // ---- phone numbers: India and Kyrgyzstan for now (the server applies the same rule, apps/api/src/admin/contacts.ts)
+  var COUNTRIES = { IN: { name: 'India', code: '91', digits: 10, groups: [5, 5], valid: /^[6-9][0-9]{9}$/, example: '98765 43210' },
+    KG: { name: 'Kyrgyzstan', code: '996', digits: 9, groups: [3, 3, 3], valid: /^[1-9][0-9]{8}$/, example: '555 123 456' } };
+  var HAS_PHONE = 'olora.phone'; // remembers that this person has given a number, so a later launch does not wait to ask
+  function rememberPhone() { var s = load(KEY); if (s) save(HAS_PHONE, { userId: s.userId }); }
+  function guessCountry() { var zone = ''; try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* unknown */ } return zone === 'Asia/Bishkek' ? 'KG' : 'IN'; }
+  /** What was typed or pasted → the country and the number without its country code. */
+  function readPhone(raw, country) {
+    var digits = String(raw).replace(/[^0-9]/g, ''), plus = /^\s*(\+|00)/.test(raw);
+    if (plus) {
+      digits = digits.replace(/^00/, '');
+      Object.keys(COUNTRIES).forEach(function (k) { if (digits.indexOf(COUNTRIES[k].code) === 0) { country = k; } });
+      if (digits.indexOf(COUNTRIES[country].code) === 0) digits = digits.slice(COUNTRIES[country].code.length);
+      else return { country: country, digits: digits, foreign: digits.length > 2, partial: true }; // not (yet) a code we accept
+    } else {
+      var c = COUNTRIES[country];
+      if (digits.length === c.digits + c.code.length && digits.indexOf(c.code) === 0) digits = digits.slice(c.code.length); // filled in with its code
+      digits = digits.replace(/^0+/, ''); // the trunk zero used inside the country
+    }
+    return { country: country, digits: digits.slice(0, 15), foreign: false };
+  }
+  function layout(digits, country) {
+    var out = [], at = 0;
+    COUNTRIES[country].groups.forEach(function (n) { if (at < digits.length) out.push(digits.slice(at, at + n)); at += n; });
+    if (digits.length > at) out.push(digits.slice(at));
+    return out.join(' ');
+  }
+  function phoneVerdict(p) {
+    var c = COUNTRIES[p.country], n = p.digits.length;
+    if (p.foreign) return { ok: false, bad: true, text: 'Only Indian (+91) and Kyrgyz (+996) numbers can be used for now.' };
+    if (p.partial) return { ok: false, text: 'Type +91 or +996, then your number.' };
+    if (!n) return { ok: false, text: c.digits + ' digits, for example ' + c.example + '.' };
+    if (p.country === 'IN' && !/^[6-9]/.test(p.digits)) return { ok: false, bad: true, text: 'Indian mobile numbers start with 6, 7, 8 or 9.' };
+    if (n < c.digits) return { ok: false, text: (c.digits - n) + ' more digit' + (c.digits - n > 1 ? 's' : '') + '.' };
+    if (!c.valid.test(p.digits)) return { ok: false, bad: true, text: n > c.digits ? 'That is too long. ' + c.name + ' numbers have ' + c.digits + ' digits.' : 'Check that number.' };
+    return { ok: true, text: '+' + c.code + ' ' + layout(p.digits, p.country) + ' looks right.' };
+  }
+  /** The country switch and the number box. `saved` is the number already on the account, if any. */
+  function phoneField(saved) {
+    var typed = state.draft.pp, start = readPhone(saved || '', saved && saved.indexOf('+996') === 0 ? 'KG' : 'IN');
+    var country = state.country || (saved ? start.country : guessCountry()); state.country = country;
+    var p = readPhone(typed !== undefined ? typed : saved ? layout(start.digits, start.country) : '', country), v = phoneVerdict(p);
+    return '<div class="cc" role="group" aria-label="Country" data-sel="' + country + '">' + Object.keys(COUNTRIES).map(function (k) { return '<button type="button" data-do="country" data-k="' + k + '" aria-pressed="' + (k === country) + '">' + COUNTRIES[k].name + ' <span>+' + COUNTRIES[k].code + '</span></button>'; }).join('') + '</div>' +
+      '<label for="pp">Mobile number</label><div class="phonebox' + (v.ok ? ' ok' : '') + '"><span id="ppCode" aria-hidden="true">+' + COUNTRIES[country].code + '</span><input id="pp" type="tel" inputmode="tel" maxlength="24" autocomplete="tel-national" placeholder="' + COUNTRIES[country].example + '" value="' + esc(p.partial || (!p.digits && typed) ? typed : layout(p.digits, country)) + '" aria-describedby="ppHint" required></div>' +
+      '<p id="ppHint" class="meta' + (v.bad ? ' err-text' : v.ok ? ' ok-text' : '') + '" aria-live="polite">' + esc(v.text) + '</p>';
+  }
+  /** Tidies the number while it is typed, in place: no redraw, and the cursor stays after the same digit. */
+  function tidyPhone(input) {
+    var raw = input.value, caret = input.selectionStart === null ? raw.length : input.selectionStart, p = readPhone(raw, state.country || guessCountry()), atEnd = caret >= raw.length;
+    var before = raw.slice(0, caret).replace(/[^0-9]/g, '').length;
+    state.country = p.country;
+    // A country code is left as typed until the number after it begins; then the switch above shows it instead.
+    if (!p.foreign && !p.partial && !/^\s*0{1,2}$/.test(raw) && !(/^\s*(\+|00)/.test(raw) && !p.digits)) {
+      var text = layout(p.digits, p.country); input.value = text;
+      var at = text.length; if (!atEnd) { at = 0; for (var seen = 0; at < text.length && seen < before; at++) if (text[at] !== ' ') seen++; }
+      if (document.activeElement === input) input.setSelectionRange(at, at);
+    }
+    paintPhone(p);
+  }
+  function paintPhone(p) {
+    var v = phoneVerdict(p), c = COUNTRIES[p.country], box = document.querySelector('.cc'), code = document.getElementById('ppCode'), input = document.getElementById('pp'), hint = document.getElementById('ppHint'), go_ = document.getElementById('phoneGo');
+    if (!input) return;
+    if (box) { box.setAttribute('data-sel', p.country); Array.prototype.forEach.call(box.querySelectorAll('button'), function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-k') === p.country); }); }
+    if (code) code.textContent = '+' + c.code;
+    input.placeholder = c.example;
+    var was = input.parentNode.classList.contains('ok'); input.parentNode.classList.toggle('ok', v.ok); if (v.ok && !was) haptic('select');
+    if (hint) { hint.textContent = v.text; hint.className = 'meta' + (v.bad ? ' err-text' : v.ok ? ' ok-text' : ''); }
+    if (go_) go_.disabled = isBusy('phone') || !v.ok;
+  }
+  /** The full number, or null after saying what is wrong with it. */
+  function typedPhone() {
+    var p = readPhone(val('pp'), state.country || guessCountry()), v = phoneVerdict(p);
+    if (!v.ok) { toast(v.bad ? v.text : 'Enter your ' + COUNTRIES[p.country].digits + '-digit mobile number.'); return null; }
+    return '+' + COUNTRIES[p.country].code + p.digits;
+  }
+  // ================================================================ a blocked account
+  /** The server said this account is restricted: find out how, once. */
+  function restricted() { if (!state.checkAccount) { state.checkAccount = true; stale('mine'); setTimeout(render, 0); } }
+  /** null = carry on; a suspended account sees only the decision, the appeal, its data and the way out. */
+  function blockedScreen() {
+    if (!state.checkAccount) return null;
+    need('mine');
+    var m = state.moderation; if (!m) return null;
+    var live = m.restrictions.filter(function (r) { return r.kind === 'suspend_temporary' || r.kind === 'suspend_permanent'; });
+    if (!live.length) return null;
+    if (state.consentManage) return '<div class="view-shell solo">' + views.account() + '</div>';
+    var lasting = live.some(function (r) { return r.kind === 'suspend_permanent'; }), until = live.map(function (r) { return r.endsAt; }).filter(Boolean).sort().pop();
+    return '<div class="auth blocked"><img class="logo-lg" src="logo.svg" alt="olora"><h1 tabindex="-1" data-heading>Your account is blocked</h1>' +
+      '<p class="tag">' + (lasting ? 'You cannot use Olora unless this decision is changed.' : 'You can use Olora again after ' + esc(when(until)) + '.') + '</p>' +
+      m.decisions.filter(function (d) { return d.action === 'suspend_temporary' || d.action === 'suspend_permanent'; }).slice(0, 1).map(function (d) {
+        return '<div class="card"><h2>The reason given</h2><div class="msg">' + esc(d.reason) + '</div><p class="meta">Decided ' + esc(when(d.at)) + '</p>' +
+          (d.appeal ? '<p class="notice" role="status">Appeal ' + esc(d.appeal.status === 'open' ? 'sent. It is waiting for a review.' : d.appeal.status) + (d.appeal.note ? ' — ' + esc(d.appeal.note) : '') + '</p>'
+            : '<form data-form="appealForm" id="appeal-' + esc(d.actionId) + '" data-id="' + esc(d.actionId) + '"><label for="ap-' + esc(d.actionId) + '">Ask for another look</label><textarea id="ap-' + esc(d.actionId) + '" rows="3" minlength="10" maxlength="1000" required placeholder="Why should this be changed?"></textarea><button type="submit"' + (isBusy('appeal:' + d.actionId) ? ' disabled' : '') + '>' + spin(isBusy('appeal:' + d.actionId), 'Send appeal') + '</button></form>') + '</div>';
+      }).join('') +
+      '<button type="button" class="sec" data-do="checkAccount">Check again</button><button type="button" class="link" data-do="consentManage">Download or delete my data</button><button type="button" class="link" data-do="out">Sign out</button></div>';
+  }
+
+  // ================================================================ notifications
+  var UPDATE_TEXT = { introduction_requested: 'Someone you know asked you for an introduction.', introduction_consent_needed: 'An introduction is waiting for your answer.',
+    introduction_accepted: 'An introduction was accepted.', introduction_declined: 'An introduction request was declined.',
+    introduction_cancelled: 'An introduction request was cancelled.', introduction_expired: 'An introduction request expired.' };
+  function badge(tab) {
+    var n = state.inbox; if (!n) return '';
+    var count = tab === 'introductions' ? n.waiting.introductions : tab === 'connections' ? n.waiting.connections : 0;
+    if (count > 0) return '<span class="badge">' + (count > 9 ? '9+' : count) + '<span class="sr"> waiting for you</span></span>';
+    return tab === 'introductions' && n.unread > 0 ? '<span class="badge dot"><span class="sr">new updates</span></span>' : '';
+  }
+  function updatesBlock() {
+    var n = state.inbox, st = state.load.inbox || '';
+    if (!n) {
+      if (st.indexOf('err:') !== 0 || st === 'err:HTTP_404' || st === 'err:NOT_FOUND') return '';
+      return '<div class="card"><h2>Updates</h2><p class="empty" role="alert">' + esc(status(st.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="inbox">Try again</button></div>';
+    }
+    if (!n.items.length) return '';
+    var shown = state.allUpdates ? n.items : n.items.slice(0, 3);
+    return '<section class="card list updates" aria-label="Updates"><h2>Updates</h2>' + shown.map(function (u) {
+      var isNew = !u.read || state.fresh[u.id];
+      return '<button type="button" class="rowlink update' + (isNew ? ' new' : '') + '" data-do="openIntro" data-id="' + esc(u.requestId) + '"><span><span class="what">' + esc(UPDATE_TEXT[u.event] || 'An introduction changed.') + '</span><span class="meta">' + (isNew ? 'New · ' : '') + esc(when(u.createdAt)) + '</span></span></button>';
+    }).join('') + (n.items.length > 3 ? '<button type="button" class="link more" data-do="allUpdates" aria-expanded="' + state.allUpdates + '">' + (state.allUpdates ? 'Show fewer' : 'Show all updates') + '</button>' : '') + '</section>';
+  }
+  /** Seeing the list is reading it. They stay labelled "New" until the person leaves the tab. */
+  function markSeen() {
+    var n = state.inbox;
+    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('.updates')) return;
+    var upTo = n.items[0].id, owner = state.owner; if (marking === upTo) return;
+    marking = upTo;
+    call('POST', '/v1/notifications/read', { upTo: upTo }).then(function () {
+      if (state.owner !== owner || !state.inbox) return;
+      state.inbox.items.forEach(function (u) { if (!u.read) { state.fresh[u.id] = true; u.read = true; } });
+      state.inbox.unread = 0; marking = null; // so an older answer that arrives late is marked again
+      if (state.load.inbox === 'loading') stale('inbox'); // an answer already on its way was written before this: ask again
+      persist(); render();
+    }, function () { marking = null; }); // tried again the next time the list is opened
+  }
+
+  // ---- phone notifications: shown by Android for updates the app has fetched. No push service, so none arrive while the app is closed.
+  var dev = { perm: 'unknown' };
+  function devPlug() { var c = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; return c && c.OloraNotify || null; }
+  function devOn() { try { return localStorage.getItem('olora.devNotify') === '1'; } catch (e) { return false; } }
+  function devSet(v) { try { if (v) localStorage.setItem('olora.devNotify', '1'); else localStorage.removeItem('olora.devNotify'); } catch (e) { /* kept for this visit only */ } }
+  function newer(a, b) { a = String(a); b = String(b); return a.length !== b.length ? a.length > b.length : a > b; } // ids are whole numbers as text
+  function devBaseline(j) { try { localStorage.setItem('olora.devSeen', j && j.items && j.items.length ? String(j.items[0].id) : '0'); } catch (e) { /* ignore */ } }
+  function devCheck() { var P = devPlug(); if (!P) return Promise.resolve(); return P.check().then(function (r) { var was = dev.perm; dev.perm = r.notifications; if (was !== dev.perm && state.owner !== null) setTimeout(render, 0); if (r.notifications !== 'granted' && devOn()) { devSet(false); pushRemove(); } else if (r.notifications === 'granted' && devOn()) pushRegister(); }, function () { dev.perm = 'unknown'; }); }
+  function devNotify(j) {
+    var P = devPlug(); if (!P || !devOn() || dev.perm !== 'granted' || !j || !j.items) return;
+    var seen = '0'; try { seen = localStorage.getItem('olora.devSeen') || '0'; } catch (e) { /* ignore */ }
+    var fresh = j.items.filter(function (u) { return !u.read && newer(u.id, seen); });
+    if (!fresh.length) return;
+    devBaseline(j);
+    var body = fresh.length === 1 ? (UPDATE_TEXT[fresh[0].event] || 'An introduction changed.') : fresh.length + ' updates are waiting for you.';
+    P.show({ id: 1, title: 'Olora', body: body }).catch(function () { /* the person turned notifications off in settings */ });
+  }
+  // ---- push (FCM): lets the server reach this phone while the app is closed. Only a delivery address is sent; it is removed at sign-out.
+  var pushWired = false;
+  function pushPlug() { var c = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; return c && c.PushNotifications || null; }
+  function pushSave(t) { try { if (t) localStorage.setItem('olora.pushToken', t); else localStorage.removeItem('olora.pushToken'); } catch (e) { /* kept for this visit only */ } }
+  function pushToken() { try { return localStorage.getItem('olora.pushToken') || ''; } catch (e) { return ''; } }
+  function pushRegister() {
+    var P = cfg.pushNative === true ? pushPlug() : null; if (!P || !devOn() || dev.perm !== 'granted' || state.owner === null) return;
+    if (!pushWired) {
+      pushWired = true;
+      P.addListener('registration', function (t) { if (!t || !t.value || state.owner === null) return; pushSave(t.value); call('PUT', '/v1/devices/push', { token: t.value }).catch(function () { pushSave(''); }); });
+      P.addListener('registrationError', function () { /* push is optional: the app still shows updates when it is open */ });
+      P.addListener('pushNotificationActionPerformed', function () { state.tab = 'introductions'; state.sub = null; render(); });
+    }
+    try { P.register(); } catch (e) { /* ignore */ }
+  }
+  function pushRemove() {
+    var t = pushToken(), P = pushPlug(); pushSave('');
+    if (!t) return Promise.resolve();
+    if (P && P.unregister) { try { P.unregister(); } catch (e) { /* ignore */ } }
+    return call('POST', '/v1/devices/push/remove', { token: t }).catch(function () { /* the server drops dead tokens by itself */ });
+  }
+  function devCard() {
+    var P = devPlug(), p = dev.perm;
+    if (!P) return '<p class="meta">Phone notifications work in the Olora Android app.</p>';
+    var on = devOn() && p === 'granted';
+    return '<label class="switch"><input type="checkbox" data-do="devToggle"' + (on ? ' checked' : '') + '> <span><strong>Phone notifications</strong><br><span class="meta">Android shows a notice when you open Olora and something new is waiting. Olora has no push service, so nothing arrives while the app is closed.</span></span></label>' +
+      (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
+  }
+  /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
+  function devAsked() { try { return localStorage.getItem('olora.devAsked') === '1'; } catch (e) { return false; } }
+  function devMarkAsked() { try { localStorage.setItem('olora.devAsked', '1'); } catch (e) { /* ask again next visit */ } }
+  function devAskCard() {
+    if (!devPlug() || devAsked() || dev.perm !== 'prompt') return '';
+    return '<section class="card" role="region" aria-label="Phone notifications"><h2>Get notified on your phone</h2><p class="sub">Know when someone answers an introduction. Android will ask you next.</p>' +
+      '<div class="actions"><button type="button" data-do="devAllow">Allow</button><button type="button" class="sec" data-do="devLater">Not now</button></div></section>';
+  }
+  /** Quiet check for something new: the screen is redrawn only when the answer differs. */
+  function refreshInbox() {
+    var owner = state.owner;
+    if (owner === null || document.hidden || !state.inbox) return;
+    call('GET', '/v1/notifications', undefined, { keep: true }).then(function (j) {
+      if (state.owner !== owner || JSON.stringify(j) === JSON.stringify(state.inbox)) return;
+      state.inbox = j; persist(); stale('intros', 'conns'); render(); devNotify(j);
+    }, function () { /* the next check will try again */ });
+  }
+
+  // ================================================================ username
+  var UN_PROBLEM = { too_short: 'At least 3 characters.', too_long: 'At most 30 characters.', characters: 'Use only letters, numbers, dots and underscores.', edges: 'Start and end with a letter or number.',
+    repeated: 'No two dots or underscores in a row.', reserved: 'That name is reserved.', taken: 'That username is taken.' };
+  function unameHint() {
+    var c = state.unameCheck; if (!c) return '<p class="meta">3–30 characters: letters, numbers, dots, underscores. Lowercase.</p>';
+    if (c.pending) return '<p class="meta">Checking…</p>';
+    if (c.error) return '<p class="meta err-text" role="alert">Could not check right now. You can still press the button and we will try to save it.</p>';
+    return c.available ? '<p class="meta ok-text">@' + esc(c.name) + ' is available.</p>' : '<p class="meta err-text" role="alert">' + esc(UN_PROBLEM[c.reason] || 'Not available.') + '</p>';
+  }
+  var unameTimer = null;
+  // The save button only unlocks once the typed name has been checked and is free (or the check itself could not run; the server stays the final judge).
+  function unameReady() { var c = state.unameCheck; return !!c && !c.pending && (c.available === true || c.error === true); }
+  function refreshUname() {
+    var h = document.getElementById('unHint'); if (h) h.innerHTML = unameHint();
+    var b = document.getElementById('unGo'), g = document.getElementById('gu'); if (b) b.disabled = isBusy('username') || !(unameReady() || (g && state.profile && cleanUsername(g.value) === state.profile.username));
+  }
+  // Saves the username and only reports success when the server confirms it is now on the profile.
+  function saveUsername(name) {
+    return call('PUT', '/v1/profile/username', { username: name }).then(function (j) {
+      if (!j || !j.profile || j.profile.username !== name) throw { code: 'INTERNAL' };
+      state.profile = j.profile; state.unameCheck = null;
+    }, function (e) {
+      if (e && e.code === 'USERNAME_TAKEN') state.unameCheck = { name: name, available: false, reason: 'taken' };
+      else if (e && e.code === 'INVALID_INPUT') state.unameCheck = { name: name, available: false, reason: 'characters' };
+      throw e;
+    });
+  }
+  function checkUsername(raw) {
+    var name = cleanUsername(raw), version = ++state.unameVersion; clearTimeout(unameTimer);
+    if (!name) { state.unameCheck = null; return; }
+    state.unameCheck = { pending: true, name: name };
+    unameTimer = setTimeout(function () {
+      call('GET', '/v1/username/check?username=' + encodeURIComponent(name), undefined, { keep: true }).then(
+        function (j) { if (state.unameVersion === version) state.unameCheck = { name: name, available: j.available === true, reason: j.reason }; },
+        function () { if (state.unameVersion === version) state.unameCheck = { name: name, error: true }; })
+        .then(function () { if (state.unameVersion === version) refreshUname(); });
+    }, 350);
+  }
+  // Shown once, before anything else, for accounts that do not have a username yet (new sign-ups, Google sign-ins, accounts from before usernames existed).
+  function usernameGate() {
+    var p = state.profile || {};
+    return step('username', 'Set up your profile', 'This is what people see when they look you up. You can change it later.',
+      '<form class="card" id="gateForm"><div class="photo-row"><button type="button" class="avatar-btn" data-do="pickPhoto" aria-label="Choose a profile photo (optional)">' + avatar(p) + '</button><input type="file" id="photoFile" class="sr" accept="image/jpeg,image/png,image/webp,image/gif" tabindex="-1" aria-label="Photo file"><span class="meta">Photo (optional). Add one now or later.</span></div>' +
+      '<label for="gn">Name</label><input id="gn" maxlength="100" autocomplete="name" value="' + esc(p.displayName || '') + '" required>' +
+      '<label for="gu">Username</label><input id="gu" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. ann.lee" required value="' + esc(p.username || '') + '"><div id="unHint">' + unameHint() + '</div>' +
+      '<p class="meta">People who know your username can find you if you allow it next. Your email stays private.</p>' +
+      '<button type="submit" id="unGo"' + (isBusy('username') || !(unameReady() || (p.username && cleanUsername(state.draft.gu === undefined ? p.username : state.draft.gu) === p.username)) ? ' disabled' : '') + '>' + spin(isBusy('username'), 'Continue') + '</button></form>');
+  }
+  // ---- the steps after the profile: who may find you, and a first look at the network. Progress is kept on this device so a refresh resumes here.
+  var SETUP = 'olora.setup';
+  function setup() { var v = load(SETUP); return v && v.userId === state.owner ? v : null; }
+  function setSetup(patch) { var v = setup() || { userId: state.owner }; Object.keys(patch).forEach(function (k) { v[k] = patch[k]; }); save(SETUP, v); }
+  /** null = nothing left to ask. Accounts that existed before this flow have no record and are never asked. */
+  // ================================================================ required after sign-in: confirm email, confirm number, add a password
+  // The server says which steps apply (only those it can really deliver), so a missing provider never traps anyone. If the answer cannot be had
+  // (offline, an older server), the app opens as usual rather than blocking.
+  var SEC_ERR = { CODE_INVALID: 'That code is not right. Check it and try again.', COOLDOWN: 'Wait a minute before asking for another code.', QUOTA_EXCEEDED: 'Too many codes today. Try again tomorrow.', DELIVERY_UNAVAILABLE: 'Olora could not send the code right now. Try again later.', INVALID_INPUT: 'Use at least 10 characters, and not your email address.', ALREADY_EXISTS: 'This is already done.' };
+  function secFail(e) { if (e && SEC_ERR[e.code]) { toast(SEC_ERR[e.code]); return; } throw e; }
+  function secPending() {
+    var s = state.setupInfo; if (!s) return [];
+    var ph = state.data.phone, phoneDone = s.phone.done || !!(ph && ph.verified);
+    return [['email', s.email.required && !s.email.done], ['phone', s.phone.required && !phoneDone], ['password', s.password.required && !s.password.done]].filter(function (x) { return x[1]; }).map(function (x) { return x[0]; });
+  }
+  function secFrame(at, total, title, tag, body) {
+    return '<div class="auth flow" data-step="sec-' + at + '"><div class="flow-top"><img class="logo-lg" src="logo.svg" alt="olora"><span class="meta" role="status">Step ' + at.n + ' of ' + total + '</span></div>' +
+      '<div class="flow-body"><h1 tabindex="-1" data-heading>' + esc(title) + '</h1><p class="tag">' + esc(tag) + '</p>' + body + '<button type="button" class="link" data-do="out">Sign out</button></div></div>';
+  }
+  // Once everything is done, the app does not wait for the check on later launches: it opens at once and looks again in the background (at most once a day).
+  function secKnownDone() { try { var v = JSON.parse(localStorage.getItem('olora.setupOk') || 'null'); return !!v && v.who === state.owner && Date.now() - v.at < 86400000; } catch (e) { return false; } }
+  function secRemember() { try { localStorage.setItem('olora.setupOk', JSON.stringify({ who: state.owner, at: Date.now() })); } catch (e) { /* checked again next launch */ } }
+  function securityGate() {
+    need('setupInfo');
+    if (!state.setupInfo) return secKnownDone() || (state.load.setupInfo && state.load.setupInfo.indexOf('err:') === 0) ? null : gettingReady();
+    var todo = secPending(); if (!todo.length) { secRemember(); return null; }
+    try { localStorage.removeItem('olora.setupOk'); } catch (e) { /* ignore */ }
+    var s = state.setupInfo, all = ['email', 'phone', 'password'].filter(function (k) { return s[k].required; }), at = todo[0];
+    var pos = { toString: function () { return at; }, n: all.indexOf(at) + 1 };
+    var sent = state.secSent === at;
+    if (at === 'email') return secFrame(pos, all.length, 'Confirm your email', 'We will send a 6-digit code to ' + s.email.hint + '.',
+      '<div class="card">' + (sent ? '<p class="meta" role="status">Code sent. Check your inbox.</p><form id="secEmailForm" novalidate><label for="sc">6-digit code</label><input id="sc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>' +
+        '<button type="submit"' + (isBusy('secEmail') ? ' disabled' : '') + '>' + spin(isBusy('secEmail'), 'Confirm email') + '</button></form>' : '') +
+        '<button type="button"' + (sent ? ' class="ghost"' : '') + ' data-do="secSend" data-k="email"' + (isBusy('secSend') ? ' disabled' : '') + '>' + spin(isBusy('secSend'), sent ? 'Send a new code' : 'Send code') + '</button></div>');
+    if (at === 'phone') return secFrame(pos, all.length, 'Confirm your mobile number', 'Used to keep your account safe. Never shown to other members.', phoneBlock(true));
+    return secFrame(pos, all.length, 'Add a password', 'A password gives you a second way in. We will email you a code first.',
+      '<div class="card">' + (sent ? '<p class="meta" role="status">Code sent to ' + esc(s.email.hint) + '.</p><form id="secPwForm" novalidate><label for="sc">6-digit code</label><input id="sc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>' +
+        '<label for="np1">New password (at least 10 characters)</label><input id="np1" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>' +
+        '<label for="np2">Repeat password</label><input id="np2" type="password" autocomplete="new-password" minlength="10" maxlength="128" required>' +
+        '<button type="submit"' + (isBusy('secPw') ? ' disabled' : '') + '>' + spin(isBusy('secPw'), 'Save password') + '</button></form>' : '') +
+        '<button type="button"' + (sent ? ' class="ghost"' : '') + ' data-do="secSend" data-k="password"' + (isBusy('secSend') ? ' disabled' : '') + '>' + spin(isBusy('secSend'), sent ? 'Send a new code' : 'Send code') + '</button></div>');
+  }
+  function setupStep() {
+    var v = setup(), p = state.profile; if (!v || !p) return null;
+    var at = state.setupView || (!v.vis ? 'visibility' : !v.net ? 'network' : null);
+    if (!at) return null;
+    if (at === 'username') return usernameGate();
+    if (at === 'visibility') {
+      var on = state.draft.vis !== undefined ? state.draft.vis === 'yes' : true; // findable unless the person says otherwise
+      return step('visibility', 'Would you like people to find you on Olora?', 'You decide. You can change this at any time in Profile → Privacy.',
+        '<form class="card" id="visForm"><fieldset class="choice"><legend class="sr">Who can find you</legend>' +
+        '<label class="opt"><input type="radio" name="vis" value="no"' + (on ? '' : ' checked') + '><span><strong>No, keep my profile private.</strong><br><span class="meta">Nobody can look you up. You can still find people and connect with them.</span></span></label>' +
+        '<label class="opt"><input type="radio" name="vis" value="yes"' + (on ? ' checked' : '') + '><span><strong>Yes, people can find me.</strong><br><span class="meta">People who know your username can look you up, ask to connect, and see whether someone could introduce you. Your email and phone number stay hidden.</span></span></label></fieldset>' +
+        '<button type="submit"' + (isBusy('vis') ? ' disabled' : '') + '>' + spin(isBusy('vis'), 'Continue') + '</button></form>', 'username');
+    }
+    return step('network', 'Start with someone you know', 'Olora works through people you already know. Add one, or skip and look around first.',
+      '<div class="card"><button type="button" data-do="netGo" data-k="find">Find someone</button><button type="button" class="sec" data-do="netGo" data-k="communities">Join a community</button><button type="button" class="sec" data-do="netGo" data-k="invites">Invite someone I know</button><button type="button" class="sec" data-do="netGo" data-k="email">Confirm my email</button></div>' +
+      '<div class="card"><h2>How it works</h2><p class="meta"><strong>Connections → Find people</strong> is where you search for a person. If someone you both know can help, you can ask for an introduction. <strong>Connections</strong> are people you know, and both of you must confirm. <strong>Introductions</strong> is where every request waits for an answer, and nobody is introduced until each person agrees.</p></div>' +
+      '<button type="button" class="link" data-do="netGo" data-k="skip">Skip for now</button>', 'visibility');
+  }
+
+  // ================================================================ profile & privacy
+
+  function row(label, to) { return '<button type="button" class="rowlink" data-do="go" data-to="' + to + '"><span class="rl">' + label + '</span></button>'; }
+  /** The Profile tab is a summary and a menu; each group of settings has its own screen. */
+  function profileTab() {
+    var p = state.profile, facts = [p.headline, p.location].filter(Boolean).join(' · ');
+    var find = p.discoverable ? 'People who know your username can find you.' : 'Nobody can look you up.';
+    return '<header class="me">' + avatar(p) + '<div><h1 tabindex="-1" data-heading>' + esc(p.displayName) + '</h1><p>' + handleOf(p) + '</p>' + (facts ? '<p class="sub">' + esc(facts) + '</p>' : '') +
+      '<p class="meta"><span class="pill ' + (p.discoverable ? 'ok' : 'mute') + '">' + esc(p.discoverable ? 'Findable' : 'Private') + '</span> ' + esc(find) + '</p></div></header>' +
+      hub('profile') +
+      '<section aria-labelledby="pgYou"><h2 class="sect" id="pgYou">Your profile</h2><div class="card list">' + row('Edit profile', 'editProfile') + row('Skills &amp; interests', 'discoveryInfo') + row('Communities', 'communities') + '</div></section>' +
+      '<section aria-labelledby="pgPriv"><h2 class="sect" id="pgPriv">Privacy and discovery</h2><div class="card list">' + row('Privacy &amp; safety', 'privacy') + row('Trust &amp; verification', 'trust') + row('Nearby and contacts', 'finding') + '</div></section>' +
+      '<section aria-labelledby="pgAcct"><h2 class="sect" id="pgAcct">Account</h2><div class="card list">' + row('Account, security &amp; passkeys', 'security') + row('Settings, theme &amp; notifications', 'settings') + row('Invitations', 'invites') + row('Help &amp; support', 'help') + '</div></section>' +
+      '<div class="card list"><button type="button" class="rowlink" data-do="out">Sign out</button></div>';
+  }
+  views.editProfile = function () {
+    var p = state.profile, other = p.identities;
+    return subHeader('', 'Edit profile') +
+      '<div class="card photo-edit"><button type="button" class="avatar-btn" data-do="pickPhoto" aria-label="Choose a profile photo">' + avatar(p) + '</button>' +
+      '<input type="file" id="photoFile" class="sr" accept="image/jpeg,image/png,image/webp,image/gif" tabindex="-1" aria-label="Photo file">' +
+      '<div class="actions"><button type="button" class="sec" data-do="pickPhoto"' + (isBusy('photo') ? ' disabled' : '') + '>' + spin(isBusy('photo'), p.avatarUrl ? 'Change photo' : 'Upload photo') + '</button>' +
+      (p.avatarUrl ? '<button type="button" class="ghost" data-do="rmPhoto"' + (isBusy('photo') ? ' disabled' : '') + '>Remove photo</button>' : '') + '</div>' +
+      '<p class="meta">Optional. Location details are removed. Shown to people who can see your profile.</p></div>' +
+      '<form class="card" id="profForm"><label for="pn">Display name</label><input id="pn" maxlength="100" value="' + esc(p.displayName) + '" required>' +
+      '<label for="ph">Headline (optional)</label><input id="ph" maxlength="120" value="' + esc(p.headline || '') + '" placeholder="e.g. Solar engineer">' +
+      '<label for="pl">Place (optional)</label><input id="pl" maxlength="80" value="' + esc(p.location || '') + '" placeholder="e.g. Pune">' +
+      '<label for="pd">How people can tell it is you (optional)</label><input id="pd" maxlength="160" value="' + esc(p.distinguishingNote || '') + '" placeholder="e.g. The one who runs the Tuesday study group">' +
+      '<p class="meta">Shown to people who can find you. Your own words, not verified.</p>' +
+      '<button type="submit"' + (isBusy('profile') ? ' disabled' : '') + '>' + spin(isBusy('profile'), 'Save profile') + '</button></form>' +
+      '<form class="card" id="unameForm"><h2>Username</h2><p class="sub">Your public handle: <strong>@' + esc(p.username) + '</strong></p>' +
+      (p.usernameChangeableAt ? '<p class="meta">You can change it again after ' + esc(when(p.usernameChangeableAt)) + '.</p>' :
+        '<label for="nu">New username</label><input id="nu" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username" required><div id="unHint">' + unameHint() + '</div>' +
+        '<button type="submit" class="sec" id="unGo"' + (isBusy('username') || !unameReady() ? ' disabled' : '') + '>' + spin(isBusy('username'), 'Change username') + '</button><p class="meta">Your old username becomes available to others. You can change it once a week.</p>') + '</form>' +
+      '<div class="card"><h2>Other accounts</h2><p class="sub">Self-declared, shown only to you, and not verified.</p>' +
+      (other.length ? other.map(function (x) { return '<div class="route"><div><strong>' + esc(x.platform) + '</strong> ' + esc(x.username) + '<p class="meta">Self-declared · not verified</p></div><button class="ghost" data-do="rmId" data-id="' + esc(x.id) + '">Remove</button></div>'; }).join('') : '<p class="empty">None added.</p>') +
+      '<form id="idForm"><div class="two"><div><label for="ip">Platform</label><select id="ip"><option>linkedin</option><option>x</option><option>github</option><option>website</option><option>other</option></select></div><div><label for="iu">Handle</label><input id="iu" maxlength="100" autocapitalize="off" required></div></div><button type="submit" class="sec">Add</button></form></div>';
+  };
+  function phoneBlock(required) {
+    return loaded('Contact number', [['phone', '/v1/contact/phone', 'contact']], function (c) {
+      return '<form class="card" id="phoneForm" novalidate><h2>' + (required ? 'Your mobile number' : 'Contact number (optional)') + '</h2>' + phoneField(c.phone) +
+        (required ? '' : '<p class="meta">Optional. Only you and Olora’s administrators see it.</p>') +
+        '<div class="actions"><button type="submit" class="sec"' + (isBusy('phone') ? ' disabled' : '') + '>' + spin(isBusy('phone'), 'Save number') + '</button>' + (c.phone && !required ? '<button type="button" class="ghost" data-do="rmPhone"' + (isBusy('phone') ? ' disabled' : '') + '>Remove number</button>' : '') + '</div></form>' + phoneVerify(c);
+    });
+  }
+  /** Confirming the number with a texted code. Shown only once a number is saved and this server can send texts. */
+  function phoneVerify(c) {
+    if (!c.phone) return '';
+    if (c.verified) return '<div class="card"><div class="row"><h2>Number confirmed</h2><span class="pill ok">Confirmed</span></div><p class="meta">You control ' + esc(c.phone) + '.</p></div>';
+    if (!c.deliveryAvailable && !c.telegramAvailable) return '';
+    var p = c.pendingCode, tg = state.tgLink;
+    var tgHtml = !c.telegramAvailable ? '' : (tg
+      ? '<p class="meta" role="status">Open Telegram, tap <strong>Start</strong>, then <strong>Share my number</strong>. Then come back here.</p><a class="button" href="' + esc(tg.url) + '" target="_blank" rel="noopener noreferrer">Open Telegram</a>'
+      : '<button type="button"' + (c.deliveryAvailable ? ' class="sec"' : '') + ' data-do="phoneTelegram"' + (isBusy('phoneTelegram') ? ' disabled' : '') + '>' + spin(isBusy('phoneTelegram'), 'Confirm with Telegram') + '</button>');
+    var smsHtml = !c.deliveryAvailable ? '' : '<button type="button"' + (p || c.telegramAvailable ? ' class="sec"' : '') + ' data-do="phoneSend"' + (isBusy('phoneSend') ? ' disabled' : '') + '>' + spin(isBusy('phoneSend'), p ? 'Send a new code' : 'Text me a code') + '</button>';
+    return '<div class="card"><h2>Confirm this number</h2><p class="meta">Prove ' + esc(c.phone) + ' is yours.</p><div class="actions">' + tgHtml + smsHtml + '</div>' +
+      (p ? '<p class="meta" role="status">Code sent. It expires at ' + esc(new Date(p.expiresAt).toLocaleTimeString()) + '.</p><form id="phoneCodeForm" novalidate><label for="pc">6-digit code</label><input id="pc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" value="' + esc(state.draft.pc || '') + '" required>' +
+        '<button type="submit"' + (isBusy('phoneCode') ? ' disabled' : '') + '>' + spin(isBusy('phoneCode'), 'Confirm number') + '</button></form>' : '') + '</div>';
+  }
+  /** While the Telegram link is open, look for the result every few seconds. Stops when confirmed, expired, replaced, hidden for good,
+   *  the person leaves the number screen, or the account changes. At most one timer exists. */
+  var tgTimer = 0;
+  function stopTelegram() { clearInterval(tgTimer); tgTimer = 0; state.tgLink = null; }
+  function pollTelegram() {
+    clearInterval(tgTimer);
+    var mine = state.tgLink, owner = state.owner;
+    tgTimer = setInterval(function () {
+      if (state.tgLink !== mine || state.owner !== owner || Date.parse(mine.expiresAt) < Date.now() || !document.getElementById('phoneForm')) { stopTelegram(); render(); return; }
+      if (document.hidden) return;
+      call('GET', '/v1/contact/phone').then(function (j) {
+        if (state.tgLink !== mine || state.owner !== owner) return; // a late answer for an earlier link or person
+        state.data.phone = j.contact;
+        if (j.contact.verified) { stopTelegram(); stale('onboarding', 'setupInfo'); toast('Number confirmed', true); }
+        render();
+      }, function () { /* try again next time */ });
+    }, 4000);
+  }
+  function phoneFail(e) {
+    var m = { COOLDOWN: 'Please wait a minute before asking for another code.', QUOTA_EXCEEDED: 'Too many codes today. Try again tomorrow.', DELIVERY_UNAVAILABLE: 'Olora could not send the text right now. Try again later.', CODE_INVALID: 'That code is not right, or it expired. Ask for a new one.' };
+    if (e && m[e.code]) { toast(m[e.code]); return; } throw e;
+  }
+  function savePhone(value, said) {
+    run(function () { return call('PUT', '/v1/contact/phone', { phone: value }).then(function (j) { clearDraft('pp'); state.data.phone = j.contact; state.load.phone = 'ok'; rememberPhone(); if (said) toast(said, true); else haptic('success'); },
+      function (e) { if (e && e.code === 'INVALID_INPUT') toast('Enter an Indian (+91) or Kyrgyz (+996) mobile number.'); else throw e; }); }, 'phone');
+  }
+  views.blocked = function () {
+    need('blocks'); var b = state.blocks;
+    return subHeader('', 'Blocked people') + panel('blocks', 'Blocked people', '<div class="card">' + (b || []).map(function (x) { return '<div class="route"><div class="who">' + avatar(x) + '<strong>' + esc(x.displayName) + '</strong></div><button class="sec" data-do="unblock" data-id="' + esc(x.id) + '">Unblock</button></div>'; }).join('') +
+      '<p class="meta">They are not told. Blocking ends any connection and hides you from each other.</p></div>', 'You have not blocked anyone.', b && !b.length);
+  };
+  views.settings = function () {
+    var calmOn = localStorage.getItem('olora.motion') === 'reduce';
+    return subHeader('', 'Settings') +
+      '<div class="card"><h2>Appearance</h2><label for="themeSelect">Theme</label><select id="themeSelect"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select><p class="meta">This device only.</p>' +
+      '<label class="switch"><input type="checkbox" data-do="motion"' + (calmOn ? ' checked' : '') + '> <span><strong>Reduce motion</strong><br><span class="meta">Turns off animation. Your phone’s setting is followed too.</span></span></label></div>' +
+      '<div class="card"><h2>Notifications</h2><p class="sub">Updates appear in the app, with a badge when something waits for you.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
+      '<div class="card list"><h2>Account</h2>' + row('Account &amp; Security', 'security') + row('Skills &amp; interests', 'discoveryInfo') + row('Invitations', 'invites') + row('Communities', 'communities') + '<button type="button" class="rowlink" data-do="go" data-to="account">Download my data or delete my account</button><a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy information</a></div>' +
+      hub('settings');
+  };
+  views.help = function () {
+    var mail = cfg.contactEmail ? '<a href="mailto:' + esc(cfg.contactEmail) + '">' + esc(cfg.contactEmail) + '</a>' : '';
+    return subHeader('', 'Help & support') +
+      '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>Connections → Find people</strong>: search for a person. If someone you both know can help, ask for an introduction.</p><p class="sub"><strong>Connections</strong>: people you know. A connection exists only when both of you confirm it.</p><p class="sub"><strong>Introductions</strong>: every request to meet someone. The connector decides whether to help, and the person you want to reach decides whether to continue.</p></div>' +
+      '<div class="card"><h2>What “verified” means</h2><p class="sub">Each check is shown on its own. Nothing is combined into a score.</p></div>' +
+      '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="safety">Report impersonation or a problem account</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
+  };
+  views.account = function () {
+    return subHeader('', 'Your data and account') +
+      '<div class="card"><h2>Your data</h2><p class="sub">A copy of what Olora stores about you.</p><button class="sec" data-do="export">Download my data</button></div>' +
+      '<form class="card" id="delForm"><h2>Delete account</h2><p class="meta">Permanently removes your profile, connections and blocks. This cannot be undone.</p><label for="dp">Password (if you set one)</label><input id="dp" type="password" maxlength="128" autocomplete="current-password"><label for="dc">Type: delete my account</label><input id="dc" maxlength="40" autocomplete="off" required><button type="submit" class="danger">Delete my account</button></form>';
+  };
+
+  // ================================================================ shell + events
+  // Exactly four primary destinations. Finding people is a section of Connections (internal id 'search'), so it never needs a fifth tab.
+  var TABS = [['home', 'Home'], ['connections', 'Connections'], ['introductions', 'Introduction'], ['profile', 'Profile']];
+  var onTab = function (k) { return state.tab === k || (k === 'connections' && state.tab === 'search'); };
+  var ICONS = { home: '<path d="M4 11 12 4l8 7M6 10v10h12V10"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/>', connections: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18 14.8c2 .8 3.2 2.6 3.5 5.2"/>',
+    introductions: '<path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/>', profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>' };
+  var overrides = []; // a screen that takes precedence over the tabs (an invitation waiting for an answer)
+  function homeActions() {
+    var n = state.inbox, up = n ? n.waiting.introductions + n.waiting.connections + (n.unread || 0) : 0;
+    return '<div class="topacts"><button type="button" class="ghost iconbtn" data-do="tab" data-k="introductions" aria-label="Notifications' + (up ? ', ' + up + ' new' : '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></svg>' + (up ? '<span class="badge dot"></span>' : '') + '</button>' +
+      '<button type="button" class="ghost iconbtn" data-do="tab" data-k="profile" aria-label="Your profile">' + avatar(state.profile || {}) + '</button></div>';
+  }
+  function chrome(content, ready) {
+    var nav = '<nav class="tabs" aria-label="Sections">' + TABS.map(function (t) { return '<button type="button" class="tab' + (onTab(t[0]) ? ' on' : '') + '" data-do="tab" data-k="' + t[0] + '"' + (onTab(t[0]) ? ' aria-current="page"' : '') + '><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[t[0]] + '</svg><span>' + t[1] + '</span>' + (ready ? badge(t[0]) : '') + '</button>'; }).join('') + '</nav>';
+    return '<header class="topbar"><a class="brand" href="#" aria-label="Olora home" data-do="home"><img src="logo.svg" alt=""><span>olora</span></a>' + (state.tab === 'home' && !state.sub ? homeActions() : '<button class="ghost signout" data-do="out" type="button">Sign out</button>') + '</header>' + nav + content;
+  }
+  function mainView() {
+    var s = load(KEY), me = s.userId, body;
+    need('policy'); need('profile'); need('inbox'); // all at once; waiting for one before asking for the next made sign-in feel slow
+    var shut = blockedScreen();
+    if (shut !== null) { setView(shut); flush(); return; }
+    var first = termsScreen(me);
+    if (first !== null) { showStep(first); flush(); return; }
+    need('inbox');
+    // Everyone needs a username before using the app. Wait for the profile so we know whether they have one.
+    need('profile');
+    if (!state.profile) { setView(state.load.profile && state.load.profile.indexOf('err:') === 0 ? '<div class="auth"><div class="card"><p class="empty" role="alert">' + esc(status(state.load.profile.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="profile">Try again</button><button type="button" class="link" data-do="out">Sign out</button></div></div>' : arriving || state.step ? gettingReady() : loadingView()); flush(); return; }
+    if (!state.profile.username || state.setupView === 'username') { showStep(usernameGate()); flush(); return; }
+    var sg = securityGate();
+    if (sg !== null) { showStep(sg); flush(); return; }
+    var ag = window.Olora.accessGate ? window.Olora.accessGate() : null;
+    if (ag !== null) { showStep(ag); flush(); return; }
+    var ask = setupStep();
+    if (ask !== null) { showStep(ask); flush(); return; }
+    var finished = !!state.step; state.step = null; arriving = false;
+    var screen = null;
+    for (var oi = 0; oi < overrides.length && screen === null; oi++) screen = overrides[oi](me);
+    body = screen !== null ? screen : state.sub && views[state.sub.name] ? views[state.sub.name](state.sub.arg, me)
+      : state.tab === 'connections' ? connectionsTab() : state.tab === 'introductions' ? introductionsTab(me) : state.tab === 'profile' ? profileTab() : state.tab === 'search' ? searchTab() : homeTab();
+    waitingSince = 0;
+    setView(chrome('<div class="view-shell">' + offlineNote() + (window.Olora.updateNote ? window.Olora.updateNote() : '') + body + '</div>', true));
+    if (finished) { window.scrollTo(0, 0); arrive(); }
+    markSeen();
+    var themeSelect = document.getElementById('themeSelect');
+    if (themeSelect) themeSelect.value = localStorage.getItem(THEME_KEY) || 'system';
+    flush();
+    var pend = load('wcim.pending');
+    if (pend && !isBusy('open-intro')) { localStorage.removeItem('wcim.pending'); run(function () { return call('GET', '/v1/introductions/' + encodeURIComponent(pend)).then(function (j) { state.intro = j.introduction; state.tab = 'introductions'; }); }, 'open-intro'); }
+  }
+  function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+  function clearDraft() { for (var i = 0; i < arguments.length; i++) delete state.draft[arguments[i]]; }
+  function act(fn, doneMsg, keys, operation) { return run(function () { return fn().then(function () { if (doneMsg) toast(doneMsg, true); if (keys) { keys.forEach(function (k) { state.changed[k] = true; }); state.changed.inbox = true; stale.apply(null, keys); stale('inbox'); } }); }, operation || 'action'); }
+  /** A short movement when the screen changes: up for another section, from the side for a screen opened (1) or closed (-1). */
+  function enter(way) {
+    var v = root.querySelector('.view-shell');
+    if (!v || !v.animate || calm()) return;
+    var move = v.animate([{ opacity: 0.25, transform: way ? 'translateX(' + way * 26 + 'px)' : 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: way ? 300 : 240, easing: EASE });
+    // While it is off to one side it must not make the page scroll sideways.
+    var frame = v.parentNode; if (way && frame) { frame.style.overflowX = 'clip'; move.onfinish = move.oncancel = function () { frame.style.overflowX = ''; }; }
+  }
+  var DO = {
+    orbMode: function (el) { haptic('select'); var k = el.getAttribute('data-k'); state.orbMode = k === 'new' || k === 'history' ? k : 'all'; render(); },
+    home: function () { state.tab = 'home'; state.sub = null; render(); },
+    tab: function (el) {
+      // Tapping Find people while already there goes back to the start: an empty search.
+      if (el.getAttribute('data-k') === 'search' && !state.sub) { state.search = state.compose = state.found = state.results = null; window.scrollTo(0, 0); }
+      var order = ['home', 'connections', 'search', 'introductions', 'profile'], way = Math.sign(order.indexOf(el.getAttribute('data-k')) - order.indexOf(state.tab));
+      state.tab = el.getAttribute('data-k'); state.sub = null; state.draft = {}; state.checks = Object.create(null); state.unameCheck = null;
+      state.fresh = Object.create(null); state.allUpdates = false; marking = null; stale('inbox');
+      stale.apply(null, { home: ['conns'], search: ['conns'], connections: ['conns'], introductions: ['intros'], profile: ['profile', 'blocks'] }[state.tab]);
+      staleLike.apply(null, { home: [], search: ['onboarding'], connections: [], introductions: ['offnet', 'outcomes'], profile: ['trust', 'institutions'] }[state.tab]);
+      render(); enter(way * 0.5); // the new tab comes in from the side it sits on
+    },
+    retry: function (el) { var k = el.getAttribute('data-k'); stale(k); if (k === 'profile') { state.policy = null; stale('policy'); } render(); },
+    refresh: retryOld,
+    out: function () { run(function () { return pushRemove().then(function () { return call('POST', '/v1/auth/logout'); }).catch(function () {}).then(function () { localStorage.removeItem(KEY); wipe(); }); }, 'logout'); },
+    country: function (el) {
+      var k = el.getAttribute('data-k'), input = document.getElementById('pp'); if (!input || state.country === k) return;
+      state.country = k; var p = readPhone(input.value, k); state.country = p.country; input.value = layout(p.digits, p.country); state.draft.pp = input.value; haptic('tick'); paintPhone(p);
+    },
+    stepBack: function (el) { state.setupView = el.getAttribute('data-k'); if (state.setupView === 'visibility') setSetup({ net: false }); render(); },
+    netGo: function (el) {
+      var k = el.getAttribute('data-k'); setSetup({ net: true }); state.setupView = null; state.tab = 'home'; state.sub = null;
+      if (k === 'communities' || k === 'invites') go(k); else if (k === 'email') go('trust', 'verification'); else { render(); if (k === 'find') { var e = document.getElementById('un'); if (e) e.focus(); } }
+    },
+    motion: function (el) { try { if (el.checked) localStorage.setItem('olora.motion', 'reduce'); else localStorage.removeItem('olora.motion'); } catch (e) { /* storage unavailable */ } toast(el.checked ? 'Motion reduced' : 'Motion on', true, true); render(); },
+    rmPhone: function () { sure('Remove your contact number?', 'Remove number', function () { savePhone(null, 'Number removed'); }); },
+    checkAccount: function () { state.checkAccount = false; state.moderation = null; Object.keys(state.load).forEach(function (k) { stale(k); }); render(); },
+    consentManage: function () { state.consentManage = true; render(); focusHeading(); },
+    allUpdates: function () { state.allUpdates = !state.allUpdates; render(); },
+    openIntro: function (el) {
+      var id = el.getAttribute('data-id');
+      run(function () { return call('GET', '/v1/introductions/' + encodeURIComponent(id)).then(function (j) { state.intro = j.introduction; stale('intros'); }); }, 'open-intro').then(function () {
+        var card = root.querySelector('[data-intro="' + id.replace(/["\\]/g, '') + '"]'); if (card) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'center' }); }
+      });
+    },
+    pickPhoto: function () { var f = document.getElementById('photoFile'); if (f) f.click(); },
+    rmPhoto: function () { sure('Remove your photo?', 'Remove photo', function () { run(function () { return call('DELETE', '/v1/profile/photo').then(photoSaved('Photo removed')); }, 'photo'); }); },
+    secSend: function (el) {
+      var k = el.getAttribute('data-k'), path = k === 'email' ? '/v1/contact/code' : '/v1/account/password/code';
+      run(function () { return call('POST', path, {}).then(function () { state.secSent = k; toast('Code sent'); }, secFail); }, 'secSend');
+    },
+    phoneTelegram: function () {
+      run(function () { return call('POST', '/v1/contact/phone/telegram', {}).then(function (j) { state.tgLink = j.telegram; pollTelegram(); }, phoneFail); }, 'phoneTelegram');
+    },
+    phoneSend: function () {
+      run(function () { return call('POST', '/v1/contact/phone/code', {}).then(function () { toast('Code sent'); state.load.phone = 'stale'; return call('GET', '/v1/contact/phone').then(function (j) { state.data.phone = j.contact; state.load.phone = 'ok'; }); }, phoneFail); }, 'phoneSend');
+    },
+    devToggle: function (el) {
+      var P = devPlug(), on = el.checked; if (!P) return;
+      if (!on) { devSet(false); pushRemove(); render(); return; }
+      P.check().then(function (r) { return r.notifications === 'granted' ? r : P.request(); }).then(function (r) {
+        dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); toast('Phone notifications are on'); } else devSet(false); render();
+      }, function () { devSet(false); render(); });
+    },
+    devAllow: function () {
+      var P = devPlug(); if (!P) return; devMarkAsked();
+      P.request().then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); toast('Phone notifications are on'); } render(); }, function () { render(); });
+    },
+    devLater: function () { devMarkAsked(); render(); },
+    devSettings: function () { var P = devPlug(); if (P) P.openSettings().catch(function () {}); },
+    progressPref: function (el) { var on = el.checked; act(function () { return call('PUT', '/v1/notifications/preferences', { progressUpdates: on }).then(function () { stale('notifprefs'); state.changed.inbox = true; }); }, 'Saved', ['notifprefs', 'inbox'], 'prefs'); },
+    orbManage: function (el) {
+      var id = el.getAttribute('data-id'); state.tab = 'connections'; state.sub = null; state.connFilter = 'all'; state.connOpen = id; stale('conns'); render();
+      var b = root.querySelector('button[data-do=connMore][data-id="' + id.replace(/["\\]/g, '') + '"]'); if (b) { b.focus({ preventScroll: true }); b.closest('article').scrollIntoView({ block: 'center' }); }
+    },
+    connMore: function (el) { var id = el.getAttribute('data-id'); state.connOpen = state.connOpen === id ? null : id; render(); },
+    rmId: function (el) { var id = el.getAttribute('data-id'); act(function () { return call('DELETE', '/v1/identities/' + encodeURIComponent(id)); }, 'Removed', ['profile'], 'identity:' + id); },
+    export: function () {
+      run(function () { return call('GET', '/v1/account/export').then(function (j) {
+        var url = URL.createObjectURL(new Blob([JSON.stringify(j, null, 2)], { type: 'application/json' })), a = document.createElement('a');
+        a.href = url; a.download = 'olora-export.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        toast('Your data was downloaded.', true);
+      }); }, 'export');
+    },
+    inboxFilter: function (el) { state.inboxFilter = el.getAttribute('data-k'); render(); },
+    filter: function (el) { state.connFilter = el.getAttribute('data-k'); render(); },
+    ask: function (el) { state.sub = null; state.tab = 'search'; state.compose = { connectorId: el.getAttribute('data-c'), name: el.getAttribute('data-name'), username: state.search.username, target: state.search.result.target.displayName }; render(); var m = document.getElementById('ms'); if (m) { m.focus(); } },
+    cancelCompose: function () { state.compose = null; render(); },
+    intro: function (el) { var id = el.getAttribute('data-id'); act(function () { return call('POST', '/v1/introductions/' + encodeURIComponent(id) + '/transitions', { action: el.getAttribute('data-act') }, { idem: uuid() }).then(function (j) { if (state.intro && state.intro.id === id) state.intro = j.introduction; }); }, 'Done', ['intros'], 'intro:' + id); },
+    confirm: function (el) { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(el.getAttribute('data-id')) + '/confirm'); }, 'Connected', ['conns'], 'connection:' + el.getAttribute('data-id')); },
+    declineConn: function (el) { var id = el.getAttribute('data-id'); sure('Decline this request?', 'Decline request', function () { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(id) + '/decline'); }, 'Declined', ['conns'], 'connection:' + id); }); },
+    withdraw: function (el) { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(el.getAttribute('data-id')) + '/revoke'); }, 'Withdrawn', ['conns'], 'connection:' + el.getAttribute('data-id')); },
+    revoke: function (el) { var id = el.getAttribute('data-id'); sure('Remove your connection with ' + el.getAttribute('data-name') + '? It cannot be restored; you would both need to connect again.', 'Remove connection', function () { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(id) + '/revoke'); }, 'Connection removed', ['conns'], 'connection:' + id); }); },
+    perm: function (el) { var on = el.checked; act(function () { return call('PUT', '/v1/connections/' + encodeURIComponent(el.getAttribute('data-id')) + '/permission', { allowIntroductions: on }); }, on ? 'Introductions allowed' : 'Introductions paused', ['conns'], 'permission:' + el.getAttribute('data-id')); },
+    blockConn: function (el) { var id = el.getAttribute('data-id'); sure('Block ' + el.getAttribute('data-name') + '? This ends the connection and they are not told.', 'Block', function () { act(function () { return call('POST', '/v1/blocks', { subject: { connectionId: id } }); }, 'Blocked', ['conns', 'blocks'], 'block:' + id); }); },
+    reportConn: function (el) { go('report', { connectionId: el.getAttribute('data-id'), name: el.getAttribute('data-name') }); },
+    go: function (el) { go(el.getAttribute('data-to'), el.getAttribute('data-arg')); },
+    back: function () { state.consentManage = false; state.sub = state.sub && state.sub.from || null; render(); focusHeading(); enter(-1); },
+    copy: function (el) { copy(el.getAttribute('data-text'), 'Link copied'); },
+    priv: function (el) { var b = {}; b[el.getAttribute('data-k')] = el.checked; act(function () { return call('PUT', '/v1/privacy', b).then(function (j) { state.profile = j.profile; }); }, 'Saved', ['profile', 'trust'], 'privacy'); },
+    unblock: function (el) { act(function () { return call('DELETE', '/v1/blocks/' + encodeURIComponent(el.getAttribute('data-id'))); }, 'Unblocked', ['blocks'], 'unblock:' + el.getAttribute('data-id')); },
+    routeSearch: function () { if (state.found) doRouteSearch(state.found.username); },
+  };
+  function doRouteSearch(username) {
+    state.search = { username: username, result: null }; state.compose = null;
+    run(function () {
+      return call('POST', '/v1/search/by-username', { username: username }).then(function (j) { state.search.result = j; }, function (e) {
+        state.search.error = e && e.code === 'NOT_FOUND' ? 'No one with that username can be found.' : explain(e);
+      }).then(function () { setTimeout(showRoutes, 0); });
+    }, 'search');
+  }
+  /** The answer appears below the person's card: bring it into view. */
+  function showRoutes() {
+    var card = document.getElementById('routes'); if (!card) return;
+    var calm = window.Olora.calm();
+    card.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+  }
+  // ---------------------------------------------------------------- profile photo: open, move and zoom, upload
+  var MAX_PHOTO_FILE = 30 * 1024 * 1024, OUT_SIDE = 480, closeCrop = null;
+  function photoSaved(message) { return function (j) { state.profile = j.profile; staleLike('trust', 'onboarding'); toast(message, true); }; }
+  /** Decodes whatever this browser can display. The file's declared type is not trusted: some phone pickers leave it empty. */
+  function openPicture(file) {
+    var heic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name || '');
+    var cannot = heic ? 'This browser cannot open HEIC photos. Choose a JPG or PNG, or take a screenshot of the photo and choose that.' : 'That picture could not be opened. Choose a JPG, PNG or WebP picture.';
+    if (file.size > MAX_PHOTO_FILE) return Promise.reject('That picture is over 30 MB. Choose a smaller one.');
+    if (/svg/i.test(file.type)) return Promise.reject(cannot);
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onerror = function () { reject('That file could not be read. If it is stored online, download it to this device first.'); };
+      reader.onload = function () {
+        // A data: address, because the content security policy does not allow blob: images.
+        var data = String(reader.result), body = data.slice(data.indexOf(',') + 1), img = new Image();
+        var type = /^\/9j\//.test(body) ? 'jpeg' : /^iVBOR/.test(body) ? 'png' : /^UklGR/.test(body) ? 'webp' : /^R0lGOD/.test(body) ? 'gif' : '';
+        img.onload = function () { if (img.naturalWidth && img.naturalHeight) resolve(img); else reject(cannot); };
+        img.onerror = function () { reject(cannot); };
+        img.src = type ? 'data:image/' + type + ';base64,' + body : data;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+  /** Re-encoding drops the file's metadata before anything leaves the device. */
+  function cutJpeg(img, x, y, side) {
+    var size = Math.max(1, Math.min(OUT_SIDE, Math.round(side))), c = document.createElement('canvas'), g, q, data;
+    do {
+      c.width = c.height = size; g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high';
+      g.drawImage(img, x, y, side, side, 0, 0, size, size);
+      q = 0.9; do { data = c.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.1; } while (data.length > 120000 && q > 0.45);
+      size = Math.round(size * 0.75);
+    } while (data.length > 120000 && size > 64);
+    return data;
+  }
+  /** Full-screen "move and scale": the circle shows exactly what the profile photo will be. */
+  function cropPhoto(img) {
+    if (closeCrop) closeCrop();
+    var w = img.naturalWidth, h = img.naturalHeight, short = Math.min(w, h), maxZoom = Math.max(1, Math.min(5, short / 80));
+    var zoom = 1, cx = w / 2, cy = h / 2, points = new Map(), busy = false, owner = state.owner;
+    var d = document.createElement('dialog'); d.className = 'crop'; d.setAttribute('aria-labelledby', 'cropTitle');
+    d.innerHTML = '<div class="crop-bar"><button type="button" class="ghost" data-crop="cancel">Cancel</button><h2 id="cropTitle">Move and scale</h2><button type="button" data-crop="use">Use photo</button></div>' +
+      '<canvas class="crop-stage" width="720" height="720" tabindex="0" role="img" aria-label="Photo position. Drag to move. Pinch, scroll or use plus and minus to zoom. Arrow keys move."></canvas>' +
+      '<label class="crop-zoom">Zoom<input type="range" id="cropZoom" min="1" max="' + maxZoom + '" step="0.01" value="1"></label>' +
+      '<p class="meta">Drag to position your face inside the circle.</p><p class="crop-error" role="alert"></p>';
+    document.body.appendChild(d);
+    var stage = d.querySelector('canvas'), slider = d.querySelector('input'), error = d.querySelector('.crop-error'), use = d.querySelector('[data-crop=use]'), cancel = d.querySelector('[data-crop=cancel]'), g = stage.getContext('2d');
+    function side() { return short / zoom; }
+    function draw() {
+      var s = side(), C = stage.width, i;
+      cx = Math.min(w - s / 2, Math.max(s / 2, cx)); cy = Math.min(h - s / 2, Math.max(s / 2, cy));
+      g.fillStyle = '#fff'; g.fillRect(0, 0, C, C); g.imageSmoothingQuality = 'high';
+      g.drawImage(img, cx - s / 2, cy - s / 2, s, s, 0, 0, C, C);
+      g.beginPath(); g.rect(0, 0, C, C); g.arc(C / 2, C / 2, C / 2 - 2, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,.6)'; g.fill('evenodd');
+      g.beginPath(); g.arc(C / 2, C / 2, C / 2 - 2, 0, Math.PI * 2); g.strokeStyle = '#fff'; g.lineWidth = 2; g.stroke();
+      if (points.size) { g.beginPath(); for (i = 1; i < 3; i++) { g.moveTo(C * i / 3, 0); g.lineTo(C * i / 3, C); g.moveTo(0, C * i / 3); g.lineTo(C, C * i / 3); } g.strokeStyle = 'rgba(255,255,255,.45)'; g.lineWidth = 1; g.stroke(); }
+      stage.setAttribute('data-view', [Math.round(cx - s / 2), Math.round(cy - s / 2), Math.round(s)].join(' '));
+    }
+    function move(dx, dy) { var k = side() / stage.getBoundingClientRect().width; cx -= dx * k; cy -= dy * k; }
+    /** Zooms while keeping the picture under (px, py), given as fractions of the stage, in place. */
+    function zoomTo(next, px, py) {
+      var before = side(); zoom = Math.min(maxZoom, Math.max(1, next)); var after = side();
+      cx += ((px === undefined ? 0.5 : px) - 0.5) * (before - after); cy += ((py === undefined ? 0.5 : py) - 0.5) * (before - after);
+      slider.value = String(zoom); draw();
+    }
+    function at(x, y) { var r = stage.getBoundingClientRect(); return [(x - r.left) / r.width, (y - r.top) / r.height]; }
+    stage.addEventListener('pointerdown', function (e) { if (busy) return; e.preventDefault(); stage.focus({ preventScroll: true }); if (stage.setPointerCapture) stage.setPointerCapture(e.pointerId); points.set(e.pointerId, [e.clientX, e.clientY]); draw(); });
+    stage.addEventListener('pointermove', function (e) {
+      var old = points.get(e.pointerId); if (!old || busy) return;
+      if (points.size === 1) { move(e.clientX - old[0], e.clientY - old[1]); points.set(e.pointerId, [e.clientX, e.clientY]); draw(); return; }
+      var all = function () { return Array.from(points.values()).slice(0, 2); }, was = all();
+      points.set(e.pointerId, [e.clientX, e.clientY]); var now = all();
+      var dist = function (p) { return Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) || 1; }, mid = function (p) { return [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2]; };
+      var m0 = mid(was), m1 = mid(now), f = at(m1[0], m1[1]);
+      move(m1[0] - m0[0], m1[1] - m0[1]); zoomTo(zoom * dist(now) / dist(was), f[0], f[1]);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) { stage.addEventListener(n, function (e) { if (points.delete(e.pointerId)) draw(); }); });
+    stage.addEventListener('wheel', function (e) { e.preventDefault(); if (busy) return; var f = at(e.clientX, e.clientY); zoomTo(zoom * Math.exp(-e.deltaY * 0.0015), f[0], f[1]); }, { passive: false });
+    stage.addEventListener('keydown', function (e) {
+      var step = stage.getBoundingClientRect().width / 20, k = e.key; if (busy) return;
+      if (k === 'ArrowLeft') move(step, 0); else if (k === 'ArrowRight') move(-step, 0); else if (k === 'ArrowUp') move(0, step); else if (k === 'ArrowDown') move(0, -step);
+      else if (k === '+' || k === '=') zoom = Math.min(maxZoom, zoom * 1.1); else if (k === '-') zoom = Math.max(1, zoom / 1.1); else return;
+      e.preventDefault(); slider.value = String(zoom); draw();
+    });
+    slider.addEventListener('input', function () { zoomTo(Number(slider.value)); });
+    function close(byBack) {
+      if (byBack === true && busy) return; // an upload in progress is not abandoned half way
+      closeCrop = null; if (d.open) d.close(); d.remove(); var back = root.querySelector('button[data-do=pickPhoto]'); if (back) back.focus({ preventScroll: true });
+      syncBack();
+    }
+    function setBusy(on) { busy = on; use.disabled = cancel.disabled = slider.disabled = on; use.innerHTML = spin(on, 'Use photo'); }
+    cancel.addEventListener('click', function () { close(); });
+    d.addEventListener('cancel', function (e) { e.preventDefault(); if (!busy) close(); });
+    use.addEventListener('click', function () {
+      if (busy) return; setBusy(true); error.textContent = '';
+      Promise.resolve().then(function () { var s = side(); return call('PUT', '/v1/profile/photo', { image: cutJpeg(img, cx - s / 2, cy - s / 2, s) }); }).then(function (j) {
+        if (state.owner !== owner) return; close(); photoSaved('Photo updated')(j); render();
+      }, function (e) {
+        setBusy(false); error.textContent = e && e.code === 'INVALID_INPUT' ? 'The server did not accept this picture. Try another one.' : explain(e);
+      });
+    });
+    closeCrop = close;
+    d.showModal(); draw(); stage.focus({ preventScroll: true });
+    syncBack();
+  }
+  resetHooks.push(function () { waitingSince = 0; if (closeCrop) closeCrop(); if (closeSheet) closeSheet(); });
+  root.addEventListener('change', function (ev) {
+    var el = ev.target; if (!el || el.id !== 'photoFile') return;
+    var file = el.files && el.files[0]; el.value = ''; if (!file) return;
+    delete state.draft.photoFile;
+    openPicture(file).then(cropPhoto, function (message) { toast(String(message)); });
+  });
+  var FORMS = {
+    requestForm: function () {
+      var u = state.found; if (!u) return;
+      var body = { username: u.username, relationshipType: val('rt') }, n = val('nt').trim(); if (n) body.note = n;
+      act(function () { return call('POST', '/v1/connections/request', body).then(function () { u.existing = 'pending'; clearDraft('rt', 'nt'); toast('Request sent. ' + u.displayName + ' must confirm.', true); }); }, '', ['conns'], 'request');
+    },
+    profForm: function () {
+      var body = { displayName: val('pn').trim(), headline: val('ph').trim() || null, location: val('pl').trim() || null, distinguishingNote: val('pd').trim() || null };
+      run(function () { return call('PATCH', '/v1/profile', body).then(function (j) { state.profile = j.profile; clearDraft('pn', 'ph', 'pl', 'pd'); staleLike('trust', 'onboarding'); toast('Profile saved', true); }, function (e) {
+        if (e && e.code === 'INVALID_INPUT') toast('Check the fields. Contact details are not allowed.'); else throw e;
+      }); }, 'profile');
+    },
+    composeForm: function () {
+      var c = state.compose; run(function () { return call('POST', '/v1/introductions', { connectorId: c.connectorId, targetUsername: c.username, message: val('ms'), purpose: val('pu') || undefined }, { idem: uuid() }).then(function () { state.compose = null; state.search = null; clearDraft('ms'); toast('Request sent', true); stale('intros'); }); }, 'compose');
+    },
+    secEmailForm: function () {
+      var code = val('sc').trim(); if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
+      run(function () { return call('POST', '/v1/contact/verify', { code: code }).then(function () { state.secSent = null; stale('setupInfo', 'onboarding'); toast('Email confirmed', true); }, secFail); }, 'secEmail');
+    },
+    secPwForm: function () {
+      var code = val('sc').trim(), a = val('np1'), b = val('np2');
+      if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
+      if (a.length < 10) { toast('Use at least 10 characters.'); return; }
+      if (a !== b) { toast('The two passwords do not match.'); return; }
+      run(function () { return call('POST', '/v1/account/password/add', { code: code, password: a }).then(function (j) { state.secSent = null; state.setupInfo = j.setup; state.load.setupInfo = 'ok'; toast('Password added', true); }, secFail); }, 'secPw');
+    },
+    phoneCodeForm: function () {
+      var code = val('pc').trim(); if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
+      run(function () { return call('POST', '/v1/contact/phone/verify', { code: code }).then(function (j) { clearDraft('pc'); state.data.phone = j.contact; state.load.phone = 'ok'; stale('onboarding', 'setupInfo'); toast('Number confirmed', true); }, phoneFail); }, 'phoneCode');
+    },
+    phoneForm: function () { var n = typedPhone(); if (n) savePhone(n, 'Number saved'); },
+    consentForm: function () {
+      var adult = !!(document.getElementById('c18') || {}).checked, terms = !!(document.getElementById('cterms') || {}).checked;
+      if (!adult || !terms) { toast('Tick both boxes to continue.'); return; }
+      var version = state.policy.version;
+      run(function () {
+        var owner = state.owner, ask = function (url) { return call('GET', url).catch(function () { return null; }); };
+        return call('POST', '/v1/policy', { version: version, adult: true, terms: true }).then(function (j) {
+          return Promise.all([ask('/v1/profile'), ask('/v1/contact/phone')]).then(function (next) {
+            if (state.owner !== owner) return;
+            setPolicy(j); state.checks = Object.create(null); state.load = { policy: 'ok' }; haptic('success');
+            if (next[0]) { state.profile = next[0].profile; state.load.profile = 'ok'; }
+            if (next[1]) { state.data.phone = next[1].contact; state.load.phone = 'ok'; }
+          });
+        }, function (e) {
+          if (e && e.code === 'INVALID_STATE') { state.policy = null; stale('policy'); throw { code: 'TERMS_REQUIRED' }; } // the text changed while it was open
+          throw e;
+        });
+      }, 'consent');
+    },
+    gateForm: function () {
+      var name = cleanUsername(val('gu')), dn = val('gn').trim(), p = state.profile, same = !!(p && p.username === name);
+      if (!dn || !name) { toast('Enter your name and a username.'); return; }
+      if (!same && !unameReady()) { toast('Wait for the username check to finish.'); return; }
+      run(function () {
+        return (same ? Promise.resolve() : saveUsername(name)).then(function () {
+          return dn !== state.profile.displayName ? call('PATCH', '/v1/profile', { displayName: dn }).then(function (j) { state.profile = j.profile; }) : null;
+        }).then(function () { if (!setup()) setSetup({ vis: false, net: false }); state.setupView = null; state.unameCheck = null; haptic('success'); });
+      }, 'username');
+    },
+    visForm: function () {
+      var pick = root.querySelector('input[name=vis]:checked'), on = !!pick && pick.value === 'yes';
+      run(function () { return call('PUT', '/v1/privacy', { discoverable: on }).then(function (j) { state.profile = j.profile; setSetup({ vis: true }); state.setupView = null; delete state.draft.vis; staleLike('trust'); }); }, 'vis');
+    },
+    unameForm: function () {
+      var name = cleanUsername(val('nu'));
+      if (!name) { toast('Type a username first.'); return; }
+      if (!unameReady()) { toast('Wait for the username check to finish.'); return; }
+      act(function () { return saveUsername(name).then(function () { clearDraft('nu'); }); }, 'Username changed', ['profile'], 'username');
+    },
+    idForm: function () { act(function () { return call('POST', '/v1/identities', { platform: val('ip'), username: val('iu') }).then(function (j) { state.profile = j.profile; clearDraft('iu'); }); }, 'Added', ['profile'], 'identity-create'); },
+    delForm: function () {
+      var body = { confirm: val('dc').trim() }; if (val('dp')) body.password = val('dp');
+      sure('Permanently delete your account and all your data?', 'Delete account', function () {
+        run(function () { return call('POST', '/v1/account/delete', body).then(function () { localStorage.removeItem(KEY); wipe(); toast('Account deleted', true); }); }, 'delete');
+      });
+    },
+  };
+  // Delegated events: one listener for the whole app, so re-rendering never loses handlers.
+  root.addEventListener('click', function (ev) {
+    var el = ev.target.closest ? ev.target.closest('[data-do]') : null; if (!el || el.tagName === 'INPUT') return;
+    if (el.matches('.tab:not(.on), .chip:not(.on)')) haptic('tick');
+    if (DO[el.getAttribute('data-do')]) DO[el.getAttribute('data-do')](el);
+  });
+  root.addEventListener('change', function (ev) { var e = ev.target; if (e && e.name === 'vis') state.draft.vis = e.value; });
+  root.addEventListener('toggle', function (ev) { var d = ev.target; if (d && d.id === 'moreFold' && d.open !== !!state.moreOpen) { state.moreOpen = d.open; render(); return; } if (d && d.id === 'orbFold' && d.open === !!state.orbMin) { state.orbMin = !d.open; render(); } }, true);
+  root.addEventListener('change', function (ev) { if (ev.target && ev.target.type === 'checkbox') haptic(ev.target.checked ? 'toggleOn' : 'toggleOff'); });
+  root.addEventListener('change', function (ev) { var el = ev.target; if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT') && el.getAttribute('data-do') && DO[el.getAttribute('data-do')]) DO[el.getAttribute('data-do')](el); });
+  root.addEventListener('submit', function (ev) {
+    ev.preventDefault(); // every form in the app is handled here; none may navigate the page
+    var f = ev.target, name = f && (f.getAttribute('data-form') || f.id); if (name && FORMS[name]) FORMS[name](f);
+  });
+
+  // Async loads re-render the page; keep whatever the user has typed (by element id) so a refresh never wipes a form.
+  var lastViewKey = '';
+  // Living Thread motion runs on the page clock (startTime 0), so a redraw picks up exactly where the motion was instead of restarting.
+  function threadMotion() {
+    var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var svg = root.querySelector('svg.thread'); if (!svg || calm || !svg.animate) return;
+    var mood = (svg.closest('.home-moment') || {}).getAttribute ? svg.closest('.home-moment').getAttribute('data-mood') : 'quiet';
+    var go = function (el, frames, ms, ease) { var a = el.animate(frames, { duration: ms, iterations: Infinity, direction: 'alternate', easing: ease || 'ease-in-out' }); a.startTime = 0; };
+    Array.prototype.forEach.call(svg.querySelectorAll('.t-grp'), function (el, i) {
+      var amp = 2 + (i % 4) * 1.2, ms = 4200 + (i % 4) * 1500, sk = (i % 2 ? 1 : -1) * 2;
+      go(el, [{ transform: 'translateY(' + (-amp) + 'px) scaleY(.94)' }, { transform: 'translateY(' + amp + 'px) scaleY(1.06)' }], ms);
+    });
+    if (mood === 'quiet') return;
+    Array.prototype.forEach.call(svg.querySelectorAll('.t-pulse'), function (el, i) {
+      var a = el.animate([{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], { duration: 4200 + i * 1600, iterations: Infinity, easing: 'linear' }); a.startTime = 0;
+    });
+  }
+  function render() {
+    applyTheme();
+    var s = load(KEY), who = s && (s.token || s.cookie) ? s.userId : null;
+    if (who !== state.owner) { if (state.owner !== null) wipe(); state.owner = who; if (who !== null) hydrate(who); }
+    if (who === null) forget();
+    document.body.classList.toggle('signed-in', who !== null);
+    if (who !== null) mainView(); else { window.Olora.signedOut.view(); flush(); }
+    var vk = who === null ? 'out' : state.tab + '/' + (state.sub || ''); // a new screen eases in; a redraw of the same screen does not
+    if (vk !== lastViewKey) { lastViewKey = vk; root.classList.remove('enter'); void root.offsetWidth; root.classList.add('enter'); }
+    Object.keys(state.draft).forEach(function (id) { var e = document.getElementById(id); if (e && e.type !== 'checkbox' && e.type !== 'password' && e.value !== state.draft[id]) e.value = state.draft[id]; });
+    Object.keys(state.checks).forEach(function (id) { var e = document.getElementById(id); if (e) e.checked = state.checks[id]; });
+    syncBack();
+    threadMotion();
+  }
+  root.addEventListener('input', function (ev) {
+    var e = ev.target; if (e && e.id === 'pp') tidyPhone(e);
+    if (e && e.id && e.type !== 'checkbox' && e.type !== 'password' && e.type !== 'file' && !e.hasAttribute('data-secret')) state.draft[e.id] = e.value;
+    if (e && (e.id === 'gu' || e.id === 'nu')) { checkUsername(e.value); refreshUname(); }
+  });
+  var changeHooks = [];
+  root.addEventListener('change', function (ev) {
+    var e = ev.target; if (!e || !e.id) return;
+    if (e.type === 'checkbox' && !e.getAttribute('data-do')) state.checks[e.id] = e.checked;
+    if (e.id === 'c18' || e.id === 'cterms') { var go_ = document.getElementById('consentGo'); if (go_) go_.disabled = !(state.checks.c18 && state.checks.cterms); }
+    changeHooks.forEach(function (f) { f(e); });
+  });
+  root.addEventListener('change', function (ev) { var e = ev.target; if (e && e.id === 'themeSelect') { localStorage.setItem(THEME_KEY, e.value); applyTheme(); toast('Appearance updated.', true); } if (e && e.id && e.tagName === 'SELECT' && e.type !== 'password') state.draft[e.id] = e.value; });
+
+  // Return from Google: browser redirect carries ?code=...; the Android app gets it via the custom-scheme deep link.
+  var c0 = cap();
+  devCheck();
+  if (c0 && c0.App) c0.App.addListener('appStateChange', function (st) { if (st && st.isActive) devCheck().then(function () { refreshInbox(); }); });
+  if (c0 && c0.App) c0.App.addListener('backButton', function () { if (!goBack()) { var leave = c0.App.minimizeApp || c0.App.exitApp; if (leave) leave.call(c0.App); } });
+  // The installed app is not the website: the long public description stays on the web.
+  if (c0) document.body.classList.add('native');
+  // The Google tab was closed and no callback arrived. Say so, instead of leaving a login screen that seems to ignore the person.
+  if (c0 && c0.Browser && c0.Browser.addListener) c0.Browser.addListener('browserFinished', function () {
+    setTimeout(function () { if (!load(KEY) && localStorage.getItem(PKCE) && !isBusy('auth')) toast('Google sign-in did not return to the app. Try again.'); }, 1500);
+  });
+  // Wake a sleeping free-tier server while the user is still on the login screen.
+  try { if (apiBase()) fetchT(apiBase() + '/healthz', { method: 'GET' }, 60000).catch(function () {}); } catch (e) { /* ignore */ }
+  window.Olora = {
+    state: state, cfg: cfg, call: call, explain: explain, esc: esc, uuid: uuid, load: load, save: save, run: run, act: act, toast: toast, render: render, spin: spin, isBusy: isBusy, val: val, clearDraft: clearDraft,
+    haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
+    refresh: refresh, calm: calm, phoneBlock: phoneBlock, root: root, setView: setView, signedIn: signedIn, signOutHere: function () { localStorage.removeItem(KEY); wipe(); },
+    google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); } },
+    subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, KEY: KEY,
+    views: views, hubs: hubs, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
+    devAskCard: devAskCard,
+    notifyAsk: function () { var P = devPlug(); if (!P) return Promise.resolve(); devMarkAsked(); return P.check().then(function (r) { return r.notifications === 'granted' ? r : P.request(); }).then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); } }).catch(function () { /* refused or unavailable: fine */ }); },
+    addHub: function (tab, f) { (hubs[tab] = hubs[tab] || []).push(f); },
+  };
+  // The other script files register their screens first; deferred scripts and this event both run after them.
+  // Links that opened the app or the page (a Google return, an introduction) are read only now: handling one draws the screen,
+  // and the screen needs every script. Reading them earlier crashed the start-up and left the website with no app at all.
+  function readLinks() {
+    if (c0 && c0.App) c0.App.addListener('appUrlOpen', function (ev) { if (ev && ev.url && (handleCallbackUrl(ev.url) || handleDeepLink(ev.url))) { if (c0.Browser && c0.Browser.close) c0.Browser.close().catch(function () {}); } });
+    // App was killed while the Custom Tab was open: the callback arrives as the launch URL instead of appUrlOpen.
+    if (c0 && c0.App && c0.App.getLaunchUrl) c0.App.getLaunchUrl().then(function (r) { if (r && r.url) { if (localStorage.getItem(PKCE)) handleCallbackUrl(r.url); else handleDeepLink(r.url); } }).catch(function () {});
+    if (!cap() && location.search.indexOf('intro=') !== -1) handleDeepLink(location.href);
+    if (!cap() && /[?&]open=introductions(&|$)/.test(location.search)) { state.tab = 'introductions'; state.sub = null; history.replaceState(null, '', location.pathname + location.hash); render(); }
+    if (!cap() && location.search.indexOf('code=') !== -1) { var had = handleCallbackUrl(location.href); if (had) history.replaceState(null, '', location.pathname + location.hash); }
+  }
+  document.addEventListener('DOMContentLoaded', function () { render(); readLinks(); });
+  setInterval(refreshInbox, 60000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) retryOld(); refreshInbox(); });
+  window.addEventListener('online', retryOld);
+  // Offline launch: a service worker keeps this site's own files (never anything from the API). The Android app already has them.
+  if ('serviceWorker' in navigator && !cap()) {
+    if (cfg.offline === true) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+    else navigator.serviceWorker.getRegistrations().then(function (list) { list.forEach(function (r) { // a registration that holds a notification subscription stays: it is what receives them
+      r.pushManager.getSubscription().then(function (s) { if (!s) r.unregister(); }, function () { r.unregister(); }); }); }).catch(function () {});
+  }
+})();

@@ -1,0 +1,8 @@
+{
+  "name": "olora-passkey",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Passkeys in Olora's Android app, through Android's Credential Manager. Not part of the app until it is added to the root package.json.",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } }
+}

@@ -1,0 +1,65 @@
+# Environment variables
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `DATABASE_URL`, `DATABASE_SSL`, `API_HOST`, `API_PORT`, `LOG_LEVEL`, `CORS_ORIGINS`, `TRUST_PROXY` | API runtime | Database, listener, logging, CORS and trusted-proxy configuration. |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | API runtime / web build | Supabase Auth verification and client sign-in. Use the public/anon key, never the service-role key. |
+| `API_BASE_URL` | Web build | HTTPS origin of the Olora API. |
+| `APP_SCHEME` | API / native app | Native deep-link scheme (default `olora`) for introduction links. |
+| `PASSWORD_SIGNUP` | API runtime and web build | `true` or `false`. Opens new email-and-password accounts. Unset: off in production and in the web build, on for a local API. The API enforces it; the web value only shows or hides the form. |
+| `OFFLINE` | Web build | `true` (default) or `false`. Offline launch through a service worker. `false` also removes it from browsers that have it. Not used by the Android app, which already holds its files. |
+| `CONTACT_EMAIL`, `GRIEVANCE_OFFICER_NAME` | Web build | Contact line on the legal pages; the grievance officer section appears only when both are set. |
+| `NODE_ENV` | API runtime | Set `production` on the host. Production refuses `MAIL_PROVIDER=console`. |
+| `MAIL_PROVIDER` | API runtime | `none` (default), `resend`, or `console` (local only: prints codes to stdout). With `none`, email verification and institutional-email affiliation answer `503 DELIVERY_UNAVAILABLE`. |
+| `RESEND_API_KEY`, `MAIL_FROM` | API runtime | Both required when `MAIL_PROVIDER=resend`. The sender domain must be verified with Resend. Keep the key secret. |
+| `WEBAUTHN_RP_ID` | API runtime | The domain passkeys belong to, e.g. `heyolora.com`. Unset: passkeys are off. Changing it later makes every saved passkey unusable. |
+| `WEBAUTHN_ORIGINS` | API runtime | Optional, comma separated. Default `https://<WEBAUTHN_RP_ID>`. Every address must be on that domain. |
+| `ANDROID_CERT_SHA256` | API runtime and web build | SHA-256 of the APK signing certificate, for passkeys in the Android app. The web build publishes it as `/.well-known/assetlinks.json`. |
+| `TEXT_PROVIDER` | API runtime | How phone codes are sent: `none` (default: phone confirmation is off and the API says so), `whatsapp`, `webhook`, or `console` (local development only; refused in production). |
+| `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_ID`, `WHATSAPP_TEMPLATE`, `WHATSAPP_LANG` | API runtime | For `TEXT_PROVIDER=whatsapp` (Meta WhatsApp Cloud API). The token and phone number id come from a WhatsApp Business account. The template must be an approved **authentication** template with one `{{1}}` for the code and a copy-code button; defaults `olora_code` and `en`. |
+| `TEXT_WEBHOOK_URL`, `TEXT_WEBHOOK_TOKEN` | API runtime | For `TEXT_PROVIDER=webhook`: Olora POSTs `{"to","code","text"}` as JSON with `Authorization: Bearer <token>` to this https URL. Point it at a relay you run, or at an Android phone running an SMS-gateway app, to send from your own SIM. |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` | API runtime | Free phone confirmation through a Telegram bot. Create the bot with @BotFather; username without `@`; secret is 16+ characters of letters, digits, `_` or `-`. Register the webhook once: `https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<api-host>/v1/telegram/webhook&secret_token=<SECRET>&allowed_updates=["message"]`. All three must be set, otherwise the feature is off. Needs migration 0025. |
+| `CONTACT_MATCH_KEYS` | API runtime | Secret keys for contact-matching tokens, `"2:<base64url>,1:<older>"`: version, colon, at least 32 random bytes as base64url. The first key signs new tokens; later ones are accepted only while a rotation runs (see docs/contact-matching-security.md). **Required in production**: without it, finding people through contacts is switched off (503). Generate with `node -e "console.log('1:'+require('crypto').randomBytes(32).toString('base64url'))"`. A server secret: Render only, never in the repo, the web build or chat. |
+| `FCM_SERVICE_ACCOUNT_JSON`, `PUSH_ENABLED` | API runtime | Phone push through Firebase Cloud Messaging. The value is the whole service-account JSON (or that JSON in base64). A server secret: set it only in Render, never commit it, never paste it in chat. Unset or unusable = no push; the app still shows updates while it is open. `PUSH_ENABLED=false` switches it off. |
+| `IDENTITY_MANUAL_REVIEW` | API runtime | `false` (default) or `true`. Enable only when trained reviewers and a written procedure exist (see `identity-and-trust.md`). |
+| `ADMIN_EMAILS` | API runtime | Google addresses that become administrators, comma separated. Only a Google sign-in is promoted; removing an address does not revoke (use `scripts/grant-role.mjs`). |
+| `REQUIRE_VERIFIED_CONTACT` | API runtime | `true`/`false`. Unset: true exactly when a mail provider is configured. Gates name search, invitations, off-network requests and community joining. |
+| `REQUIRE_ACCOUNT_SETUP` | API runtime | `true` (default) / `false`. After sign-in, members must confirm their email, confirm a mobile number and add a password. Each step is required only when this server can deliver it: the email and password steps need `MAIL_PROVIDER`, the number needs `TEXT_PROVIDER` or the Telegram bot. With no provider nothing is required, so nobody is locked out. Needs migration 0027. |
+| `CONTACT_EMAIL` | Web build | Address shown on the privacy and data-deletion pages. The build warns if unset; set it before real users. |
+| `E2E_PORT`, `E2E_SHOTS` | `npm run test:e2e` | Test server port and screenshot folder. |
+
+CORS allows `GET,POST,PUT,PATCH,DELETE,OPTIONS`.
+
+## Retired Instagram settings
+Remove `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_CONFIG_ID` and `INSTAGRAM_REDIRECT_URI` from Render. The product no longer offers Instagram OAuth verification. `PUBLIC_APP_URL` is not required for the current flow.
+
+Invalid values stop the API at start-up with the variable name; values are never printed.
+
+Scripts: `node scripts/grant-role.mjs` reads `DATABASE_URL` and `DATABASE_SSL` the same way the API does.
+
+**Web build only (Vercel):** `ANDROID_APK_URL` (https link offered as "Download for Android"), `OTA_URL` (default `https://heyolora.com/ota/manifest.json`; empty disables app updates), `OTA_PUBLISH=true` (publish updates from a host other than Vercel).
+
+## App uploads (administrators)
+| Variable | Where | Meaning |
+|---|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` | API runtime only | Lets the API create one-time upload links in Supabase Storage so an administrator can upload the Android app file from Admin > App updates. Keep it secret; never in the web build. Absent = uploading is off. |
+| `APK_BUCKET` | API runtime | Storage bucket for app files. Default `apk`. Made public-read on first upload. |
+| `PUSH_NATIVE` | web build | `1` only after the APK is built with google-services.json (see docs/push-notifications.md). |
+
+Apply `database/migrations/0030_app_releases.sql`, and on Supabase `database/supabase/0025_enable_rls_app_releases.sql`.
+Not verified against a live Supabase project: the signed-upload request in `web/staff.js` follows the storage API's documented shape; try one upload and tell us if it is refused.
+
+### Setting up `CONTACT_MATCH_KEYS` (production)
+- **On Render:** `render.yaml` declares it with `generateValue: true`, so a long random secret is created for you the first time the service is deployed. Nothing to paste. A bare value (no colon) is treated as key version 1.
+- **Elsewhere:** `openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`, then set `CONTACT_MATCH_KEYS=1:<that value>`.
+- **Rotation:** set `CONTACT_MATCH_KEYS=2:<new>,1:<old>`. New tokens use version 2; `maintain()` rebuilds them within minutes, then you can drop `1:<old>`.
+- **Do not lose or replace the value without rotating:** a new unrelated key makes existing tokens unmatchable until they are rebuilt (about 5 minutes), it does not leak anything.
+- Without a key in production, finding people through contacts is off and the API says so (503).
+
+**Legal details gate (web build):** a production build (`VERCEL_ENV=production`, or `REQUIRE_LEGAL=1`) now fails unless `CONTACT_EMAIL` and `GRIEVANCE_OFFICER_NAME` are set. Preview builds only warn. `ALLOW_MISSING_LEGAL=1` overrides it deliberately and is logged. **Before your next production deploy, set both variables in Vercel or the deploy will fail.**
+
+## Browser push (optional)
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (base64url, P-256) and `VAPID_SUBJECT` (`mailto:` or `https:` contact). Without all three, browser push is off and the app says so. Generate once with `node -e "const c=require('crypto').createECDH('prime256v1');c.generateKeys();console.log(c.getPublicKey('base64url'),c.getPrivateKey('base64url'))"`; store only in the host's secret store, never in the repo. Apply `database/apply-0036.sql` before deploying.
+
+## Cookie sessions (optional, off by default)
+`SESSION_COOKIE` on the API: `off` (default), `on` (cookie + token during transition) or `only` (websites get no token). `WEB_SESSION_COOKIE=1` at web build time. Needs the API on the same site as the web app; see `docs/session-cookie-migration.md` for the order. Never turn on only one side.

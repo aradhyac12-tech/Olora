@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "557997949744",
+    "project_id": "heyolora",
+    "storage_bucket": "heyolora.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:557997949744:android:64417af90ac734b33efef5",
+        "android_client_info": {
+          "package_name": "com.heyolora.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAFqx3nhzSnG6YdNH_RoB35g1ls2iZ6Mmo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
