@@ -1,0 +1,5 @@
+# Phase 4: contact matching and nearby
+Contacts: HMAC tokens (server key), daily budget, verified requester only, 100-hash payload cap. Nearby: opt-in, ~1.1 km cell, 30-minute expiry, DB check `nearby_short_lived`, no coordinates or distances in results.
+**Changed:** `GET /v1/finding/nearby` now has a per-user ceiling of 60/hour on top of 240/min (previously only the generic read limit), so repeated queries cannot be used to probe cell by cell. `get()` in `trust/routes.ts` takes an optional tight limit.
+**Test** (`tests/pg/nearby.phase4.integration.test.ts`): no coordinates/distance in output; opt-out and expiry apply on the very next query; the 61st query is 429 and does not affect another account; location without consent stores nothing.
+**Not done / residual:** the limit is per account, so many throwaway accounts could still probe; account creation limits are the control. Contact payload-limit and triangulation tests from earlier phases were not re-run as new tests here (their existing suites still pass).

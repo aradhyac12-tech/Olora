@@ -1,0 +1,80 @@
+// Account controls: export own data, delete own account. Both scoped to the authenticated user only.
+import { noopLogger, errFields, type Logger } from '../introductions/logger.ts';
+import { verifyPassword } from '../auth/password.ts';
+import { asStr, fail, isUuid, ok, withTx, type Out, type SocialPool } from './db.ts';
+
+export class AccountService {
+  private readonly pool: SocialPool;
+  private readonly log: Logger;
+  constructor(pool: SocialPool, opts: { logger?: Logger } = {}) { this.pool = pool; this.log = opts.logger ?? noopLogger; }
+
+  /** Everything Olora stores about the caller, as JSON. Other people appear only by display name; never by id or email. */
+  async export(userId: string): Promise<Out<Record<string, unknown>>> {
+    if (!isUuid(userId)) return fail('NOT_FOUND');
+    try {
+      const q = (sql: string) => this.pool.query(sql, [userId]).then((r) => r.rows);
+      const trust = await this.exportTrust(q);
+      const [profile, identities, connections, blocks, reports, intros, consents] = await Promise.all([
+        q(`SELECT email, username, display_name, avatar_url, headline, location_text, distinguishing_note, discoverable, accepts_introductions, show_trust_count, findable_by_name,
+             show_contact_verified, show_identity_check, show_mutual_connections, show_account_age, allow_offnet_requests, last_active_on, created_at FROM users WHERE id=$1`),
+        q(`SELECT platform, username, verification_status, verified_at, is_public, created_at FROM external_profiles WHERE user_id=$1 ORDER BY created_at`),
+        q(`SELECT r.relationship_type, r.request_note, r.verification_status, r.created_at, r.confirmed_at, r.revoked_at, o.display_name AS other
+             FROM relationships r JOIN users o ON o.id = CASE WHEN r.source_user_id=$1 THEN r.target_user_id ELSE r.source_user_id END
+            WHERE r.source_user_id=$1 OR r.target_user_id=$1 ORDER BY r.created_at`),
+        q(`SELECT u.display_name AS blocked, b.created_at FROM blocks b JOIN users u ON u.id=b.blocked_user_id WHERE b.blocker_user_id=$1 ORDER BY b.created_at`),
+        q(`SELECT kind, reason, status, created_at FROM reports WHERE reporter_id=$1 ORDER BY created_at`),
+        q(`SELECT status, message, created_at FROM introduction_requests WHERE requester_id=$1 ORDER BY created_at`),
+        q(`SELECT consent_type, granted, granted_at, revoked_at FROM consents WHERE user_id=$1 ORDER BY consent_type`),
+      ]);
+      return ok({ exportedAt: new Date().toISOString(), profile: profile[0] ?? null, consents, externalIdentities: identities, connections, blocked: blocks, reportsFiled: reports, introductionsRequested: intros, ...trust });
+    } catch (e) { this.log.error('account.export.error', errFields(e)); return fail('INTERNAL'); }
+  }
+
+  /** Slice 5.3 data about the caller. Reviewer identities, internal notes, evidence pointers and other people's ids are never included. */
+  private async exportTrust(q: (sql: string) => Promise<Array<Record<string, unknown>>>): Promise<Record<string, unknown>> {
+    const parts: Record<string, string> = {
+      contactVerification: `SELECT channel, method, verified_at FROM contact_verifications WHERE user_id=$1`,
+      identityCheck: `SELECT status, method, checks, verified_name, reason_code, requested_at, verified_at, expires_at FROM identity_checks WHERE user_id=$1`,
+      affiliations: `SELECT i.name AS institution, a.relation, a.method, a.status, a.claim_note, a.is_visible, a.created_at, a.verified_at, a.expires_at FROM affiliations a JOIN institutions i ON i.id=a.institution_id WHERE a.user_id=$1 ORDER BY a.created_at`,
+      verificationHistory: `SELECT dimension, event, from_status, to_status, reason_code, created_at FROM verification_events WHERE user_id=$1 ORDER BY id`,
+      communities: `SELECT c.name, m.role, m.status, m.show_membership, m.joined_at FROM community_members m JOIN communities c ON c.id=m.community_id WHERE m.user_id=$1 ORDER BY c.name`,
+      invitationLinks: `SELECT kind, max_uses, use_count, created_at, expires_at, revoked_at FROM invite_links WHERE owner_id=$1 ORDER BY created_at`,
+      invitationResponses: `SELECT outcome, new_account, created_at FROM invite_redemptions WHERE user_id=$1 ORDER BY created_at`,
+      offNetworkRequests: `SELECT CASE WHEN requester_id=$1 THEN 'requester' ELSE 'connector' END AS your_role, status, target_name, target_context, message, created_at, expires_at, closed_at FROM offnet_requests WHERE requester_id=$1 OR connector_id=$1 ORDER BY created_at`,
+      reportReplies: `SELECT reason, details, evidence_url, reporter_reply, status, created_at FROM reports WHERE reporter_id=$1 AND kind='impersonation' ORDER BY created_at`,
+      moderationDecisionsAboutYou: `SELECT action, reason, created_at FROM moderation_actions WHERE subject_user_id=$1 AND action NOT IN ('dismiss','request_info') ORDER BY created_at`,
+      appeals: `SELECT subject_type, reason, status, decision_note, created_at, decided_at FROM appeals WHERE user_id=$1 ORDER BY created_at`,
+      offNetworkInvitationsYouAccepted: `SELECT status, created_at, closed_at FROM offnet_requests WHERE target_user_id=$1 ORDER BY created_at`,
+      contactNumber: `SELECT phone, updated_at FROM user_contacts WHERE user_id=$1`,
+      passkeys: `SELECT name, created_at, last_used_at, backed_up FROM passkeys WHERE user_id=$1 ORDER BY created_at`,
+      profilePhoto: `SELECT encode(image, 'base64') AS jpeg_base64, updated_at FROM user_avatars WHERE user_id=$1`,
+      termsAccepted: `SELECT version, adult_confirmed, accepted_at FROM policy_acceptances WHERE user_id=$1 ORDER BY accepted_at`,
+      notifications: `SELECT event_type, created_at, read_at FROM notification_outbox WHERE recipient_user_id=$1 ORDER BY id`,
+      introductionOutcomes: `SELECT outcome, created_at FROM introduction_outcomes WHERE user_id=$1 ORDER BY created_at`,
+      staffRoles: `SELECT role, granted_at FROM staff_roles WHERE user_id=$1`,
+    };
+    const out: Record<string, unknown> = {};
+    for (const [name, sql] of Object.entries(parts)) out[name] = await q(sql);
+    return out;
+  }
+
+  /** Hard delete. Every owned row (sessions, relationships, Instagram proofs, blocks, consents, audit rows) goes with the user via ON DELETE CASCADE. */
+  async deleteAccount(userId: string, password: string | undefined): Promise<Out<{ deleted: true }>> {
+    if (!isUuid(userId)) return fail('NOT_FOUND');
+    try {
+      return await withTx<Out<{ deleted: true }>>(this.pool, async (c) => {
+        const u = await c.query(`SELECT u.id, (SELECT password_hash FROM user_credentials WHERE user_id = u.id) AS hash FROM users u WHERE u.id=$1 FOR UPDATE`, [userId]);
+        if (!u.rows[0]) return fail('NOT_FOUND');
+        if (u.rows[0].hash !== null) { // password accounts must re-prove the password; OAuth-only accounts rely on the live session
+          if (!password || !(await verifyPassword(password, asStr(u.rows[0].hash)))) return fail('INVALID_CREDENTIALS');
+        }
+        // Off-network requests that named this person: close them and remove the name and notes now, not at the next retention run.
+        await c.query(`UPDATE offnet_requests SET status = CASE WHEN closed_at IS NULL THEN 'target_declined' ELSE status END, closed_at = coalesce(closed_at, now()),
+                              target_name = NULL, target_context = NULL, message = NULL WHERE target_user_id = $1`, [userId]);
+        await c.query('DELETE FROM auth_codes WHERE email = (SELECT email FROM users WHERE id = $1)', [userId]); // codes are kept by address
+        await c.query('DELETE FROM users WHERE id=$1', [userId]);
+        return ok({ deleted: true as const });
+      });
+    } catch (e) { this.log.error('account.delete.error', errFields(e)); return fail('INTERNAL'); }
+  }
+}

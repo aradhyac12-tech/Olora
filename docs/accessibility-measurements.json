@@ -1,0 +1,196 @@
+{
+  "viewport": "390x844",
+  "generated": "2026-12-09T17:56:15.421Z",
+  "note": "Automated and scripted measurements only. No screen reader was used.",
+  "results": {
+    "home": {
+      "controls": 10,
+      "unnamed": [],
+      "under24": [],
+      "under44": 1,
+      "under44List": [
+        "A.brand 80x31"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 3,
+      "main": true,
+      "nav": true,
+      "liveRegions": 3,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 6,
+        "noRing": []
+      },
+      "textScale200": {
+        "overflowX": false
+      }
+    },
+    "connections": {
+      "controls": 20,
+      "unnamed": [],
+      "under24": [],
+      "under44": 1,
+      "under44List": [
+        "A.brand 80x31"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 6,
+      "main": true,
+      "nav": true,
+      "liveRegions": 3,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 15,
+        "noRing": []
+      },
+      "textScale200": {
+        "overflowX": false
+      }
+    },
+    "connectionsFind": {
+      "controls": 49,
+      "unnamed": [],
+      "under24": [],
+      "under44": 1,
+      "under44List": [
+        "A.brand 80x31"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 34,
+      "main": true,
+      "nav": true,
+      "liveRegions": 2,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 25,
+        "noRing": []
+      }
+    },
+    "introduction": {
+      "controls": 8,
+      "unnamed": [],
+      "under24": [],
+      "under44": 1,
+      "under44List": [
+        "A.brand 80x31"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 2,
+      "main": true,
+      "nav": true,
+      "liveRegions": 2,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 3,
+        "noRing": []
+      },
+      "textScale200": {
+        "overflowX": false
+      }
+    },
+    "profile": {
+      "controls": 16,
+      "unnamed": [],
+      "under24": [],
+      "under44": 1,
+      "under44List": [
+        "A.brand 80x31"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 5,
+      "main": true,
+      "nav": true,
+      "liveRegions": 2,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 10,
+        "noRing": []
+      },
+      "textScale200": {
+        "overflowX": false
+      }
+    },
+    "trustCenter": {
+      "controls": 17,
+      "unnamed": [],
+      "under24": [],
+      "under44": 2,
+      "under44List": [
+        "A.brand 80x31",
+        "INPUT. 44x26"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 6,
+      "main": true,
+      "nav": true,
+      "liveRegions": 1,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 10,
+        "noRing": []
+      }
+    },
+    "settingsPrivacy": {
+      "controls": 19,
+      "unnamed": [],
+      "under24": [],
+      "under44": 9,
+      "under44List": [
+        "A.brand 80x31",
+        "INPUT. 44x26",
+        "INPUT. 44x26",
+        "INPUT. 44x26",
+        "INPUT. 44x26",
+        "INPUT. 44x26",
+        "INPUT. 44x26",
+        "INPUT. 44x26",
+        "INPUT. 44x26"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 7,
+      "main": true,
+      "nav": true,
+      "liveRegions": 1,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 12,
+        "noRing": []
+      }
+    },
+    "orbPage": {
+      "controls": 20,
+      "unnamed": [],
+      "under24": [],
+      "under44": 1,
+      "under44List": [
+        "A.brand 80x31"
+      ],
+      "imgNoAlt": 0,
+      "h1": 1,
+      "headings": 6,
+      "main": true,
+      "nav": true,
+      "liveRegions": 2,
+      "overflowX": false,
+      "dupIds": [],
+      "keyboard": {
+        "stops": 15,
+        "noRing": []
+      }
+    }
+  }
+}

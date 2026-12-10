@@ -1,0 +1,1 @@
+export const pdf = (extra = '', pad = 'x') => Buffer.from(`%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n${extra}\n${pad.repeat(120)}\nxref\n0 1\ntrailer << /Root 1 0 R >>\nstartxref\n0\n%%EOF\n`, 'latin1');

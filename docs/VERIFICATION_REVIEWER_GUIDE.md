@@ -1,0 +1,13 @@
+# Verification reviewer guide
+
+Access: an operator grants the role: `node scripts/grant-role.mjs grant <email> verification_reviewer`. Revoke with `revoke`; an administrator can also suspend you instantly. Staff tools → **University evidence**.
+
+1. Open a case and press **Take this case**. Open the document (logged). The page tells you what the system did **not** check.
+2. Compare the document with the account name. Type the name exactly as printed. Match: continue. Ambiguous (changed surname, initials, patronymic): you must write why you accept it. Mismatch: you cannot approve; reject with `name_mismatch`.
+3. Decide:
+   - **Document reviewed**: it looks genuine and matches. This is not the university's confirmation.
+   - **Institution confirmed**: only if you independently verified it: a digital signature you validated with a proper tool, the issuer's own verification link you opened, or a signed statement from the institution. Choose which, and write what you did. Without that, choose Document reviewed. If another reviewer already marked it reviewed, you must be the one to confirm it, not them.
+   - **Reject** with a reason, or **ask for more evidence**.
+   - **Revoke** (written reason) if you learn it was wrong.
+4. Screenshots and photos can never be confirmed. Do not copy document contents anywhere. You cannot review your own evidence.
+5. Appeals appear in the case; decide them with a written reason. You cannot decide an appeal against your own rejection. Upholding returns the case to the queue; the original decision stays on record.

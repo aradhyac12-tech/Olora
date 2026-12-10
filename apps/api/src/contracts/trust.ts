@@ -1,0 +1,100 @@
+// Request contracts for the Slice 5.3 routes. Same rules as contracts/index.ts: every body is parsed, unknown keys are rejected.
+import { z } from 'zod';
+import { RELATIONSHIP_TYPES, SubjectSchema, normalizeUsername } from './index.ts';
+import { INSTITUTION_TYPES, RELATIONS, AFFILIATION_REASONS } from '../trust/affiliation.ts';
+import { IDENTITY_METHODS, IDENTITY_CHECKS } from '../trust/identity.ts';
+import { IMPERSONATION_REASONS } from '../moderation/reports.ts';
+import { MOD_ACTIONS } from '../moderation/review.ts';
+import { COMMUNITY_TYPES, JOIN_METHODS } from '../growth/communities.ts';
+
+// eslint-disable-next-line no-control-regex
+const NO_CONTROL = /^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/; // newlines and tabs are fine in longer text
+const text = (min: number, max: number) => z.string().trim().min(min).max(max).regex(NO_CONTROL);
+const line = (min: number, max: number) => text(min, max).regex(/^[^\r\n\t]*$/);
+const uuid = z.string().uuid();
+const username = z.string().max(64).transform((s, ctx) => { const n = normalizeUsername(s); if (n === null) ctx.addIssue({ code: 'custom', message: 'invalid username' }); return n ?? ''; });
+const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+export const Empty = z.object({}).strict();
+export const CodeBody = z.object({ code: z.string().trim().regex(/^[0-9]{6}$/) }).strict();
+export const TrustPrivacyBody = z.object({ findableByName: z.boolean().optional(), showContactVerified: z.boolean().optional(), showIdentityCheck: z.boolean().optional(),
+  showMutualConnections: z.boolean().optional(), showAccountAge: z.boolean().optional(), allowOffnetRequests: z.boolean().optional() })
+  .strict().refine((b) => Object.keys(b).length > 0, 'nothing to update');
+
+export const IdentityDecisionBody = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('approve'), method: z.enum(IDENTITY_METHODS), checks: z.array(z.enum(IDENTITY_CHECKS)).length(IDENTITY_CHECKS.length), expectedName: line(1, 100), evidenceReference: line(1, 120).optional() }).strict(),
+  z.object({ decision: z.enum(['reject', 'need_info', 'revoke']), reasonCode: z.string().regex(/^[a-z_]{3,40}$/) }).strict(),
+]);
+
+export const InstitutionsQuery = z.object({ q: z.string().max(80).optional() }).strict();
+export const InstitutionBody = z.object({ name: line(2, 120), type: z.enum(INSTITUTION_TYPES), domains: z.array(z.string().trim().toLowerCase().max(120).regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/)).max(10) }).strict();
+export const InstitutionStatusBody = z.object({ status: z.enum(['approved', 'suspended']) }).strict();
+export const InstitutionAdminBody = z.object({ username, admin: z.boolean() }).strict();
+export const InstitutionEmailBody = z.object({ institutionId: uuid, email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/) }).strict();
+export const RedeemCodeBody = z.object({ code: token }).strict();
+export const AffiliationClaimBody = z.object({ institutionId: uuid, relation: z.enum(RELATIONS), method: z.enum(['admin_confirmation', 'manual_review']), note: text(1, 300).optional() }).strict();
+export const VisibilityBody = z.object({ visible: z.boolean() }).strict();
+export const AffiliationDecisionBody = z.object({ decision: z.enum(['approve', 'reject', 'revoke']), reasonCode: z.enum(AFFILIATION_REASONS).optional(), evidenceReference: line(1, 120).optional() }).strict();
+export const InstitutionCodeBody = z.object({ relation: z.enum(RELATIONS), expiresInDays: z.number().int().min(1).max(30) }).strict();
+
+const httpsUrl = z.string().trim().max(500).regex(/^https:\/\/[^\s]+$/);
+export const ImpersonationBody = z.object({ subject: z.union([z.object({ username }).strict(), SubjectSchema]), reason: z.enum(IMPERSONATION_REASONS),
+  details: text(1, 1000).optional(), evidenceUrl: httpsUrl.optional(), alsoBlock: z.boolean().optional() }).strict();
+export const ReplyBody = z.object({ text: text(1, 1000) }).strict();
+export const QueueQuery = z.object({ status: z.enum(['open', 'closed']).default('open') }).strict();
+export const NoteBody = z.object({ note: text(1, 1000) }).strict();
+export const ActionBody = z.object({ action: z.enum(MOD_ACTIONS), reason: text(3, 500), targetId: uuid.optional(), days: z.number().int().min(1).max(90).optional() }).strict();
+export const LiftBody = z.object({ reason: text(3, 500) }).strict();
+export const DismissPersonBody = z.object({ username: z.string().min(1).max(40) }).strict();
+export const WebPushBody = z.object({ endpoint: z.string().url().max(1024), p256dh: z.string().min(80).max(100), auth: z.string().min(20).max(30) }).strict();
+export const WebPushRemoveBody = z.object({ endpoint: z.string().url().max(1024) }).strict();
+export const PushTokenBody = z.object({ token: z.string().min(20).max(4096) }).strict();
+export const PasswordAddBody = z.object({ code: z.string().regex(/^[0-9]{6}$/), password: z.string().min(10).max(128) }).strict();
+export const PhoneBody = z.object({ phone: line(1, 32).nullable() }).strict();
+export const MemberSearchBody = z.object({ query: line(0, 120).optional(), blockedOnly: z.boolean().optional(), offset: z.number().int().min(0).max(100000).optional() }).strict();
+export const BlockMemberBody = z.object({ reason: text(3, 500), days: z.number().int().min(1).max(90).optional() }).strict();
+export const AppealBody = z.union([
+  z.object({ actionId: uuid, reason: text(10, 1000) }).strict(),
+  z.object({ subject: z.literal('identity_check'), reason: text(10, 1000) }).strict(),
+]);
+export const AppealDecisionBody = z.object({ decision: z.enum(['upheld', 'denied']), note: text(3, 500) }).strict();
+
+export const UsernameOnlyBody = z.object({ username }).strict();
+export const DirectoryBody = z.object({ after: z.string().max(400).optional(), q: z.string().trim().max(80).optional() }).strict();
+export const NameSearchBody = z.object({ query: line(1, 80), communityId: uuid.optional() }).strict();
+
+export const FindingBody = z.object({ byContacts: z.boolean().optional(), byPhone: z.boolean().optional(), nearby: z.boolean().optional() }).strict();
+const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
+export const ContactHashesBody = z.object({ hashes: z.array(hex64).max(100), phones: z.array(hex64).max(100).optional() }).strict().refine((b) => b.hashes.length + (b.phones?.length ?? 0) <= 100) // 100 values is about 7 KB: the API body limit is 8 KB;
+export const HereBody = z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).strict();
+
+const tag = z.string().trim().min(1).max(40).regex(/^[^\r\n\t]*$/);
+export const DiscoveryProfileBody = z.object({ skills: z.array(tag).max(10).optional(), interests: z.array(tag).max(10).optional(), canHelp: z.string().max(300).nullable().optional(), wantsToMeet: z.string().max(300).nullable().optional(),
+  industry: z.string().max(80).nullable().optional(), education: z.string().max(200).nullable().optional(), experience: z.string().max(300).nullable().optional(), showBackground: z.boolean().optional(),
+  showSkills: z.boolean().optional(), showInterests: z.boolean().optional(), showCanHelp: z.boolean().optional(), showWants: z.boolean().optional() }).strict();
+export const REASON_KINDS = ['interest', 'skill', 'help', 'headline', 'background', 'path', 'community'] as const;
+export const FeedbackBody = z.object({ username: line(1, 40), kind: z.enum(['relevant', 'not_relevant', 'know_them', 'not_interested', 'hide', 'fewer']), reasonKind: z.enum(REASON_KINDS).optional() }).strict()
+  .refine((b) => (b.kind === 'fewer') === (b.reasonKind !== undefined), 'reasonKind goes with fewer, and only with it');
+export const PeopleQueryBody = z.object({ need: z.enum(['career', 'education', 'business', 'projects', 'expertise', 'mentorship', 'collaboration', 'skills', 'networking']).optional(), q: z.string().trim().max(200).optional() }).strict();
+
+export const InviteCreateBody = z.object({ maxUses: z.number().int().min(1).max(10).optional(), expiresInDays: z.number().int().min(1).max(30).optional() }).strict();
+export const TokenBody = z.object({ token }).strict();
+export const RedeemBody = z.object({ token, decision: z.enum(['accept', 'decline']), relationshipType: z.enum(RELATIONSHIP_TYPES).optional(), knowsInviter: z.boolean().optional(), makeDiscoverable: z.boolean().optional() }).strict();
+export const OffnetBody = z.object({ connectionId: uuid, targetName: line(2, 80), targetContext: line(1, 160).optional(), message: text(1, 1000) }).strict();
+export const RespondBody = z.object({ decision: z.enum(['accept', 'decline']) }).strict();
+
+export const CommunitiesQuery = z.object({ q: z.string().max(80).optional(), type: z.enum(COMMUNITY_TYPES).optional(), mine: z.enum(['true', 'false']).optional() }).strict();
+export const CommunityBody = z.object({ name: line(2, 100), type: z.enum(COMMUNITY_TYPES), location: line(1, 80).optional(), description: text(10, 500), membershipRules: text(1, 500).optional(),
+  joinMethod: z.enum(JOIN_METHODS), institutionId: uuid.optional(), memberCountVisible: z.boolean().optional() }).strict();
+export const JoinBody = z.object({ code: token.optional(), showMembership: z.boolean().optional() }).strict();
+export const ShowBody = z.object({ show: z.boolean() }).strict();
+export const MemberDecisionBody = z.object({ memberRef: z.string().regex(/^[0-9a-f]{64}$/), decision: z.enum(['approve', 'reject', 'remove', 'make_admin']) }).strict();
+export const CommunityUpdateBody = z.object({ description: text(10, 500).optional(), membershipRules: text(1, 500).optional(), memberCountVisible: z.boolean().optional(), rotateCode: z.boolean().optional() })
+  .strict().refine((b) => Object.keys(b).length > 0, 'nothing to update');
+export const CommunityDecisionBody = z.object({ status: z.enum(['approved', 'rejected', 'suspended']), verified: z.boolean() }).strict();
+
+export const OutcomeBody = z.object({ outcome: z.enum(['connected', 'wrong_person', 'no_contact']) }).strict();
+export const DismissBody = z.object({ dismissed: z.boolean() }).strict();
+
+export const ReleaseTicketBody = z.object({ build: z.number().int().min(1).max(2_000_000_000) }).strict();
+export const ReleasePublishBody = z.object({ build: z.number().int().min(1).max(2_000_000_000), version: z.string().regex(/^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.-]{1,20})?$/).max(30), notes: z.string().max(400) }).strict();

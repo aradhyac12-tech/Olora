@@ -1,0 +1,63 @@
+// Environment -> Slice 5.3 settings. Kept apart from server/config.ts; same rule: fail fast, never echo secret values.
+import { consoleMailer, noMailer, resendMailer, type Mailer } from './mailer.ts';
+import { fcmFromEnv, OFF, type PushSender } from '../push/fcm.ts';
+import { webPushFromEnv, WEB_OFF, type WebPushSender } from '../push/webpush.ts';
+import { parseMatchKeys, type MatchKeys } from '../discovery/matchTokens.ts';
+import { noTelegram, telegramApi, type TelegramApi } from './telegram.ts';
+import { parseKey, parseKeyring } from '../university/evidence.ts';
+import { consoleTexter, noTexter, webhookTexter, whatsappTexter, type Texter } from './texter.ts';
+
+export interface TrustConfig { /** 32-byte key that encrypts university evidence at rest. Absent = evidence upload is off (everything else in University Connect still works). */ evidenceKey?: Buffer | null; /** Versioned evidence keys (EVIDENCE_ENCRYPTION_KEYS); the highest version seals new evidence. */ evidenceKeyring?: import('../university/evidence.ts').Keyring | null; /** Secret keys for contact-matching tokens. Absent in production = matching by contacts is off. */ contactKeys?: MatchKeys | null; /** Phone push (FCM). Absent or unusable = no push. */ pusher?: PushSender; /** Browser push (VAPID). Absent or unusable = no browser push. */ webPusher?: WebPushSender; /** Where administrators upload Android app files. Absent = uploading is off. */ apkStorage?: import('../admin/appRelease.ts').ApkStorage | null; mailer: Mailer; texter: Texter; telegram: TelegramApi; identityManualReview: boolean; requireVerifiedContact: boolean; /** After sign-in: confirm email and number, add a password (each only when deliverable). */ requireAccountSetup: boolean }
+
+export function loadTrustConfig(env: Record<string, string | undefined> = process.env): TrustConfig {
+  const problems: string[] = [];
+  const bool = (name: string, fallback: boolean): boolean => {
+    const v = (env[name] ?? '').trim().toLowerCase();
+    if (v === '') return fallback;
+    if (v !== 'true' && v !== 'false') problems.push(`${name} must be true or false`);
+    return v === 'true';
+  };
+  const provider = (env.MAIL_PROVIDER ?? '').trim().toLowerCase() || 'none';
+  let mailer: Mailer = noMailer;
+  if (provider === 'resend') {
+    const apiKey = (env.RESEND_API_KEY ?? '').trim(), from = (env.MAIL_FROM ?? '').trim();
+    if (apiKey.length < 10 || !/@[^\s@]+\.[^\s@>]+>?$/.test(from)) problems.push('MAIL_PROVIDER=resend needs RESEND_API_KEY and MAIL_FROM');
+    else mailer = resendMailer({ apiKey, from });
+  } else if (provider === 'console') {
+    if ((env.NODE_ENV ?? '') === 'production') problems.push('MAIL_PROVIDER=console is for local development and is refused when NODE_ENV=production');
+    else mailer = consoleMailer();
+  } else if (provider !== 'none') problems.push('MAIL_PROVIDER must be none, resend or console');
+  const textProvider = (env.TEXT_PROVIDER ?? '').trim().toLowerCase() || 'none';
+  let texter: Texter = noTexter;
+  if (textProvider === 'whatsapp') {
+    const token = (env.WHATSAPP_TOKEN ?? '').trim(), phoneId = (env.WHATSAPP_PHONE_ID ?? '').trim(), template = (env.WHATSAPP_TEMPLATE ?? '').trim() || 'olora_code', language = (env.WHATSAPP_LANG ?? '').trim() || 'en';
+    if (token.length < 10 || !/^[0-9]{5,24}$/.test(phoneId)) problems.push('TEXT_PROVIDER=whatsapp needs WHATSAPP_TOKEN and WHATSAPP_PHONE_ID');
+    else texter = whatsappTexter({ token, phoneId, template, language });
+  } else if (textProvider === 'webhook') {
+    const url = (env.TEXT_WEBHOOK_URL ?? '').trim(), token = (env.TEXT_WEBHOOK_TOKEN ?? '').trim();
+    if (!/^https:\/\/[^\s]+$/.test(url) || token.length < 10) problems.push('TEXT_PROVIDER=webhook needs an https TEXT_WEBHOOK_URL and TEXT_WEBHOOK_TOKEN');
+    else texter = webhookTexter({ url, token });
+  } else if (textProvider === 'console') {
+    if ((env.NODE_ENV ?? '') === 'production') problems.push('TEXT_PROVIDER=console is for local development and is refused when NODE_ENV=production');
+    else texter = consoleTexter();
+  } else if (textProvider !== 'none') problems.push('TEXT_PROVIDER must be none, whatsapp, webhook or console');
+  let telegram: TelegramApi = noTelegram;
+  const tgToken = (env.TELEGRAM_BOT_TOKEN ?? '').trim(), tgUser = (env.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, ''), tgSecret = (env.TELEGRAM_WEBHOOK_SECRET ?? '').trim();
+  if (tgToken || tgUser || tgSecret) {
+    if (!/^[0-9]{5,}:[A-Za-z0-9_-]{20,}$/.test(tgToken) || !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(tgUser) || !/^[A-Za-z0-9_-]{16,256}$/.test(tgSecret)) problems.push('Telegram needs TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME and a TELEGRAM_WEBHOOK_SECRET of 16+ letters, digits, _ or -');
+    else telegram = telegramApi({ token: tgToken, botUsername: tgUser, secret: tgSecret });
+  }
+  const identityManualReview = bool('IDENTITY_MANUAL_REVIEW', false);
+  // Without a way to send codes nobody could satisfy the requirement, so it defaults to "on exactly when mail works".
+  const requireVerifiedContact = bool('REQUIRE_VERIFIED_CONTACT', mailer.configured);
+  const mk = parseMatchKeys(env.CONTACT_MATCH_KEYS, (env.NODE_ENV ?? '') === 'production'); if (mk.problem && (env.CONTACT_MATCH_KEYS ?? '').trim()) problems.push(mk.problem);
+  const ek = parseKey(env.EVIDENCE_ENCRYPTION_KEY); if (ek.problem) problems.push(ek.problem);
+  const kr = parseKeyring(env.EVIDENCE_ENCRYPTION_KEY, env.EVIDENCE_ENCRYPTION_KEYS); if (kr.problem && !ek.problem) problems.push(kr.problem);
+  if (problems.length) throw new Error('Invalid configuration:\n- ' + problems.join('\n- '));
+  const requireAccountSetup = bool('REQUIRE_ACCOUNT_SETUP', true);
+  const pusher = bool('PUSH_ENABLED', true) ? fcmFromEnv(process.env.FCM_SERVICE_ACCOUNT_JSON) : OFF;
+  const webPusher = bool('PUSH_ENABLED', true) ? webPushFromEnv(process.env) : WEB_OFF;
+  const sbUrl = (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, ''), sbKey = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? '').trim(), bucket = (process.env.APK_BUCKET ?? 'apk').trim();
+  const apkStorage = /^https:\/\//.test(sbUrl) && sbKey && /^[a-z0-9-]{3,40}$/.test(bucket) ? { url: sbUrl, serviceKey: sbKey, bucket } : null;
+  return { evidenceKey: kr.ring ? kr.ring.get(kr.ring.current) : ek.key, evidenceKeyring: kr.ring, contactKeys: mk.keys, pusher, webPusher, apkStorage, mailer, texter, telegram, identityManualReview, requireVerifiedContact, requireAccountSetup };
+}

@@ -1,0 +1,3 @@
+# Phase 4: encryption and key rotation
+Evidence is AES-256-GCM in Postgres with AAD `userId:evidenceId`; `key_version` is stored per row. Keyring: `EVIDENCE_ENCRYPTION_KEYS="2:<b64>,1:<b64>"` (first = current); legacy `EVIDENCE_ENCRYPTION_KEY` is version 1. `rotateEvidenceKeys` re-encrypts rows to the current version, is restartable and idempotent, verifies by opening under the new key, and logs a `rekey` access-log action. Tested: partial failure leaves the old ciphertext readable and the job `failed` with a remaining count.
+**This is not KMS envelope encryption. Status: KMS BLOCKED** (needs a cloud KMS account/decision). Keys remain server secrets in Render env; never in code. Retire an old key only after rotation reports 0 remaining.

@@ -1,0 +1,22 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+coverage/
+*.log
+.DS_Store
+
+# Screenshots and test captures are never kept in the project (they bloat the archive). Browser tests write them to a temporary folder (E2E_SHOTS).
+e2e-shots/
+docs/screenshots/
+docs/slice-5-4-screens/
+*.png
+*.jpg
+*.jpeg
+*.gif
+!assets/**
+!web/*.png
+!resources/**
+!web/**
