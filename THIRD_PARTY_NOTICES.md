@@ -1,0 +1,37 @@
+# Third-party notices
+
+## Figtree font
+`web/fonts/`. Copyright 2022 The Figtree Project Authors. SIL Open Font License 1.1: `web/fonts/figtree.LICENSE.txt`.
+
+## Astryx neutral theme (design token values)
+The colour, radius and type values in `web/styles.css` are adapted from the neutral theme of Astryx (https://github.com/meta/astryx). No Astryx code or package is included.
+
+MIT License
+
+Copyright (c) 2026 Meta Platforms, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## libphonenumber-js
+Phone number parsing and validation (server and browser). MIT licence (catamphetamine/libphonenumber-js); metadata derived from Google's libphonenumber (Apache-2.0). Version pinned in package-lock.json.
+
+## OLOra Tap (QR code)
+
+- **qrcode-generator 2.0.4** (Kazuhiko Arase), MIT licence, vendored unchanged as `web/qr-gen.js`. Draws the Tap QR code in the browser. "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
+- **jsQR 1.4.0** (Cosmo Wolfe), Apache License 2.0, vendored unchanged as `web/qr-scan.js`. Reads a QR code from the camera on browsers that have no built-in `BarcodeDetector`. Loaded only when the person taps "Scan their code" on such a browser. Licence text: https://www.apache.org/licenses/LICENSE-2.0

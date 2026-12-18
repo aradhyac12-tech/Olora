@@ -1,0 +1,13 @@
+# Phase 4.1: discovery privacy parity (the five open gaps)
+Test file: `apps/api/tests/pg/discovery.parity.phase41.integration.test.ts` (5 tests, real routes, real PostgreSQL). Distinctive institution and community names are planted and searched for by substring in every response a viewer can obtain: profile card, name search, suggestions (with reasons), directory, explore (and via-hub explore), route lookup by id, journal.
+**Result: PASS. No leak was found and no production code needed changing for this item.**
+
+| Gap | What is asserted | Status |
+|---|---|---|
+| A. Hidden / expired / unapproved / pending affiliations | Only a verified, unexpired, visible affiliation of an approved institution is shown, and only to a connected viewer. A stranger and a two-hop (locked) viewer see none of the five. Hidden, expired, unapproved and pending ones appear on no surface. The owner sees all of their own with true status through `/v1/trust`. | PASS |
+| B. Community membership | Only an ACTIVE, SHOWN membership of an APPROVED community appears. Hidden, removed, left, pending and suspended-community memberships leak nowhere, including for a viewer who belongs to every one of those communities (so a "shared community" reason was possible). Blocked and suspended members are absent whatever they share. | PASS |
+| C. Recommendation explanations | Hidden affiliation and hidden membership never explain a suggestion; the path reason never names the middle person; a target who hides mutual connections names none; a blocked intermediary's name, username and id never appear; no raw email appears. | PASS |
+| D. Intermediary eligibility | Eligible gives a route; blocked (by viewer or by target), suspended, introduction-suspended, introductions-off and removed-connection intermediaries give none and are never named. A block applied while a burst of profile / route / suggestion requests is in flight: no 5xx, and after it is acknowledged no surface shows the route or names the intermediary. | PASS |
+| E. Expiry-driven status | An expired (by date or by status) affiliation loses its badge on the card and is absent from every other surface. A reviewer-reviewed (`manual_review`) affiliation is never labelled "institution confirmed". | PASS |
+
+Notes. "Public / private / hidden" membership maps to the schema's `show_membership` flag plus membership status; there is no separate community visibility column. A connected viewer may see the visible verified affiliation in name search as well as on the card: that is shown data, not a leak. Not covered: community join codes and community manager views (owner-facing); contact-derived routes. Absence of a finding in these tests is not proof of absence elsewhere.

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="olora_tap_service_description">OLOra Tap</string>
+    <string name="olora_tap_aid_description">Share a one-time OLOra code with a phone you tap</string>
+</resources>

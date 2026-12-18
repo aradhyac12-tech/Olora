@@ -1,0 +1,3 @@
+# Phase 4: verification trust accuracy
+Read-only audit of where a "verified" affiliation is surfaced. Discovery (`VISIBLE_AFFILIATIONS`), community eligibility, the viewer's own-institution lookup and the duplicate-email check all require `status='verified' AND expires_at > now()`; discovery also requires `is_visible` and an approved institution. Account export (`social/account.ts`) lists the owner's own rows with status and expiry, which is appropriate for the owner.
+**Status: PARTIAL.** Code reading only; no new tests were added for expiry-driven badge removal across every surface, and identity-check expiry display (`moderation/review.ts` maps expired verified to `expired`) was not exercised. No inaccuracy was found; absence of a finding is not proof.

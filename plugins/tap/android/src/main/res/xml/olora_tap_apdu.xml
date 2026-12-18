@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- requireDeviceUnlock: the phone answers only while unlocked. One proprietary AID (F0 + "OLORA" + 01); nothing else is routed to the app. -->
+<host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/olora_tap_service_description"
+    android:requireDeviceUnlock="true">
+    <aid-group android:description="@string/olora_tap_aid_description" android:category="other">
+        <aid-filter android:name="F04F4C4F524101" />
+    </aid-group>
+</host-apdu-service>

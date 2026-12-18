@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self' https:; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1b1b" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="application-name" content="Olora">
+<meta name="description" content="Olora helps you reach a person through someone you both know, with an introduction that everyone agrees to.">
+<title>Olora · Introductions through people who know you</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<script src="boot.js"></script>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!-- Public home page: readable without signing in and without JavaScript. app.js hides it once someone is signed in. -->
+<header class="public intro">
+<p class="brand-line"><img class="logo-lg" src="logo.svg" alt=""><span>Olora</span></p>
+<h1>Meet people through people you trust.</h1>
+<p class="lede">Ask for an introduction through someone you both know. Nobody is introduced until each person agrees.</p>
+<p class="get-app" data-apk></p>
+</header>
+<main id="app"></main>
+<div class="public about">
+<section aria-labelledby="how">
+<h2 id="how">How it works</h2>
+<ol class="steps">
+<li><span class="n">1</span><div><strong>Connect with people you know.</strong><p>A connection counts only after both of you confirm it.</p></div></li>
+<li><span class="n">2</span><div><strong>Look someone up.</strong><p>Search by name or @username. Only people who chose to be findable appear.</p></div></li>
+<li><span class="n">3</span><div><strong>Ask for an introduction.</strong><p>Someone you both know decides whether to pass it on, and the other person decides separately.</p></div></li>
+</ol>
+</section>
+<section aria-labelledby="data">
+<h2 id="data">What stays yours</h2>
+<ul class="promises">
+<li><strong>Private by default.</strong> New accounts are private, and your email is never shown to other members.</li>
+<li><strong>Only what is needed.</strong> Your name and email create your account. Olora does not ask for your Gmail, contacts, calendar or Drive.</li>
+<li><strong>Never sold.</strong> No ads and no selling of data. Download your data or delete your account in the app.</li>
+</ul>
+<p class="fine">Sign in with Google, a passkey, or email. For people aged 18 or older.</p>
+</section>
+<footer>
+<p><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Service</a> · <a href="data-deletion.html">Delete your data</a></p>
+</footer>
+</div>
+<noscript><p class="public about">Signing in needs JavaScript.</p></noscript>
+<script src="load.js"></script>
+</body>
+</html>

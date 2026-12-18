@@ -1,0 +1,3 @@
+BEGIN;
+DROP FUNCTION IF EXISTS wcim_norm_text(text);
+COMMIT;

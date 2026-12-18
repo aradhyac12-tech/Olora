@@ -1,0 +1,8 @@
+{
+  "name": "olora-touch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Olora's own touch feedback: Android's predefined haptic effects, as recommended by the platform.",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } }
+}

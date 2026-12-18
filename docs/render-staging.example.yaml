@@ -1,0 +1,57 @@
+# NOT used by Render. A copy of the staging service for later. To use it, add it under `services:` in render.yaml,
+# only once you have a SEPARATE staging Supabase project (docs/STAGING_RELEASE_CHECKLIST.md).
+services:
+  # ---- STAGING: separate Supabase project and secrets; API host must be same-site with the staging web host (docs/STAGING_RELEASE_CHECKLIST.md)
+  - type: web
+    name: olora-api-staging
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev --no-audit --no-fund && sh scripts/fetch-ca.sh   # fetch-ca.sh writes supabase-ca.pem (the database CA) for NODE_EXTRA_CA_CERTS below. ` `pg` is a devDependency (needs --include=dev). Lockfile regenerated in Slice 4 follow-up and verified with a clean `npm ci`.
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22.18.0"
+      - key: DATABASE_URL
+        sync: false            # paste the Supabase SESSION POOLER string in the Render dashboard (never commit it)
+      - key: DATABASE_CA_CERT
+        sync: false            # REQUIRED with DATABASE_SSL=verify: the database provider's public CA certificate (PEM, not a secret; paste in the Render dashboard, never commit a file). Alternative: NODE_EXTRA_CA_CERTS=/etc/secrets/<file>. See docs/tls-rollout.md.
+      - key: NODE_EXTRA_CA_CERTS
+        value: /opt/render/project/src/supabase-ca.pem   # written by scripts/fetch-ca.sh during the build; replaces pasting DATABASE_CA_CERT
+      - key: DATABASE_SSL
+        value: verify          # full certificate verification. NODE_ENV=production refuses anything else at boot. Without the right CA the connection FAILS (never downgrades): /readyz reports reason=tls.
+      - key: SESSION_COOKIE
+        value: "on"            # STAGING: cookie sessions on together with WEB_SESSION_COOKIE=1 in the staging web build (docs/session-cookie-migration.md).
+      - key: CONTACT_MATCH_KEYS
+        generateValue: true    # STAGING has its own secret. Render makes a random secret once and keeps it. Needed for finding people through contacts. Never change it casually: see docs/contact-matching-security.md (rotation).
+      - key: NODE_ENV
+        value: production      # also makes the API refuse MAIL_PROVIDER=console
+      - key: MAIL_PROVIDER
+        value: none            # change to resend and set the two secrets below: this turns on email codes and "Forgot password?"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: PASSWORD_SIGNUP
+        value: "false"         # set "true" only after email works (above); every new account then confirms a code
+      - key: WEBAUTHN_RP_ID
+        value: staging.heyolora.com    # STAGING: must equal the staging web host. passkeys: the domain people sign in on, without https://. Remove to switch passkeys off.
+      - key: ANDROID_CERT_SHA256
+        sync: false            # optional, for passkeys in the Android app: SHA-256 of the APK signing certificate (same value in the Vercel build)
+      - key: ADMIN_EMAILS
+        sync: false            # your Google address (comma-separated for more than one). Kept out of the repository on purpose.
+      - key: IDENTITY_MANUAL_REVIEW
+        value: "false"
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: API_PORT
+        value: "10000"
+      - key: TRUST_PROXY
+        value: "true"
+      - key: CORS_ORIGINS
+        sync: false            # Set the exact deployed web origin(s) plus Capacitor origins in Render
+      - key: SUPABASE_URL
+        sync: false            # STAGING: a separate staging Supabase project. Never point staging at the production database.
+      - key: SUPABASE_ANON_KEY
+        sync: false

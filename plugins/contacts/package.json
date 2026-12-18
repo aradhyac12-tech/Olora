@@ -1,0 +1,1 @@
+{"name":"olora-contacts","version":"1.0.0","private":true,"description":"Declares READ_CONTACTS for the address-book matching feature only, and opens this app's settings page when contacts access was refused.","files":["android/"],"capacitor":{"android":{"src":"android"}}}

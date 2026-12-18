@@ -1,0 +1,8 @@
+{
+  "name": "olora-tap",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OLOra Tap: Android NFC card emulation (HCE) and reader mode for the in-person profile exchange. Android only; see docs/OLORA_TAP.md.",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } }
+}

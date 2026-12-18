@@ -1,0 +1,338 @@
+// Staff and administrator tools. The server decides every permission; this file only chooses which screens to offer.
+(function (O) {
+  'use strict';
+  var esc = O.esc, call = O.call, state = O.state, busy = O.isBusy, val = O.val;
+  function checked(id) { var e = document.getElementById(id); return !!(e && e.checked); }
+  function words(s) { return String(s || '').replace(/_/g, ' '); }
+  function cap1(s) { s = words(s); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function opts(list, selected) { return list.map(function (k) { return '<option value="' + esc(k) + '"' + (k === selected ? ' selected' : '') + '>' + esc(cap1(k)) + '</option>'; }).join(''); }
+  function button(label, doName, attrs, cls, key) {
+    return '<button type="button" class="' + (cls || '') + '" data-do="' + doName + '"' + Object.keys(attrs || {}).map(function (k) { return ' data-' + k + '="' + esc(attrs[k]) + '"'; }).join('') +
+      (key && busy(key) ? ' disabled' : '') + '>' + (key ? spin(busy(key), esc(label)) : esc(label)) + '</button>';
+  }
+  function spin(on, label) { return O.spin(on, label); }
+  function submit(label, key, cls) { return '<button type="submit"' + (cls ? ' class="' + cls + '"' : '') + (busy(key) ? ' disabled' : '') + '>' + spin(busy(key), esc(label)) + '</button>'; }
+  function empty(text) { return '<div class="card"><p class="empty">' + esc(text) + '</p></div>'; }
+  function who(x) { return esc(x.displayName) + (x.username ? ' <span class="meta">@' + esc(x.username) + '</span>' : ''); }
+  /** POST/PUT/PATCH, then mark the named resources stale. Conflicts of interest get a plain explanation. */
+  function send(method, url, body, key, msg, prefixes, after) {
+    O.run(function () { return call(method, url, body || {}).then(function (j) { O.staleLike.apply(null, (prefixes || []).concat(['trust'])); if (after) after(j); if (msg) O.toast(msg, true); }, function (e) {
+      if (e && e.code === 'CONFLICT_OF_INTEREST') O.toast('Someone else has to decide this one: you are involved in it.'); else if (e && e.code === 'INVALID_STATE') { O.staleLike.apply(null, prefixes || []); O.toast('This changed since you opened it. Please check again.'); } else throw e; }); }, key);
+  }
+  function access() { var t = O.res('trust', '/v1/trust', 'trust'); return t && t.access; }
+  function has(a, role) { return a.staffRoles.indexOf('admin') >= 0 || a.staffRoles.indexOf(role) >= 0; }
+  var TABS = [
+    ['members', 'Members', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
+    ['reports', 'Reports', function (a) { return has(a, 'moderator'); }],
+    ['appeals', 'Appeals', function (a) { return has(a, 'moderator') || has(a, 'identity_reviewer'); }],
+    ['identity', 'Identity checks', function (a) { return has(a, 'identity_reviewer'); }],
+    ['directory', 'University directory', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
+    ['communities', 'Communities', function (a) { return has(a, 'admin'); }],
+    ['updates', 'App updates', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
+    ['analytics', 'Pilot analytics', function (a) { return has(a, 'analyst'); }],
+  ];
+  var S = Object.create(null);
+
+  // ------------------------------------------------------------------ members (administrators)
+  var LENGTHS = [['7', 'For 7 days'], ['30', 'For 30 days'], ['90', 'For 90 days'], ['', 'Until I unblock them']];
+  function found() { return state.data.members || (state.data.members = { q: '', only: false, list: null, error: '', run: 0, more: false }); }
+  /** Searching is a POST, so that what is typed never appears in an address. */
+  function findMembers(append) {
+    var m = found(), run = ++m.run;
+    m.error = ''; m.loading = true; if (!append) m.list = null;
+    O.render();
+    call('POST', '/v1/admin/members/search', { query: m.q, blockedOnly: m.only, offset: append && m.list ? m.list.length : 0 }).then(function (j) {
+      if (run !== m.run) return;
+      var r = j.result; m.list = append && m.list ? m.list.concat(r.members) : r.members; m.more = r.more; m.total = r.total; m.blockedTotal = r.blockedTotal;
+    }, function (e) { if (run === m.run) m.error = O.explain(e); }).then(function () { if (run === m.run) { m.loading = false; O.render(); } });
+  }
+  function blockedPill(b) { return b ? '<span class="pill bad">Blocked' + (b.until ? ' until ' + esc(O.when(b.until)) : '') + '</span>' : ''; }
+  S.members = function () {
+    var m = found();
+    if (m.list === null && !m.loading && !m.error) setTimeout(function () { if (m.list === null && !m.loading && !m.error) findMembers(); }, 0);
+    var form = '<form class="find" id="memberSearch" role="search"><label for="mq" class="sr">Search members</label><div class="searchbar"><input id="mq" type="search" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name, username, email or number" value="' + esc(m.q) + '"><button type="submit">Search</button></div></form>' +
+      '<div class="chips segmented" role="group" aria-label="Which members">' + [['', 'Everyone', m.total], ['blocked', 'Blocked', m.blockedTotal]].map(function (k) { var on = (k[0] === 'blocked') === m.only; return '<button type="button" class="chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-do="memberFilter" data-k="' + k[0] + '">' + k[1] + (k[2] === undefined ? '' : ' ' + k[2]) + '</button>'; }).join('') + '</div>';
+    if (m.error) return form + '<div class="card"><p class="empty" role="alert">' + esc(m.error) + '</p>' + button('Try again', 'memberRetry', {}, 'sec') + '</div>';
+    if (m.list === null) return form + O.skeleton('', 'people');
+    if (!m.list.length) return form + empty(m.q ? 'Nobody matches that.' : m.only ? 'Nobody is blocked.' : 'No members yet.');
+    return form + '<div class="card list members">' + m.list.map(function (x) {
+      return '<button type="button" class="rowlink" data-do="openMember" data-id="' + esc(x.id) + '"><span><span class="what">' + esc(x.displayName) + '</span><span class="meta">' + (x.username ? '@' + esc(x.username) + ' · ' : '') + 'joined ' + esc(O.when(x.joinedAt)) + '</span></span>' + (x.isAdmin ? '<span class="pill mute">Admin</span>' : blockedPill(x.blocked)) + '</button>';
+    }).join('') + '</div>' + (m.more ? button(m.loading ? 'Loading…' : 'Show more', 'memberMore', {}, 'sec') : '');
+  };
+  O.FORMS.memberSearch = function () { found().q = val('mq').trim(); findMembers(); };
+  O.DO.memberFilter = function (el) { found().only = el.getAttribute('data-k') === 'blocked'; findMembers(); };
+  O.DO.memberRetry = function () { findMembers(); };
+  O.DO.memberMore = function () { if (!found().loading) findMembers(true); };
+  O.DO.openMember = function (el) { var id = el.getAttribute('data-id'); O.staleLike('adm:' + id); delete state.data['adm:' + id]; O.go('member', id); };
+  function contactRow(label, value, scheme, missing) {
+    if (!value) return '<div class="route"><div><p class="meta">' + label + '</p><strong>' + missing + '</strong></div></div>';
+    return '<div class="route"><div><p class="meta">' + label + '</p><a class="break" href="' + scheme + ':' + esc(value) + '">' + esc(value) + '</a></div>' + button('Copy', 'copy', { text: value }, 'sec small') + '</div>';
+  }
+  O.views.member = function (id) {
+    return O.subHeader('', 'Member') + O.loaded('Member', [['adm:' + id, '/v1/admin/members/' + id, 'member']], function (x) {
+      var u = esc(x.id);
+      var head = '<div class="card"><div class="row"><div><h2>' + esc(x.displayName) + '</h2><p class="meta">' + (x.username ? '@' + esc(x.username) + ' · ' : '') + 'joined ' + esc(O.when(x.joinedAt)) + (x.lastActiveOn ? ' · last active ' + esc(O.when(x.lastActiveOn)) : '') + '</p></div>' + (x.isAdmin ? '<span class="pill mute">Admin</span>' : blockedPill(x.blocked)) + '</div>' +
+        contactRow('Email' + (x.emailConfirmed ? ' · confirmed' : ' · not confirmed'), x.email, 'mailto', '') + contactRow('Phone · not verified', x.phone, 'tel', 'Not added') +
+        '<p class="meta">Opening this page is recorded in the audit log.</p></div>';
+      var action = '';
+      if (x.you) action = '<div class="card"><p class="empty">This is your own account.</p></div>';
+      else if (x.isAdmin) action = '<div class="card"><p class="empty">Administrators cannot block each other.</p></div>';
+      else if (x.blocked) action = '<form class="card" data-form="unblockForm" id="un-' + u + '" data-id="' + u + '"><h2>Unblock</h2><label for="ur">Reason (they can read it)</label><textarea id="ur" rows="2" minlength="3" maxlength="500" required></textarea>' + submit('Unblock ' + x.displayName, 'unblock:' + x.id) + '</form>';
+      else {
+        var days = state.draft.bd === undefined ? '7' : state.draft.bd;
+        action = '<form class="card" data-form="blockForm" id="bl-' + u + '" data-id="' + u + '" data-name="' + esc(x.displayName) + '"><h2>Block from Olora</h2><p class="sub">They are signed in only to read your reason, appeal, download their data or delete the account.</p>' +
+          '<label for="bd">How long</label><select id="bd">' + LENGTHS.map(function (l) { return '<option value="' + l[0] + '"' + (l[0] === days ? ' selected' : '') + '>' + l[1] + '</option>'; }).join('') + '</select>' +
+          '<label for="br">Reason (they can read it)</label><textarea id="br" rows="3" minlength="3" maxlength="500" required></textarea><p class="meta">A block without an end date needs at least 20 characters.</p><button type="submit" class="danger"' + (busy('block:' + x.id) ? ' disabled' : '') + '>' + spin(busy('block:' + x.id), 'Block') + '</button></form>';
+      }
+      var past = (x.appeals.length ? '<div class="card"><h2>Appeals</h2><ul class="evidence">' + x.appeals.map(function (a) { return '<li><span>' + esc(a.reason) + '</span><span class="meta">' + esc(cap1(a.status)) + ' · ' + esc(O.when(a.at)) + '</span></li>'; }).join('') + '</ul></div>' : '') +
+        (x.history.length ? '<div class="card"><h2>History</h2><ul class="evidence">' + x.history.map(function (h) { return '<li><strong>' + esc(cap1(h.action)) + '</strong><span>' + esc(h.reason) + '</span><span class="meta">' + esc(h.actor || 'system') + ' · ' + esc(O.when(h.at)) + '</span></li>'; }).join('') + '</ul></div>' : '');
+      return head + action + past;
+    });
+  };
+  /** After a change, both the member and the list are asked for again. */
+  function moderate(id, verb, body, msg, drafts) {
+    send('POST', '/v1/admin/members/' + id + '/' + verb, body, verb + ':' + id, msg, ['adm:' + id, 'mq:'], function () { O.clearDraft.apply(null, drafts); delete state.data['adm:' + id]; if (state.data.members) state.data.members.list = null; });
+  }
+  O.FORMS.blockForm = function (f) {
+    var id = f.getAttribute('data-id'), name = f.getAttribute('data-name'), days = val('bd'), reason = val('br').trim(), body = { reason: reason };
+    if (days) body.days = Number(days); else if (reason.length < 20) { O.toast('Write at least 20 characters for a block with no end date.'); return; }
+    O.sure('Block ' + name + ' from Olora? Their invitations stop at once.', 'Block', function () { moderate(id, 'block', body, 'Blocked', ['br', 'bd']); });
+  };
+  O.FORMS.unblockForm = function (f) { var id = f.getAttribute('data-id'); moderate(id, 'unblock', { reason: val('ur').trim() }, 'Unblocked', ['ur']); };
+
+  // ------------------------------------------------------------------ moderation queue and detail
+  var ACTIONS = ['dismiss', 'request_info', 'restrict_profile', 'suspend_temporary', 'suspend_introductions', 'suspend_permanent', 'revoke_identity'];
+  S.reports = function () {
+    var status = state.data.queueStatus || 'open';
+    var tabs = '<nav class="chips" aria-label="Report status">' + ['open', 'closed'].map(function (s) { return '<button type="button" class="chip' + (s === status ? ' on' : '') + '" aria-pressed="' + (s === status) + '" data-do="queueStatus" data-k="' + s + '">' + cap1(s) + '</button>'; }).join('') + '</nav>';
+    return tabs + O.loaded('Report queue', [['mq:' + status, '/v1/moderation/reports?status=' + status, 'reports']], function (list) {
+      if (!list.length) return empty('No ' + status + ' reports.');
+      return list.map(function (r) {
+        return '<article class="card"><div class="row"><h3>' + esc(r.reportedName) + '</h3><span class="pill mute">' + esc(cap1(r.status)) + '</span></div><p class="meta">' + esc(cap1(r.reason)) + ' · ' + esc(r.kind) + ' · ' + esc(O.when(r.createdAt)) +
+          ' · ' + r.openReportsAboutSubject + ' open about this account' + (r.replied ? ' · reporter replied' : '') + '</p>' + button('Review', 'openReport', { id: r.id }, 'sec') + '</article>';
+      }).join('') + '<p class="meta">A number of reports is not proof. Check the evidence before acting.</p>';
+    });
+  };
+  O.DO.queueStatus = function (el) { state.data.queueStatus = el.getAttribute('data-k'); O.staleLike('mq:'); O.render(); };
+  O.DO.openReport = function (el) { var id = el.getAttribute('data-id'); O.staleLike('mr:' + id); O.go('staffReport', id); };
+  O.views.staffReport = function (id) {
+    return O.subHeader('MODERATION', 'Report') + O.loaded('Report', [['mr:' + id, '/v1/moderation/reports/' + id, 'report']], function (r) {
+      var act = state.draft.ma || 'dismiss';
+      function list(title, items) { return items.length ? '<h3>' + title + '</h3><ul class="evidence">' + items.join('') + '</ul>' : ''; }
+      var facts = '<div class="card"><h2>' + esc(r.reportedName) + '</h2>' + (r.reportedUsername ? '<p class="meta">@' + esc(r.reportedUsername) + '</p>' : '') + '<p class="sub">' + esc(cap1(r.reason)) + ' · ' + esc(r.status) + '</p>' +
+        (r.details ? '<div class="msg">' + esc(r.details) + '</div>' : '<p class="meta">No explanation given.</p>') +
+        (r.evidenceUrl ? '<p class="meta">Link supplied by the reporter (open with care): <span class="break">' + esc(r.evidenceUrl) + '</span></p>' : '') +
+        (r.infoRequest ? '<p class="meta">You asked:</p><div class="msg">' + esc(r.infoRequest) + '</div>' : '') + (r.reporterReply ? '<p class="meta">Reporter replied:</p><div class="msg">' + esc(r.reporterReply) + '</div>' : '') +
+        '<p class="meta">Identity check: ' + esc(words(r.identityStatus)) + '. The reporter’s identity is not shown here.</p>' +
+        list('Restrictions in force', r.restrictions.map(function (x) { return '<li><strong>' + esc(cap1(x.kind)) + '</strong><span class="meta">since ' + esc(O.when(x.since)) + (x.endsAt ? ', until ' + esc(O.when(x.endsAt)) : '') + '</span>' +
+          '<form data-form="liftForm" id="lift-' + esc(x.id) + '" data-id="' + esc(x.id) + '" data-report="' + esc(id) + '"><label for="lr-' + esc(x.id) + '">Reason for lifting</label><input id="lr-' + esc(x.id) + '" minlength="3" maxlength="500" required>' + submit('Lift restriction', 'lift:' + x.id, 'sec small') + '</form></li>'; })) + '</div>';
+      var action = '<form class="card" id="actionForm" data-id="' + esc(id) + '"><h2>Decide</h2><label for="ma">Action</label><select id="ma">' + opts(ACTIONS, act) + '</select>' +
+        (act === 'suspend_temporary' ? '<label for="md">Days (1–90)</label><input id="md" type="number" min="1" max="90" value="7" required>' : '') +
+        '<label for="mr">Reason (the account holder sees this for actions against them)</label><textarea id="mr" rows="3" minlength="3" maxlength="500" required></textarea>' +
+        (act === 'suspend_permanent' ? '<p class="meta">Administrators only, with at least 20 characters of justification.</p>' : '') + submit('Record decision', 'modact') +
+        '<p class="meta">Do not include anything that identifies the reporter.</p></form>';
+      var notes = '<div class="card"><h2>Internal notes</h2>' + (r.notes.length ? '<ul class="evidence">' + r.notes.map(function (n) { return '<li><span>' + esc(n.note) + '</span><span class="meta">' + esc(n.author || 'former staff') + ' · ' + esc(O.when(n.at)) + '</span></li>'; }).join('') + '</ul>' : '<p class="empty">No notes yet.</p>') +
+        '<form id="noteForm" data-id="' + esc(id) + '"><label for="mn">Add a note</label><textarea id="mn" rows="2" maxlength="1000" required></textarea>' + submit('Save note', 'modnote', 'sec') + '</form></div>' +
+        '<div class="card"><h2>Decision history</h2>' + (r.history.length ? '<ul class="evidence">' + r.history.map(function (h) { return '<li><strong>' + esc(cap1(h.action)) + '</strong><span>' + esc(h.reason) + '</span><span class="meta">' + esc(h.actor || 'system') + ' · ' + esc(O.when(h.at)) + '</span></li>'; }).join('') + '</ul>' : '<p class="empty">No earlier decisions about this account.</p>') + '</div>';
+      return facts + action + notes;
+    });
+  };
+  O.changeHooks.push(function (e) { if (e.id === 'ma' || e.id === 'ir-d') { state.draft[e.id] = e.value; O.render(); } });
+  O.FORMS.noteForm = function (f) { var id = f.getAttribute('data-id'); send('POST', '/v1/moderation/reports/' + id + '/notes', { note: val('mn').trim() }, 'modnote', 'Note saved', ['mr:'], function () { O.clearDraft('mn'); }); };
+  O.FORMS.actionForm = function (f) {
+    var id = f.getAttribute('data-id'), a = val('ma') || 'dismiss', body = { action: a, reason: val('mr').trim() };
+    if (a === 'suspend_temporary') body.days = Number(val('md'));
+    function decide() { send('POST', '/v1/moderation/reports/' + id + '/actions', body, 'modact', 'Decision recorded', ['mr:', 'mq:', 'appeals'], function () { O.clearDraft('mr', 'md', 'ma'); }); }
+    if (a === 'dismiss' || a === 'request_info') decide();
+    else O.sure(cap1(a) + '? The account holder will be able to appeal.', cap1(a), decide);
+  };
+  O.FORMS.liftForm = function (f) { var id = f.getAttribute('data-id'); send('POST', '/v1/moderation/restrictions/' + id + '/lift', { reason: val('lr-' + id).trim() }, 'lift:' + id, 'Restriction lifted', ['mr:'], function () { O.clearDraft('lr-' + id); }); };
+
+  S.appeals = function () {
+    return O.loaded('Appeals', [['appeals', '/v1/moderation/appeals', 'appeals']], function (list) {
+      if (!list.length) return empty('No appeals are waiting for you. Appeals about your own decisions go to someone else.');
+      return list.map(function (a) {
+        return '<form class="card" data-form="appealDecisionForm" id="apd-' + esc(a.id) + '" data-id="' + esc(a.id) + '"><h3>' + who(a) + '</h3><p class="meta">' + esc(a.subjectType === 'identity_check' ? 'Identity check' : cap1(a.action)) + ' · ' + esc(O.when(a.createdAt)) + '</p>' +
+          '<p class="meta">Original reason: ' + esc(words(a.originalReason)) + '</p><div class="msg">' + esc(a.appealReason) + '</div><label for="ad-' + esc(a.id) + '">Decision</label><select id="ad-' + esc(a.id) + '"><option value="denied">Keep the original decision</option><option value="upheld">Uphold the appeal</option></select>' +
+          '<label for="an-' + esc(a.id) + '">Explanation (shown to them)</label><textarea id="an-' + esc(a.id) + '" rows="2" minlength="3" maxlength="500" required></textarea>' + submit('Decide appeal', 'apd:' + a.id) + '</form>';
+      }).join('');
+    });
+  };
+  O.FORMS.appealDecisionForm = function (f) { var id = f.getAttribute('data-id'); send('POST', '/v1/moderation/appeals/' + id + '/decision', { decision: val('ad-' + id), note: val('an-' + id).trim() }, 'apd:' + id, 'Appeal decided', ['appeals', 'mq:', 'mr:', 'idq'], function () { O.clearDraft('an-' + id, 'ad-' + id); }); };
+
+  // ------------------------------------------------------------------ identity review
+  var CHECKS = { document_viewed_live: 'I saw the identity document live', person_matches_document: 'The person matched the document', name_matches_profile: 'The legal name matched the profile', dob_matches_document: 'The date of birth matched', age_at_least_18: 'The person is at least 18' };
+  var METHODS = ['live_video_document_check', 'in_person_document_check'];
+  var REASONS = { reject: ['document_not_acceptable', 'person_mismatch', 'name_mismatch', 'could_not_complete_check', 'suspected_fraud', 'other'], need_info: ['schedule_live_check', 'name_clarification', 'other'], revoke: ['new_evidence', 'issued_in_error', 'impersonation_confirmed', 'name_changed', 'other'] };
+  S.identity = function () {
+    return O.loaded('Identity checks', [['idq', '/v1/review/identity', 'queue']], function (list) {
+      if (!list.length) return empty('No identity checks are waiting.');
+      return list.map(function (q) {
+        var u = esc(q.userId), h = '<article class="card"><div class="row"><h3>' + who(q) + '</h3><span class="pill mute">' + esc(cap1(q.status)) + '</span></div><p class="meta">Requested ' + esc(O.when(q.requestedAt)) + (q.assigned ? (q.assignedToMe ? ' · assigned to you' : ' · assigned to another reviewer') : '') + '</p>';
+        if (q.status === 'requested' || (q.status !== 'verified' && !q.assigned)) h += button('Take this check', 'idClaim', { id: q.userId }, 'sec', 'idc:' + q.userId);
+        else if (q.status === 'verified') h += button('Revoke…', 'idPick', { id: q.userId }, 'sec');
+        else if (q.assignedToMe) h += button('Record result…', 'idPick', { id: q.userId }, 'sec');
+        if (state.data.idPick === q.userId) {
+          var revoke = q.status === 'verified', d = revoke ? 'revoke' : (state.draft['ir-d'] || 'approve');
+          h += '<form data-form="idDecisionForm" id="idd-' + u + '" data-id="' + u + '" data-decision="' + (revoke ? 'revoke' : '') + '">' +
+            (revoke ? '' : '<label for="ir-d">Result</label><select id="ir-d">' + opts(['approve', 'need_info', 'reject'], d) + '</select>');
+          if (d === 'approve') h += '<label for="ir-m">How it was checked</label><select id="ir-m">' + opts(METHODS) + '</select><fieldset class="ask"><legend>Confirm each check</legend>' +
+            Object.keys(CHECKS).map(function (k) { return '<label class="switch"><input type="checkbox" id="ir-' + k + '" required> <span>' + CHECKS[k] + '</span></label>'; }).join('') + '</fieldset>' +
+            '<label for="ir-n">Name as checked (must equal the profile name)</label><input id="ir-n" maxlength="100" required><label for="ir-b">Date of birth on the document (used once to work out age, never saved)</label><input id="ir-b" type="date" required><label for="ir-e">Your case reference (optional, never a document number)</label><input id="ir-e" maxlength="120">';
+          else h += '<label for="ir-r">Reason</label><select id="ir-r">' + opts(REASONS[d]) + '</select>';
+          h += submit('Save', 'idd:' + q.userId) + button('Cancel', 'idPick', { id: '' }, 'link') + '</form>';
+        }
+        return h + '</article>';
+      }).join('');
+    });
+  };
+  O.DO.idClaim = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/review/identity/' + id + '/claim', {}, 'idc:' + id, 'Assigned to you', ['idq']); };
+  O.DO.idPick = function (el) { state.data.idPick = el.getAttribute('data-id') || null; delete state.draft['ir-d']; ['ir-n', 'ir-e'].forEach(function (k) { delete state.draft[k]; }); Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ir-') === 0) delete state.checks[k]; }); O.render(); };
+  O.FORMS.idDecisionForm = function (f) {
+    var id = f.getAttribute('data-id'), d = f.getAttribute('data-decision') || val('ir-d') || 'approve', body = { decision: d };
+    if (d === 'approve') { body.method = val('ir-m'); body.checks = Object.keys(CHECKS).filter(function (k) { return checked('ir-' + k); }); body.expectedName = val('ir-n').trim(); body.dateOfBirth = val('ir-b'); if (val('ir-e').trim()) body.evidenceReference = val('ir-e').trim();
+      if (body.checks.length !== 3) { O.toast('Confirm all three checks, or choose another result.'); return; } }
+    else body.reasonCode = val('ir-r');
+    send('POST', '/v1/review/identity/' + id + '/decision', body, 'idd:' + id, 'Saved', ['idq', 'appeals'], function () { state.data.idPick = null; });
+  };
+
+  // ------------------------------------------------------------------ community review and analytics
+  S.communities = function () {
+    return O.loaded('Communities', [['commq', '/v1/review/communities', 'communities']], function (list) {
+      if (!list.length) return empty('No communities to review.');
+      return list.map(function (c) {
+        var id = esc(c.id);
+        return '<form class="card" data-form="commDecisionForm" id="cd-' + id + '" data-id="' + id + '"><div class="row"><h3>' + esc(c.name) + '</h3><span class="pill mute">' + esc(cap1(c.status)) + (c.verified ? ' · verified' : '') + '</span></div><p class="meta">' + esc(cap1(c.type)) + (c.location ? ' · ' + esc(c.location) : '') + (c.institutionName ? ' · ' + esc(c.institutionName) : '') + '</p><p class="sub">' + esc(c.description) + '</p>' +
+          '<label for="cds-' + id + '">Status</label><select id="cds-' + id + '">' + opts(['approved', 'rejected', 'suspended'], c.status === 'pending' ? 'approved' : c.status) + '</select><label class="switch"><input type="checkbox" id="cdv-' + id + '"' + (c.verified ? ' checked' : '') + '> <span>Verified: I confirmed that the people running it represent it</span></label>' + submit('Save', 'cd:' + c.id) + '</form>';
+      }).join('');
+    });
+  };
+  O.FORMS.commDecisionForm = function (f) { var id = f.getAttribute('data-id'); send('POST', '/v1/review/communities/' + id + '/decision', { status: val('cds-' + id), verified: checked('cdv-' + id) }, 'cd:' + id, 'Saved', ['commq', 'comm'], function () { delete state.checks['cdv-' + id]; delete state.draft['cds-' + id]; }); };
+
+  var COUNTS = { registered: 'Registered people', active: 'Active in the window', completedProfiles: 'Completed profiles', verifiedContacts: 'Confirmed emails', activeCommunities: 'Active communities', mutualConnections: 'Mutual connections', successfulDiscoveries: 'People confirmed as found', introductionRequests: 'Introduction requests',
+    acceptedIntroductions: 'Accepted introductions', invitationsCreated: 'Invitation links created', membersFromInvitations: 'New members from invitations', communityJoins: 'Community joins', impersonationReports: 'Impersonation reports' };
+  S.analytics = function () {
+    return O.loaded('Pilot analytics', [['analytics', '/v1/analytics', 'analytics']], function (d) {
+      function pct(v) { return v === null ? 'Not enough data' : v + '%'; }
+      function rows(list) { return '<dl class="stats">' + list.map(function (r) { return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>'; }).join('') + '</dl>'; }
+      return '<div class="card hl"><h2>Successful introductions between the correct people</h2><p class="big">' + esc(d.successfulIntroductions) + '</p><p class="meta">Accepted, and both ends confirmed they connected. Reported as the wrong person: ' + esc(d.wrongPersonReports) + '.</p></div>' +
+        '<div class="card"><h2>Totals</h2>' + rows(Object.keys(COUNTS).map(function (k) { return [COUNTS[k], d.counts[k]]; })) + '<h2>Rates</h2>' + rows([['Invitation links that brought a new member', pct(d.rates.inviteConversionPercent)], ['Introduction acceptance', pct(d.rates.acceptancePercent)], ['Profile completion', pct(d.rates.profileCompletionPercent)]]) +
+        '<p class="meta">Whole-service totals only. Small numbers are shown as “&lt;5”. Activity and discovery cover ' + d.windowDays + ' days. Updated ' + esc(O.when(d.generatedAt)) + '.</p>' + button('Refresh', 'retry', { k: 'analytics' }, 'sec') + '</div>';
+    });
+  };
+
+  // One "Admin" row in Profile; everything else lives inside Admin, grouped by what the work is.
+  // Related tools share one entry and a switch at the top, so the home page stays short: Reports+Appeals, the three verification queues, and the two university lists.
+  var CLUSTERS = [
+    ['Reports and appeals', 'Open reports, decisions and appeals', ['reports', 'appeals']],
+    ['Verification', 'Identity checks', ['identity']],
+    ['Universities', 'Requests for missing universities', ['directory']],
+  ];
+  var ADMIN_GROUPS = [
+    ['People and safety', ['members', 'Reports and appeals']],
+    ['Verification', ['Verification', 'Universities']],
+    ['Community and product', ['communities', 'updates', 'analytics']],
+  ];
+  var clusterOf = function (k) { return CLUSTERS.filter(function (c) { return c[2].indexOf(k) >= 0; })[0]; };
+  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', identity: 'Identity check queue', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
+  O.addHub('profile', function () {
+    var a = access() || O.accessHint();
+    return a && (a.staffRoles.length) ? '<div class="card list admin-entry"><button type="button" class="rowlink stack" data-do="go" data-to="staff" data-arg="home"><span><strong>Admin</strong><small>Members, reports, reviews, communities, updates</small></span></button></div>' : '';
+  });
+  O.views.staff = function (section) {
+    var a = access();
+    if (!a) return O.subHeader('', 'Admin') + O.loaded('Admin', [['trust', '/v1/trust', 'trust']], function () { return ''; });
+    var allowed = TABS.filter(function (t) { return t[2](a); });
+    if (!allowed.length) return O.subHeader('', 'Admin') + empty('You do not have staff or administrator access.');
+    var current = allowed.filter(function (t) { return t[0] === section; })[0];
+    var byKey = function (k) { return allowed.filter(function (t) { return t[0] === k; })[0]; };
+    if (!current) { // the Admin home: a few grouped rows, only what this person may open
+      var row = function (key, title, note) { return '<button type="button" class="rowlink stack" data-do="staffSection" data-k="' + key + '"><span><strong>' + esc(title) + '</strong><small>' + esc(note) + '</small></span></button>'; };
+      return O.subHeader('', 'Admin', 'Everything for running OLOra, in one place.') + ADMIN_GROUPS.map(function (g) {
+        var rows = g[1].map(function (name) {
+          var c = CLUSTERS.filter(function (x) { return x[0] === name; })[0];
+          if (c) { var first = c[2].map(byKey).filter(Boolean)[0]; return first ? row(first[0], c[0], c[1]) : ''; }
+          var t = byKey(name); return t ? row(t[0], t[1], TAB_NOTE[t[0]] || '') : '';
+        }).join('');
+        return rows ? '<div class="card list"><h2>' + esc(g[0]) + '</h2>' + rows + '</div>' : '';
+      }).join('');
+    }
+    var cl = clusterOf(current[0]), pick = '';
+    if (cl) { var sibs = cl[2].map(byKey).filter(Boolean); if (sibs.length > 1) pick = '<nav class="chips segmented" aria-label="' + esc(cl[0]) + '">' + sibs.map(function (t) { return '<button type="button" class="chip' + (t[0] === current[0] ? ' on' : '') + '" aria-pressed="' + (t[0] === current[0]) + '" data-do="staffSection" data-k="' + t[0] + '">' + esc(t[1]) + '</button>'; }).join('') + '</nav>'; }
+    return '<button type="button" class="ghost back" data-do="staffSection" data-k="home">← Admin</button><header class="page"><h1 tabindex="-1" data-heading>' + esc(cl ? cl[0] : current[1]) + '</h1></header>' + pick + S[current[0]](a);
+  };
+
+  // ------------------------------------------------------------------ university directory (administrators): requests for institutions that are missing
+  S.directory = function () {
+    return O.loaded('Requests', [['dirsub', '/v1/admin/directory/submissions', 'submissions']], function (list) {
+      if (!list.length) return empty('No university requests are waiting. Requests appear here when someone cannot find their university.');
+      return '<div class="card list">' + list.map(function (s) {
+        return '<div class="route"><div><strong>' + esc(s.name) + '</strong><p class="meta">' + esc(s.country) + ' · <span class="break">' + esc(s.website) + '</span></p></div><div class="actions">' +
+          '<button type="button" data-do="dirDecide" data-id="' + esc(s.id) + '" data-k="1">Add to the list</button><button type="button" class="ghost" data-do="dirDecide" data-id="' + esc(s.id) + '" data-k="0">Decline</button></div></div>'; }).join('') +
+        '</div><p class="meta">Check the website is the institution\u2019s own before adding it. Added entries are marked unconfirmed in the data and show no badge.</p>';
+    });
+  };
+  O.DO.dirDecide = function (el) { var id = el.getAttribute('data-id'), yes = el.getAttribute('data-k') === '1'; send('POST', '/v1/admin/directory/submissions/' + id + '/decision', { approve: yes }, 'dirdec:' + id, yes ? 'Added' : 'Declined', ['dirsub']); };
+  // ------------------------------------------------------------------ app updates (administrators): what installed apps will download
+  var OTA = { m: null, err: '', busy: false, at: 0 };
+  function otaLoad() {
+    var src = (O.cfg || {}).otaUrl; if (!src || OTA.busy) return; OTA.busy = true; OTA.err = '';
+    fetch(src + (src.indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now(), { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('status ' + r.status); return r.json(); })
+      .then(function (m) { OTA.m = m; OTA.at = Date.now(); }, function () { OTA.m = null; OTA.err = 'The update file could not be read. Check that it is published at the address above.'; })
+      .then(function () { OTA.busy = false; O.render(); });
+  }
+  S.updates = function () {
+    var src = (O.cfg || {}).otaUrl, mine = window.APP_BUILD || {}, m = OTA.m;
+    if (!src) return '<div class="card"><h2>App updates</h2><p class="meta">Over-the-air updates are not switched on for this build. Set OTA_URL when building the website.</p></div>';
+    if (!m && !OTA.err && !OTA.busy) setTimeout(otaLoad, 0);
+    var live = m ? (mine.version && m.version === mine.version ? 'In step: apps download the same version this website runs.' : Date.parse(mine.builtAt) > Date.parse(m.builtAt) ? 'This website is newer than the published update. Publish it so apps get it.' : 'The published update is newer than this page. Reload to see the latest website.') : '';
+    var rows = m ? '<dl class="stats"><div><dt>Live version</dt><dd>' + esc(m.version) + '</dd></div><div><dt>Built</dt><dd>' + esc(O.when(m.builtAt)) + '</dd></div><div><dt>Size</dt><dd>' + esc(m.size ? Math.round(m.size / 1024) + ' KB' : 'Unknown') + '</dd></div>' +
+      '<div><dt>Lowest app build allowed</dt><dd>' + esc(m.minApkBuild || 'Any') + '</dd></div><div><dt>Newest app build</dt><dd>' + esc(m.latestApkBuild || 'Not set') + '</dd></div><div><dt>Files tracked</dt><dd>' + esc(m.files ? Object.keys(m.files).length : 'Not recorded') + '</dd></div></dl>' +
+      (m.notes ? '<h2>What apps are told</h2><p>' + esc(m.notes) + '</p>' : '<p class="meta">No release note is set. Apps work out “what is new” from the files that changed.</p>') +
+      '<p class="meta">' + esc(live) + '</p>' + (m.apkUrl ? '<p class="meta">App download: ' + esc(m.apkUrl) + '</p>' : '<p class="meta">No app download address is set. Apps too old for an update are not offered a new one.</p>') : '';
+    return releaseCard() + '<div class="card"><h2>App updates</h2><p class="meta">Installed apps check ' + esc(src) + ' and download newer web files quietly. They switch when the person taps Restart.</p>' + (OTA.busy && !m ? '<p class="meta">Reading the update file…</p>' : '') + (OTA.err ? '<p class="empty">' + esc(OTA.err) + '</p>' : '') + rows +
+      button('Check again', 'otaRefresh', {}, 'sec') + '</div>' +
+      '<div class="card"><h2>How to publish</h2><ol class="plain"><li>Build the website with OTA_URL, ANDROID_APK_URL and PUSH_NATIVE set as needed.</li><li>Upload the whole dist folder, including ota/manifest.json and the version zip.</li><li>Come back here and check again. Apps pick it up within half an hour, or at their next start.</li></ol><p class="meta">Publishing is part of the build, so it cannot be done from this screen. Native changes (new plugins, permissions, push) need a new app file.</p></div>';
+  };
+  // Upload an app file (APK) from the phone's storage: ticket, send the file straight to storage, then publish.
+  var REL = { list: null, busy: false };
+  function relLoad() { if (REL.busy || REL.list) return; REL.busy = true; call('GET', '/v1/admin/app/releases').then(function (j) { REL.list = j.result || j; }, function () { REL.list = { enabled: false, releases: [] }; }).then(function () { REL.busy = false; O.render(); }); }
+  function releaseCard() {
+    relLoad(); var r = REL.list;
+    if (!r) return '<div class="card"><h2>Upload the app</h2><p class="meta">Loading…</p></div>';
+    var last = r.releases && r.releases[0], mb = function (n) { return (n / 1048576).toFixed(1) + ' MB'; };
+    var hist = (r.releases || []).map(function (x) { return '<li><strong>' + esc(x.version) + '</strong> <span class="meta">build ' + esc(x.build) + ' · ' + esc(mb(x.sizeBytes)) + ' · ' + esc(O.when(x.createdAt)) + '</span></li>'; }).join('');
+    if (!r.enabled) return '<div class="card"><h2>Upload the app</h2><p class="meta">Uploading is not switched on. Add SUPABASE_SERVICE_ROLE_KEY to the API’s settings, then reload.</p>' + (hist ? '<ul class="plain">' + hist + '</ul>' : '') + '</div>';
+    return '<form class="card" id="releaseForm" data-form="releaseForm"><h2>Upload the app</h2><p class="meta">Choose the .apk on this phone. It goes straight to storage and installed apps are told a newer one is ready.' + (last ? ' Newest so far: ' + esc(last.version) + ' (build ' + esc(last.build) + ').' : '') + '</p>' +
+      '<label for="rf">App file (.apk)</label><input id="rf" type="file" accept=".apk,application/vnd.android.package-archive" required>' +
+      '<label for="rb">Build number</label><input id="rb" inputmode="numeric" pattern="[0-9]+" required placeholder="' + esc(last ? last.build + 1 : '1') + '"><p class="meta">Must be higher than the last one. It is the versionCode of this app file.</p>' +
+      '<label for="rv">Version</label><input id="rv" required maxlength="30" placeholder="1.2.0">' +
+      '<label for="rn">What is new (optional)</label><input id="rn" maxlength="400" placeholder="One short sentence">' +
+      (busy('release') ? '<p class="meta" role="status">' + esc(REL.say || 'Working…') + '</p>' : '') + submit('Upload and publish', 'release') + (hist ? '<h2>Earlier uploads</h2><ul class="plain">' + hist + '</ul>' : '') + '</form>';
+  }
+  O.FORMS.releaseForm = function () {
+    var f = document.getElementById('rf'), file = f && f.files && f.files[0], build = parseInt(val('rb'), 10), version = val('rv').trim(), notes = val('rn').trim();
+    if (!file) { O.toast('Choose the app file first.'); return; }
+    if (!/\.apk$/i.test(file.name) || file.size < 1000000) { O.toast('That does not look like an app file.'); return; }
+    if (!(build >= 1)) { O.toast('Enter the build number.'); return; }
+    O.run(function () {
+      REL.say = 'Getting an upload link…';
+      return call('POST', '/v1/admin/app/ticket', { build: build }).then(function (t) {
+        var up = t.result || t; REL.say = 'Uploading ' + (file.size / 1048576).toFixed(1) + ' MB…'; O.render();
+        var body = new FormData(); body.append('cacheControl', '3600'); body.append('', file);
+        return fetch(up.uploadUrl, { method: 'PUT', body: body, headers: { 'x-upsert': 'true' } }).then(function (r) { if (!r.ok) throw { code: 'UPLOAD_FAILED' }; });
+      }).then(function () { REL.say = 'Checking and publishing…'; O.render(); return call('POST', '/v1/admin/app/publish', { build: build, version: version, notes: notes }); })
+        .then(function () { REL.list = null; OTA.m = null; O.toast('Published. Installed apps will be told.', true); })
+        .catch(function (e) {
+          if (e && e.code === 'INVALID_STATE') O.toast('That build number is not higher than the last one.');
+          else if (e && e.code === 'UPLOAD_FAILED') O.toast('The upload did not finish. Try again on a steadier connection.');
+          else if (e && e.code === 'NOT_FOUND') O.toast('The file did not arrive in storage. Try again.');
+          else if (e && e.code === 'DELIVERY_UNAVAILABLE') O.toast('Uploading is not switched on for this server.');
+          else O.toast('Could not publish. Nothing was changed.');
+        });
+    }, 'release');
+  };
+  O.DO.otaRefresh = function () { OTA.m = null; OTA.err = ''; OTA.busy = false; otaLoad(); O.render(); };
+  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
+  O.DO.staffSection = function (el) { var k = el.getAttribute('data-k'); if (state.sub) { state.sub.arg = k; state.data.idPick = null; state.data.newCode = null; O.staleLike.apply(null, FRESH[k] || []); O.render(); } };
+}(window.Olora));
