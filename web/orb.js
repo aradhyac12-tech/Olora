@@ -1,8 +1,8 @@
-// The connection orb: a precise, faceted 3D globe of you and the people you are connected to, or of the
+// The connection orb: a smooth, round 3D globe of you and the people you are connected to, or of the
 // paths from you to one person. It draws only what the screen around it already says in words. People further than one step away
 // are never named: they are unnamed dots. A small projection engine on a plain canvas: no libraries, nothing downloaded.
 //
-// Geometry, not atmosphere: a faceted graphite shell with flat, restrained lighting and a little violet. It rests perfectly still.
+// A round graphite orb, softly lit, with a faint turning grid and a little violet. It rests perfectly still.
 // It moves only when you touch it or when the list of people really changes: no idle spin, no breathing, no travelling lights.
 // Frames are drawn only while the orb is on screen and something is moving.
 (function (O) {
@@ -45,17 +45,6 @@
     var out = [];
     for (var i = 0; i < count; i++) { var y = 1 - 2 * (i + 0.5) / count, r = Math.sqrt(1 - y * y), a = i * GOLDEN; out.push(r * Math.sin(a), y, r * Math.cos(a)); }
     return (globes[count] = out);
-  }
-  /** An icosahedron divided once: 42 points and 80 flat triangles, built once and shared. */
-  var shellMesh = null;
-  function shell() {
-    if (shellMesh) return shellMesh;
-    var t = (1 + Math.sqrt(5)) / 2, v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map(function (q) { var l = Math.hypot(q[0], q[1], q[2]); return [q[0] / l, q[1] / l, q[2] / l]; });
-    var f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]], cache = {}, out = [];
-    function half(i, j) { var key = i < j ? i + '_' + j : j + '_' + i; if (cache[key] !== undefined) return cache[key]; var a = v[i], b = v[j], x = a[0] + b[0], y = a[1] + b[1], z = a[2] + b[2], l = Math.hypot(x, y, z); v.push([x / l, y / l, z / l]); return (cache[key] = v.length - 1); }
-    f.forEach(function (q) { var a = half(q[0], q[1]), b = half(q[1], q[2]), c = half(q[2], q[0]); out.push(q[0], a, c, q[1], b, a, q[2], c, b, a, b, c); });
-    var flat = []; v.forEach(function (q) { flat.push(q[0], q[1], q[2]); });
-    return (shellMesh = { v: flat, f: out });
   }
   /** A soft round light, drawn once and reused for every travelling pulse. */
   var glowSprite = null;
@@ -229,26 +218,34 @@
         return out;
       } };
     }
-    /** The shell: an icosphere of 80 flat facets. Back facets show only as faint edges; front facets are lit flat from the upper left, graphite with a violet cast, edges crisp. */
+    /** The shell: one smooth round orb, lit softly from the upper left: a graphite body with a little violet, a faint grid of latitude and longitude that turns with it, a highlight and a thin rim. */
     function sphere(cam, appear) {
-      var cx = cam.cx, cy = cam.cy, R = cam.R * 0.98, mesh = shell(), V = mesh.v, F = mesh.f, P = [], i, p;
-      for (i = 0; i < V.length; i += 3) P.push(cam.at(V[i], V[i + 1], V[i + 2], {}));
-      g.lineJoin = 'round'; g.lineWidth = 1;
-      var front = [];
-      for (i = 0; i < F.length; i += 3) {
-        var a = P[F[i]], b = P[F[i + 1]], c = P[F[i + 2]], z = (a.z + b.z + c.z) / 3;
-        if (z >= 0) { front.push(i, z); continue; }
-        g.strokeStyle = ink(0.045 * appear); g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.closePath(); g.stroke();
+      var cx = cam.cx, cy = cam.cy, r = cam.R * 0.88 * LENS / Math.sqrt(LENS * LENS - 1), a = appear, lx = cx - r * 0.38, ly = cy - r * 0.42, gr;
+      gr = g.createRadialGradient(cx, cy, r * 0.92, cx, cy, r * 1.3); gr.addColorStop(0, 'rgba(150,134,255,' + 0.14 * a + ')'); gr.addColorStop(1, 'rgba(150,134,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r * 1.3, 0, TAU); g.fill(); // a soft glow around it
+      gr = g.createRadialGradient(lx, ly, r * 0.04, cx, cy, r);
+      gr.addColorStop(0, 'rgba(112,106,160,' + a + ')'); gr.addColorStop(0.42, 'rgba(58,56,82,' + a + ')'); gr.addColorStop(0.85, 'rgba(22,22,31,' + a + ')'); gr.addColorStop(1, 'rgba(14,14,20,' + a + ')');
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+      grid(cam, a);
+      gr = g.createRadialGradient(lx, ly, 0, lx, ly, r * 0.6); gr.addColorStop(0, 'rgba(255,255,255,' + 0.16 * a + ')'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill(); // the highlight
+      gr = g.createLinearGradient(cx - r, cy - r, cx + r, cy + r); gr.addColorStop(0, 'rgba(206,198,255,' + 0.55 * a + ')'); gr.addColorStop(0.5, 'rgba(150,134,255,' + 0.1 * a + ')'); gr.addColorStop(1, 'rgba(206,198,255,' + 0.3 * a + ')');
+      g.strokeStyle = gr; g.lineWidth = 1.2; g.beginPath(); g.arc(cx, cy, r - 0.6, 0, TAU); g.stroke(); // a thin rim
+    }
+    /** Five latitudes and six meridians on the front half, fading towards the edge, so turning the orb reads as turning a globe. */
+    function grid(cam, a) {
+      g.lineWidth = 0.8; g.strokeStyle = ink(1);
+      function ring(f) { // f(t) gives a point on the unit sphere for t in 0..1
+        var prev = null;
+        for (var i = 0; i <= 48; i++) {
+          var u = f(i / 48), p = cam.at(u[0], u[1], u[2], {});
+          if (prev && p.z > 0 && prev.z > 0) { g.globalAlpha = 0.11 * a * Math.min(1, (p.z + prev.z) * 1.2); g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(p.x, p.y); g.stroke(); }
+          prev = p;
+        }
       }
-      for (var k = 0; k < front.length; k += 2) {
-        i = front[k]; var A = P[F[i]], B = P[F[i + 1]], C = P[F[i + 2]], m = cam.R * 0.88 * ((A.k + B.k + C.k) / 3);
-        var nx = ((A.x + B.x + C.x) / 3 - cx) / m, ny = ((A.y + B.y + C.y) / 3 - cy) / m, nz = front[k + 1], n = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-        var lit = Math.max(0, (nx * -0.42 + ny * -0.52 + nz * 0.74) / n), t = lit * lit;
-        g.fillStyle = 'rgba(' + Math.round(26 + t * 62) + ',' + Math.round(26 + t * 54) + ',' + Math.round(34 + t * 112) + ',' + (0.9 * appear) + ')';
-        g.strokeStyle = 'rgba(' + (t > 0.35 ? '196,186,255' : INK) + ',' + ((0.07 + t * 0.2) * appear) + ')';
-        g.beginPath(); g.moveTo(A.x, A.y); g.lineTo(B.x, B.y); g.lineTo(C.x, C.y); g.closePath(); g.fill(); g.stroke();
-      }
-      g.strokeStyle = 'rgba(150,134,255,' + 0.34 * appear + ')'; g.lineWidth = 1.25; g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.stroke(); // a crisp rim
+      [-0.62, -0.32, 0, 0.32, 0.62].forEach(function (y) { var rr = Math.sqrt(1 - y * y); ring(function (t) { return [rr * Math.cos(t * TAU), y, rr * Math.sin(t * TAU)]; }); });
+      for (var m = 0; m < 6; m++) { var ang = m * Math.PI / 6; ring(function (t) { var th = t * TAU; return [Math.cos(th) * Math.cos(ang), Math.sin(th), Math.cos(th) * Math.sin(ang)]; }); }
+      g.globalAlpha = 1;
     }
     /** Two thin orbits crossing the globe, with a small bead travelling on each. */
     function orbits(cam, appear, behind) {

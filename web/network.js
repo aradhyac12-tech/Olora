@@ -742,7 +742,7 @@
         permRow('◔', 'Notifications', 'Optional', 'Tells you when someone answers an introduction.') + '</div>' +
       (acc.err ? '<div class="notice" role="alert"><p>' + esc(acc.err) + '</p>' + (acc.denied ? button('Open phone settings', 'permSettings', {}, 'sec', 'permSettings') : '') + '</div>' : '') +
       '<button type="button" data-do="accessAllow"' + (working ? ' disabled' : '') + '>' + spin(working, acc.denied ? 'Try again' : 'Continue') + '</button>' +
-      '<button type="button" class="link" data-do="out">Sign out</button></div></div>';
+      '<button type="button" class="link quiet" data-do="out">Sign out</button></div></div>';
   };
   O.DO.accessAllow = function () {
     acc.err = ''; acc.denied = false;

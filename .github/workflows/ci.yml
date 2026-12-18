@@ -53,7 +53,7 @@ jobs:
       - name: Versions (recorded in the log for the report)
         run: |
           node -v; npm -v; psql --version
-          psql "$DATABASE_URL" -X -At -c 'select version()' -c 'show server_encoding' -c 'show lc_ctype'
+          psql "$DATABASE_URL" -X -At -c 'select version()' -c 'show server_encoding' -c "select datctype from pg_database where datname = current_database()"
       - name: Type-check
         run: npm run typecheck
       - name: Unit tests (no skips allowed)

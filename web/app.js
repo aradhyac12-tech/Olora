@@ -32,11 +32,11 @@
   function load(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
   // ---- saved data: the last answers for this person, kept on this device so the next launch shows them at once ----
-  var CACHE = 'olora.cache', CACHE_MS = 24 * 60 * 60 * 1000;
+  var CACHE = 'olora.cache', CACHE_MS = 14 * 24 * 60 * 60 * 1000; // two weeks: an older copy is still better than an empty screen while the server wakes; it is refreshed on every answer
   var FIELD = { profile: 'profile', conns: 'conns', intros: 'list', inbox: 'inbox', blocks: 'blocks', policy: 'policy' };
   var KEPT = ['profile', 'conns']; // only these two are written to the device; introduction messages and updates are never stored here
-  // More saved answers for the same person (people on Home, insights), so a cold server never leaves the Home empty. Same rules as above: this person only, 24 hours, wiped on sign-out.
-  var appRan = false, WARM = 'olora.warm', WARM_KEYS = ['netIns', 'week'];
+  // More saved answers for the same person (people on Home, insights), so a cold server never leaves the Home empty. Same rules as above: this person only, two weeks, wiped on sign-out.
+  var appRan = false, awake = { ok: false, at: 0, busy: false, waiters: [] }, WARM = 'olora.warm', WARM_KEYS = ['netIns', 'week'];
   function warmGet(name) { var c = load(WARM), s = load(KEY); if (!c || !s || c.userId !== s.userId || !c.data || !(Date.now() - c.at < CACHE_MS)) return null; if (s.expiresAt && new Date(s.expiresAt).getTime() <= Date.now()) return null; return c.data[name] || null; }
   function warmSet(name, v) { var s = load(KEY); if (!s || !s.userId || v === undefined || v === null) return; var c = load(WARM); if (!c || c.userId !== s.userId) c = { userId: s.userId, at: Date.now(), data: {} }; c.data[name] = v; c.at = Date.now(); save(WARM, c); }
   function forget() { try { localStorage.removeItem(WARM); localStorage.removeItem(CACHE); } catch (e) { /* storage unavailable */ } }
@@ -172,7 +172,16 @@
   }
   function csrfGet() { try { return sessionStorage.getItem('olora.csrf') || ''; } catch (e) { return ''; } }
   function csrfSet(v) { try { if (v) sessionStorage.setItem('olora.csrf', v); else sessionStorage.removeItem('olora.csrf'); } catch (e) { /* the next change fetches it again */ } }
+  /** The free server sleeps. While it starts, requests fail with no answer, time out, or get a 502/503/504 page from the host. */
+  function wakingCode(c) { return c === 'NETWORK' || c === 'TIMEOUT' || c === 'HTTP_502' || c === 'HTTP_503' || c === 'HTTP_504'; }
+  /** A read that failed because the server was asleep waits for it to wake, then asks once more, so a cold start looks like a slow load and not an error. */
   function call(method, path, body, extra) {
+    return callOnce(method, path, body, extra).catch(function (e) {
+      if (method !== 'GET' || (extra && extra.once) || !e || !wakingCode(e.code) || navigator.onLine === false) throw e;
+      return wakeWait(90000).then(function () { return callOnce(method, path, body, extra); }, function () { throw e; });
+    });
+  }
+  function callOnce(method, path, body, extra) {
     var base = apiBase();
     if (!base) return Promise.reject({ code: 'NO_API' });
     var s = load(KEY), h = {}, viaCookie = !!(s && s.cookie && !(extra && extra.anon));
@@ -204,8 +213,8 @@
     else if (e && e.code === 'OAUTH_STATE') m = 'Google sign-in did not complete. Please try again.';
     else if (e && e.code === 'OAUTH_EXCHANGE') m = 'Google sign-in did not complete. Please try again.';
     else if (e && e.code === 'OAUTH_NETWORK') m = 'Could not reach Google sign-in. Check your connection and try again.';
-    else if (e && e.code === 'NETWORK') m = 'Cannot reach the server.';
-    else if (e && e.code === 'TIMEOUT') m = 'Server did not answer in time (it may be asleep). Try again.';
+    else if (e && e.code === 'NETWORK') m = navigator.onLine === false ? 'You are offline. Check your connection.' : 'Cannot reach the server.';
+    else if (e && wakingCode(e.code)) m = 'Olora is taking a while to answer. Try again in a moment.';
     else m = MSG[e && e.code] || 'Something went wrong.';
     return m;
   }
@@ -587,7 +596,7 @@
    *  Drawn from fixed numbers (no randomness), so a redraw never changes it. Strand count follows the number of confirmed connections (14 with none, up to 38); no connections means no dots.
    *  It is decoration of real counts only: it never grows unless a connection was actually confirmed. */
   function thread(known) {
-    var dots = Math.min(known, 40), n = 14 + Math.min(known, 12) * 2, W = 320, H = 96, C = H / 2, out = '', pulses = '', pts = '', grp = ['', '', ''];
+    var dots = Math.min(known, 40), n = 14 + Math.min(known, 12) * 2, W = 320, H = 118, C = H / 2, out = '', pulses = '', pts = '', grp = ['', '', ''];
     var seed = function (i, m) { var v = Math.sin(i * 12.9898 + m * 78.233) * 43758.5453; return v - Math.floor(v); };
     var env = function (x) { return 0.06 + 0.94 * Math.pow(Math.sin(Math.PI * x / W), 1.15); };
     var lane = [];
@@ -657,7 +666,7 @@
     var counts = {}; INBOX.forEach(function (g) { counts[g[0]] = 0; }); items.forEach(function (x) { counts[x.cat]++; });
     var f = state.inboxFilter || (counts.needs ? 'needs' : counts.waiting ? 'waiting' : counts.completed ? 'completed' : counts.ended ? 'ended' : 'needs'); // until chosen, the first group that has something
     if (state.intro && items.some(function (x) { return x.open && x.cat !== f; })) f = items.filter(function (x) { return x.open; })[0].cat; // an opened link shows its own card
-    var chips = INBOX.map(function (g) { return '<button type="button" class="chip' + (f === g[0] ? ' on' : '') + '" data-do="inboxFilter" data-k="' + g[0] + '" aria-pressed="' + (f === g[0]) + '">' + esc(g[1]) + (counts[g[0]] ? ' <span class="count">' + counts[g[0]] + '</span>' : '') + '</button>'; }).join('');
+    var chips = INBOX.filter(function (g) { return counts[g[0]] || f === g[0] || g[0] === 'needs'; }).map(function (g) { return '<button type="button" class="chip' + (f === g[0] ? ' on' : '') + '" data-do="inboxFilter" data-k="' + g[0] + '" aria-pressed="' + (f === g[0]) + '">' + esc(g[1]) + (counts[g[0]] ? ' <span class="count">' + counts[g[0]] + '</span>' : '') + '</button>'; }).join('');
     var loadingIntros = !state.list && String(state.load.intros).indexOf('err:') !== 0, shown = items.filter(function (x) { return x.cat === f; });
     var empty = { needs: 'Nothing needs your response.', waiting: 'Nothing in progress.', completed: 'Nothing completed yet.', ended: 'Nothing declined, cancelled or expired.' }[f];
     var none = !items.length && !loadingIntros && off !== null;
@@ -730,7 +739,7 @@
     if (p) return p.accepted ? null : state.consentManage ? '<div class="view-shell solo">' + views.account() + '</div>' : consentView();
     if (st === 'err:HTTP_404' || st === 'err:NOT_FOUND') return null;
     var before = load(AGREED); if (before && before.userId === userId) return null;
-    if (st.indexOf('err:') === 0) return '<div class="auth"><div class="card"><p class="empty" role="alert">' + esc(status(st.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="policy">Try again</button></div><button type="button" class="link" data-do="out">Sign out</button></div>';
+    if (st.indexOf('err:') === 0) return wakingCode(st.slice(4)) ? reachView('policy') : failView('policy', st.slice(4));
     return arriving ? gettingReady() : loadingView();
   }
   function consentView() {
@@ -749,7 +758,20 @@
     var n = STEPS.indexOf(name) + 1;
     return '<div class="auth flow" data-step="' + name + '"><div class="flow-top"><img class="logo-lg" src="logo.svg" alt="olora"><span class="meta" role="status">Step ' + n + ' of ' + STEPS.length + '</span></div>' +
       '<div class="flow-line" aria-hidden="true"><span class="at-' + n + '"></span></div>' +
-      '<div class="flow-body">' + (back ? '<button type="button" class="ghost back" data-do="stepBack" data-k="' + back + '">← Back</button>' : '') + '<h1 tabindex="-1" data-heading>' + title + '</h1><p class="tag">' + tag + '</p>' + body + '<button type="button" class="link" data-do="out">Sign out</button></div></div>';
+      '<div class="flow-body">' + (back ? '<button type="button" class="ghost back" data-do="stepBack" data-k="' + back + '">← Back</button>' : '') + '<h1 tabindex="-1" data-heading>' + title + '</h1><p class="tag">' + tag + '</p>' + body + '<button type="button" class="link quiet" data-do="out">Sign out</button></div></div>';
+  }
+  /** The server did not answer (asleep, starting, or no connection). Never a dead end and never a sign-out: it keeps trying by itself. */
+  function reachView(key) {
+    var off = navigator.onLine === false;
+    if (!off) wakeApi(false);
+    return '<div class="auth ready reach" role="status"><img class="logo-lg" src="logo.svg" alt="">' +
+      '<p class="meta">' + (off ? 'You are offline.' : '<span class="spin dark" aria-hidden="true"></span> Connecting to Olora…') + '</p>' +
+      '<p class="meta small">' + (off ? 'Olora opens as soon as your connection is back.' : 'The server is waking up. This can take up to a minute, and it carries on by itself.') + '</p>' +
+      '<button type="button" class="sec" data-do="retry" data-k="' + key + '">Try again</button></div>';
+  }
+  /** A real error from the server (not a sleeping one): Try again first; signing out stays a quiet second choice. */
+  function failView(key, code) {
+    return '<div class="auth"><div class="card"><p class="empty" role="alert">' + esc(status(code)) + '</p><button type="button" class="sec" data-do="retry" data-k="' + key + '">Try again</button><button type="button" class="link quiet" data-do="out">Sign out</button></div></div>';
   }
   function gettingReady() { return '<div class="auth ready" role="status"><img class="logo-lg" src="logo.svg" alt=""><p class="meta"><span class="spin dark" aria-hidden="true"></span> Getting things ready…</p></div>'; }
   function calm() { return (function () { try { if (localStorage.getItem('olora.motion') === 'reduce') return true; } catch (e) { /* storage unavailable */ } return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); })(); }
@@ -882,7 +904,7 @@
           (d.appeal ? '<p class="notice" role="status">Appeal ' + esc(d.appeal.status === 'open' ? 'sent. It is waiting for a review.' : d.appeal.status) + (d.appeal.note ? ' — ' + esc(d.appeal.note) : '') + '</p>'
             : '<form data-form="appealForm" id="appeal-' + esc(d.actionId) + '" data-id="' + esc(d.actionId) + '"><label for="ap-' + esc(d.actionId) + '">Ask for another look</label><textarea id="ap-' + esc(d.actionId) + '" rows="3" minlength="10" maxlength="1000" required placeholder="Why should this be changed?"></textarea><button type="submit"' + (isBusy('appeal:' + d.actionId) ? ' disabled' : '') + '>' + spin(isBusy('appeal:' + d.actionId), 'Send appeal') + '</button></form>') + '</div>';
       }).join('') +
-      '<button type="button" class="sec" data-do="checkAccount">Check again</button><button type="button" class="link" data-do="consentManage">Download my data or delete my account</button><button type="button" class="link" data-do="out">Sign out</button></div>';
+      '<button type="button" class="sec" data-do="checkAccount">Check again</button><button type="button" class="link" data-do="consentManage">Download my data or delete my account</button><button type="button" class="link quiet" data-do="out">Sign out</button></div>';
   }
 
   // ================================================================ notifications
@@ -1074,7 +1096,7 @@
   }
   function secFrame(at, total, title, tag, body) {
     return '<div class="auth flow" data-step="sec-' + at + '"><div class="flow-top"><img class="logo-lg" src="logo.svg" alt="olora"><span class="meta" role="status">Step ' + at.n + ' of ' + total + '</span></div>' +
-      '<div class="flow-body"><h1 tabindex="-1" data-heading>' + esc(title) + '</h1><p class="tag">' + esc(tag) + '</p>' + body + '<button type="button" class="link" data-do="out">Sign out</button></div></div>';
+      '<div class="flow-body"><h1 tabindex="-1" data-heading>' + esc(title) + '</h1><p class="tag">' + esc(tag) + '</p>' + body + '<button type="button" class="link quiet" data-do="out">Sign out</button></div></div>';
   }
   // Once everything is done, the app does not wait for the check on later launches: it opens at once and looks again in the background (at most once a day).
   function secKnownDone() { try { var v = JSON.parse(localStorage.getItem('olora.setupOk') || 'null'); return !!v && v.who === state.owner && Date.now() - v.at < 86400000; } catch (e) { return false; } }
@@ -1141,7 +1163,7 @@
       group('pgPriv', 'Privacy and trust', [row('Privacy', 'privacy'), row('Verification', 'trust'), row('Blocked people', 'blocked'), row('Communities shown on my profile', 'communities'), row('Nearby and contacts', 'finding')]) +
       group('pgAcct', 'Account and settings', [row('Account & security', 'security'), row('Settings', 'settings'), row('Download my data or delete my account', 'account')]) +
       group('pgHelp', 'Help and support', [row('Help and support', 'help'), '<a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>']) +
-      '<div class="card list"><button type="button" class="rowlink" data-do="out">Sign out</button></div>';
+      '<div class="card list"><button type="button" class="rowlink signout" data-do="out">Sign out</button></div>';
   }
   views.editProfile = function () {
     var p = state.profile, other = p.identities;
@@ -1255,7 +1277,7 @@
   }
   function chrome(content, ready) {
     var nav = '<nav class="tabs" aria-label="Sections">' + TABS.map(function (t) { return '<button type="button" class="tab' + (onTab(t[0]) ? ' on' : '') + '" data-do="tab" data-k="' + t[0] + '"' + (onTab(t[0]) ? ' aria-current="page"' : '') + '><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[t[0]] + '</svg><span>' + t[1] + '</span>' + (ready ? badge(t[0]) : '') + '</button>'; }).join('') + '</nav>';
-    return '<header class="topbar"><a class="brand" href="#" aria-label="Olora home" data-do="home"><img src="logo.svg" alt=""><span>olora</span></a>' + (state.tab === 'home' && !state.sub ? homeActions() : '<button class="ghost signout" data-do="out" type="button">Sign out</button>') + '</header>' + nav + content;
+    return '<header class="topbar"><a class="brand" href="#" aria-label="Olora home" data-do="home"><img src="logo.svg" alt=""><span>olora</span></a>' + (state.tab === 'profile' && !state.sub ? '' : homeActions()) + '</header>' + nav + content;
   }
   function mainView() {
     var s = load(KEY), me = s.userId, body;
@@ -1267,7 +1289,8 @@
     need('inbox');
     // Everyone needs a username before using the app. Wait for the profile so we know whether they have one.
     need('profile');
-    if (!state.profile) { setView(state.load.profile && state.load.profile.indexOf('err:') === 0 ? '<div class="auth"><div class="card"><p class="empty" role="alert">' + esc(status(state.load.profile.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="profile">Try again</button><button type="button" class="link" data-do="out">Sign out</button></div></div>' : arriving || state.step ? gettingReady() : loadingView()); flush(); return; }
+    var pst = state.load.profile || '';
+    if (!state.profile) { setView(pst.indexOf('err:') === 0 ? (wakingCode(pst.slice(4)) ? reachView('profile') : failView('profile', pst.slice(4))) : arriving || state.step ? gettingReady() : loadingView()); flush(); return; }
     if (state.profileRequired === undefined && !state.profileReqAsked) { state.profileReqAsked = true; call('GET', '/v1/auth/options', null, { anon: true }).then(function (j) { state.profileRequired = j && j.profileRequired === true; render(); }, function () { state.profileRequired = false; }); }
     var needsMore = state.profileRequired === true && !(state.profile.avatarUrl && state.profile.headline && state.profile.location);
     if (!state.profile.username || needsMore || state.setupView === 'username') { showStep(usernameGate()); flush(); return; }
@@ -1686,8 +1709,7 @@
   if (c0 && c0.Browser && c0.Browser.addListener) c0.Browser.addListener('browserFinished', function () {
     setTimeout(function () { if (!load(KEY) && localStorage.getItem(PKCE) && !isBusy('auth')) toast('Google sign-in did not return to the app. Try again.'); }, 1500);
   });
-  // Wake a sleeping free-tier server while the user is still on the login screen.
-  try { if (apiBase()) fetchT(apiBase() + '/healthz', { method: 'GET' }, 60000).catch(function () {}); } catch (e) { /* ignore */ }
+  // A sleeping free-tier server is woken by wakeApi below, as soon as this script runs (also on the login screen).
   // Website download button: show the newest app file an administrator uploaded (the installed app has its own update card instead).
   try {
     var apkP = document.querySelector('[data-apk]'), nat = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
@@ -1726,17 +1748,26 @@
   }
   (function (go) { if (window.__oloraLoader) { if (window.__oloraReady) go(); else document.addEventListener('olora:ready', go, { once: true }); } else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }(function () { appRan = true; render(); readLinks(); if (awake && awake.ok) { retryOld(); } })); // starts once the loader has run every script (or at DOMContentLoaded where there is no loader)
   // ---- waking the server in the background. The free server sleeps; the first request can take a minute. Saved answers are shown meanwhile, and everything is re-asked the moment it answers.
-  var awake = { ok: false, at: 0, busy: false };
   function wakeApi(force) {
     if (!apiBase() || awake.busy || (awake.ok && !force && Date.now() - awake.at < 8 * 60 * 1000)) return;
     awake.busy = true; var tries = 0;
     (function ping() {
       fetchT(apiBase() + '/healthz', { method: 'GET', cache: 'no-store' }, 70000).then(function (r) {
         if (!r.ok) throw new Error('not yet');
-        var was = awake.ok; awake.ok = true; awake.at = Date.now(); awake.busy = false; state.apiAwake = true;
+        var was = awake.ok; awake.ok = true; awake.at = Date.now(); awake.busy = false; state.apiAwake = true; woke(true);
         if (appRan && (!was || force)) { retryOld(); Object.keys(state.load).forEach(function (k) { if (/^err:/.test(String(state.load[k]))) stale(k); }); if (window.Olora && window.Olora.discoverRetry) window.Olora.discoverRetry(); render(); }
-      }, function () { if (++tries < 12) setTimeout(ping, Math.min(2000 * tries, 10000)); else { awake.busy = false; awake.ok = false; } });
+      }, function () { if (++tries < 12 && navigator.onLine !== false) setTimeout(ping, Math.min(2000 * tries, 10000)); else { awake.busy = false; awake.ok = false; woke(false); } });
     })();
+  }
+  /** Tell everything waiting on the server whether it woke. */
+  function woke(ok) { var w = awake.waiters.splice(0); w.forEach(function (f) { try { f(ok); } catch (e) { /* one waiter never stops the rest */ } }); }
+  /** Resolves when the server answers its health check, or rejects after `ms` or when the wake attempts give up. */
+  function wakeWait(ms) {
+    return new Promise(function (res, rej) {
+      var done = false, t = setTimeout(function () { if (!done) { done = true; rej(); } }, ms || 90000);
+      awake.waiters.push(function (ok) { if (done) return; done = true; clearTimeout(t); if (ok) res(); else rej(); });
+      wakeApi(true);
+    });
   }
   wakeApi(true); // as early as the script runs, before the first screen is built
   setInterval(refreshInbox, 60000);

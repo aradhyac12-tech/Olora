@@ -12,7 +12,7 @@
 (function (O) {
   'use strict';
   var TAU = Math.PI * 2, PI = Math.PI;
-  var LEVELS = [{ K: 72, P: 44, N: 120, dpr: 1.25, fps: 30 }, { K: 120, P: 46, N: 190, dpr: 1.5, fps: 45 }, { K: 170, P: 56, N: 260, dpr: 2, fps: 60 }];
+  var LEVELS = [{ K: 80, P: 48, N: 70, dpr: 1.25, fps: 30 }, { K: 130, P: 56, N: 100, dpr: 1.5, fps: 45 }, { K: 190, P: 64, N: 130, dpr: 2, fps: 60 }];
   var MOODS = { loading: { amp: 0, speed: 0, alpha: 0.4 }, empty: { amp: 0.55, speed: 0.5, alpha: 0.8 }, quiet: { amp: 0.65, speed: 0.6, alpha: 1 }, active: { amp: 0.9, speed: 0.95, alpha: 1 }, waiting: { amp: 1, speed: 1, alpha: 1 }, error: { amp: 0, speed: 0, alpha: 0.4 } };
   var MAX_DOTS = 40, DEPTH = 3.4;
 
@@ -23,7 +23,9 @@
   function calm() { try { if (localStorage.getItem('olora.motion') === 'reduce') return true; } catch (e) { /* storage unavailable */ } return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); }
   function hash(k, n) { return frac(Math.sin(k * 12.9898 + n * 78.233) * 43758.5453); }
   /** How wide the bundle is at position s: a tight neck at both ends (never quite zero), swelling to a lens in the middle. */
-  function envAt(s) { return 0.05 + 0.95 * Math.pow(Math.sin(PI * s), 0.7); }
+  function envAt(s) { return 0.07 + 0.93 * Math.pow(Math.sin(PI * s), 0.75); }
+  /** How far the spine may sway at s: zero at both edges, so the thread always leaves the left and right edges at the same height and reads as one connected line. */
+  function swayAt(s) { return Math.pow(Math.sin(PI * s), 0.6); }
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function frac(v) { return v - Math.floor(v); }
   function startLevel() {
@@ -40,10 +42,10 @@
 
     var level = memo.level >= 0 ? memo.level : startLevel(), L = LEVELS[level], K = 0, P = 0;
     var mood = 'quiet', people = [], dots = 0, reduced = calm(), visible = true, frame = 0, last = 0, alive = true, dirty = true;
-    var w = 0, h = 0, dpr = 1, scale = 1, cx = 0, cy = 0;
+    var w = 0, h = 0, dpr = 1, scaleX = 1, scaleY = 1, cx = 0, cy = 0;
     var yawT = 0, pitchT = 0, touched = 0, press = null, drag = false, pointerIn = false;
     var sel = -1, selAmt = 0, ripple = 0, knotT = 0;
-    var cost = 0, costFrames = 0, lowFrames = 0, ink = ['', '', ''], accent = '', colorsAt = 0, stale = true;
+    var cost = 0, costFrames = 0, lowFrames = 0, ink = ['', '', '', ''], accent = '', colorsAt = 0, stale = true;
     // buffers: allocated once per quality level, never inside the frame loop
     var sArr, envArr, twArr, sx, sy, sn, d1, d2, f1, p1, f2, p2, sp, N = 0, spK, spS, spR, dotK, dotS, dotX, dotY, dotN;
     var bandEnd = [0.2, 0.4, 0.6, 0.8], BANDS = 5, bandInk = [0, 0, 1, 2, 2];
@@ -60,7 +62,7 @@
         f1[k] = 0.8 + 1.6 * hash(k, 7); p1[k] = TAU * hash(k, 8); f2[k] = 0.6 + 1.4 * hash(k, 9); p2[k] = TAU * hash(k, 10); sp[k] = 0.5 + hash(k, 11);
       }
       N = L.N; spK = new Uint8Array(N); spS = new Float32Array(N); spR = new Float32Array(N);
-      for (var q = 0; q < N; q++) { spK[q] = Math.floor(hash(q, 21) * K); spS[q] = 0.07 + 0.86 * hash(q, 22); spR[q] = 0.5 + 1.5 * hash(q, 23) * hash(q, 24); }
+      for (var q = 0; q < N; q++) { spK[q] = Math.floor(hash(q, 21) * K); spS[q] = 0.07 + 0.86 * hash(q, 22); spR[q] = 0.35 + 1.1 * hash(q, 23) * hash(q, 24) * hash(q, 25); }
       dotK = new Uint8Array(MAX_DOTS); dotS = new Float32Array(MAX_DOTS); dotX = new Float32Array(MAX_DOTS); dotY = new Float32Array(MAX_DOTS); dotN = new Float32Array(MAX_DOTS);
       for (var j = 0; j < MAX_DOTS; j++) { dotK[j] = (j * 3 + 1) % K; dotS[j] = 0.12 + 0.76 * frac((j + 1) * 0.6180339887); }
     }
@@ -68,7 +70,9 @@
 
     function colors() {
       var cs = getComputedStyle(host);
-      ink[0] = cs.getPropertyValue('--text-3').trim() || '#928e84'; ink[1] = cs.getPropertyValue('--text-2').trim() || '#b4b0a6'; ink[2] = cs.getPropertyValue('--text').trim() || '#f2f0ea';
+      // the thread has its own inks (warm taupe on paper, white on dark); the text colours are the fallback
+      ink[0] = cs.getPropertyValue('--thread-1').trim() || cs.getPropertyValue('--text-3').trim() || '#928e84'; ink[1] = cs.getPropertyValue('--thread-2').trim() || cs.getPropertyValue('--text-2').trim() || '#b4b0a6';
+      ink[2] = cs.getPropertyValue('--thread-3').trim() || cs.getPropertyValue('--text').trim() || '#f2f0ea'; ink[3] = cs.getPropertyValue('--thread-dot').trim() || ink[2];
       accent = cs.getPropertyValue('--accent-mark').trim() || cs.getPropertyValue('--accent').trim() || '#8ea2ff'; stale = false;
     }
     function resize() {
@@ -76,19 +80,19 @@
       dpr = Math.min(window.devicePixelRatio || 1, L.dpr); w = r.width; h = r.height;
       var pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
-      cx = w / 2; cy = h / 2; scale = Math.min(w / 2, h / 0.75);
+      cx = w / 2; cy = h / 2; scaleX = w / 2 * 1.06; scaleY = Math.min(h * 0.62, w * 0.36); // the ends run just past both edges, so the thread joins left to right
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.lineCap = 'round'; g.lineJoin = 'round'; dirty = true; wake();
     }
 
     /** Where strand k is at position s (0..1) and time phase t, before the camera. Writes into out[0..2]; the spine terms are passed in so the frame loop shares them. */
     var one = [0, 0, 0];
     function pointAt(k, s, env, t, amp, out) {
-      var spineY = 0.05 * amp * Math.sin(TAU * 0.5 * s + 0.4 + t * 0.045), w1 = 0.07 * amp * env * Math.sin(TAU * f1[k] * s + p1[k] + t * 0.06 * sp[k]), w2 = 0.035 * amp * env * Math.sin(TAU * f2[k] * s + p2[k] - t * 0.05 * sp[k]);
-      out[0] = (s - 0.5) * 2; out[1] = spineY + 0.44 * env * d1[k] + w1; out[2] = 0.4 * env * d2[k] + w2;
+      var spineY = 0.2 * swayAt(s) * (0.6 + 0.4 * amp) * Math.sin(TAU * 0.8 * s - 0.9 + t * 0.045), w1 = 0.07 * amp * env * Math.sin(TAU * f1[k] * s + p1[k] + t * 0.06 * sp[k]), w2 = 0.035 * amp * env * Math.sin(TAU * f2[k] * s + p2[k] - t * 0.05 * sp[k]);
+      out[0] = (s - 0.5) * 2; out[1] = spineY + 0.62 * env * d1[k] + w1; out[2] = 0.45 * env * d2[k] + w2;
     }
     function project(x, y, z, cs, sn_, cp, sp_, out) { // camera: yaw about the vertical, pitch about the horizontal, then perspective
       var x1 = x * cs + z * sn_, z1 = -x * sn_ + z * cs, y1 = y * cp - z1 * sp_, z2 = y * sp_ + z1 * cp, f = DEPTH / (DEPTH + z2);
-      out[0] = cx + x1 * f * scale; out[1] = cy + y1 * f * scale; out[2] = clamp((f - 0.82) / 0.42, 0, 1);
+      out[0] = cx + x1 * f * scaleX; out[1] = cy + y1 * f * scaleY; out[2] = clamp((f - 0.82) / 0.42, 0, 1);
     }
     var pr = [0, 0, 0];
 
@@ -142,9 +146,9 @@
       // strands: five depth bands, one stroke each (K * 5 strokes in all). A focused strand lifts; the rest settle back.
       var dim = 1 - 0.45 * selAmt, selK = sel >= 0 ? dotK[sel] : -1;
       for (b = 0; b < BANDS; b++) {
-        g.strokeStyle = ink[bandInk[b]]; g.lineWidth = 0.35 + b * 0.1;
+        g.strokeStyle = ink[bandInk[b]]; g.lineWidth = 0.3 + b * 0.09;
         for (k = 0; k < K; k++) {
-          g.globalAlpha = (0.14 + b * 0.11) * a * (k === selK ? 1 : dim); g.beginPath();
+          g.globalAlpha = (0.16 + b * 0.12) * a * (k === selK ? 1 : dim); g.beginPath();
           for (i = 0; i < P - 1; i++) {
             o = k * P + i; var nm = (sn[o] + sn[o + 1]) * 0.5; if ((nm < bandEnd[0] ? 0 : nm < bandEnd[1] ? 1 : nm < bandEnd[2] ? 2 : nm < bandEnd[3] ? 3 : 4) !== b) continue;
             g.moveTo(sx[o], sy[o]); g.lineTo(sx[o + 1], sy[o + 1]);
@@ -171,18 +175,18 @@
         var rp = (now - ripple) / 2200; if (rp >= 1) ripple = 0; else { g.strokeStyle = accent; g.lineWidth = 1.6; for (k = 0; k < K; k++) sweep(k, -0.1 + 1.2 * rp, 0.14, 0.6 * Math.sin(PI * rp) * a); }
       }
       // texture: fine specks riding the strands (fixed places, no meaning, not tappable) and a few soft out-of-focus discs for depth. The bright, larger dots below are the real connections.
-      g.fillStyle = ink[2];
+      g.fillStyle = ink[3];
       for (var q = 0; q < N; q++) {
         pointAt(spK[q], spS[q], envAt(spS[q]), t, amp, one); project(one[0], one[1], one[2], cs, sn_, cp, sp_, pr);
-        g.globalAlpha = (0.45 + 0.5 * pr[2]) * a * dim; g.beginPath(); g.arc(pr[0], pr[1], spR[q] * (0.8 + 0.9 * pr[2]), 0, TAU); g.fill();
-        if (q % 14 === 0) { g.globalAlpha = 0.07 * a * dim; g.beginPath(); g.arc(pr[0], pr[1], 5 + 5 * spR[q], 0, TAU); g.fill(); g.globalAlpha = 0.05 * a * dim; g.beginPath(); g.arc(pr[0], pr[1], 9 + 6 * spR[q], 0, TAU); g.fill(); }
+        g.globalAlpha = (0.35 + 0.55 * pr[2]) * a * dim; g.beginPath(); g.arc(pr[0], pr[1], spR[q] * (0.7 + 0.7 * pr[2]), 0, TAU); g.fill();
+        if (q % 13 === 0) { var rr = 4 + 6 * spR[q]; g.globalAlpha = 0.06 * a * dim; g.beginPath(); g.arc(pr[0], pr[1], rr, 0, TAU); g.fill(); g.globalAlpha = 0.04 * a * dim; g.beginPath(); g.arc(pr[0], pr[1], rr * 1.8, 0, TAU); g.fill(); }
       }
       // one dot per confirmed connection
-      g.fillStyle = ink[2];
+      g.fillStyle = ink[3];
       for (var j = 0; j < dots; j++) {
         pointAt(dotK[j], dotS[j], envAt(dotS[j]), t, amp, one); project(one[0], one[1], one[2], cs, sn_, cp, sp_, pr);
         dotX[j] = pr[0]; dotY[j] = pr[1]; dotN[j] = pr[2];
-        var born = memo.born[j] ? clamp((now - memo.born[j]) / 900, 0, 1) : 1, hot = j === sel ? selAmt : 0, r = (2 + 1.8 * pr[2]) * (0.4 + 0.6 * born) + 1.6 * hot;
+        var born = memo.born[j] ? clamp((now - memo.born[j]) / 900, 0, 1) : 1, hot = j === sel ? selAmt : 0, r = (1.6 + 1.7 * pr[2]) * (0.4 + 0.6 * born) + 1.6 * hot;
         g.globalAlpha = (0.7 + 0.3 * pr[2]) * born * a * (sel >= 0 && j !== sel ? dim : 1);
         g.beginPath(); g.arc(pr[0], pr[1], r, 0, TAU); g.fill();
         if (hot > 0.02) { g.globalAlpha = 0.5 * hot; g.strokeStyle = accent; g.lineWidth = 1.2; g.beginPath(); g.arc(pr[0], pr[1], r + 3.5, 0, TAU); g.stroke(); }
