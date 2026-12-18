@@ -945,14 +945,20 @@
     }, function () { marking = null; }); // tried again the next time the list is opened
   }
 
-  // ---- phone notifications. Local notices are shown by Android for updates the app has fetched. Delivery while the app is closed (FCM) exists only in builds made with PUSH_NATIVE=1 (cfg.pushNative); the copy below says which one this build is.
+  // ---- phone notifications. Local notices are shown by Android for updates the app has fetched. Delivery while the app is closed (FCM) needs an APK built with google-services.json:
+  // the installed app says so itself (OloraNotify.firebase), and a web build made with PUSH_NATIVE=1 still forces it on. An older APK without that method stays off, so registering can never crash it.
   var dev = { perm: 'unknown' };
+  var fcmReady = cfg.pushNative === true;
+  function fcmProbe() {
+    var P = devPlug(); if (fcmReady || !P || typeof P.firebase !== 'function') return Promise.resolve();
+    try { return Promise.resolve(P.firebase()).then(function (r) { fcmReady = !!(r && r.ready === true); }, function () { /* older app: no Firebase check, push stays off */ }); } catch (e) { return Promise.resolve(); }
+  }
   function devPlug() { var c = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; return c && c.OloraNotify || null; }
   function devOn() { try { return localStorage.getItem('olora.devNotify') === '1'; } catch (e) { return false; } }
   function devSet(v) { try { if (v) localStorage.setItem('olora.devNotify', '1'); else localStorage.removeItem('olora.devNotify'); } catch (e) { /* kept for this visit only */ } }
   function newer(a, b) { a = String(a); b = String(b); return a.length !== b.length ? a.length > b.length : a > b; } // ids are whole numbers as text
   function devBaseline(j) { try { localStorage.setItem('olora.devSeen', j && j.items && j.items.length ? String(j.items[0].id) : '0'); } catch (e) { /* ignore */ } }
-  function devCheck() { var P = devPlug(); if (!P) return Promise.resolve(); return P.check().then(function (r) { var was = dev.perm; dev.perm = r.notifications; if (was !== dev.perm && state.owner !== null) queueRender(); if (r.notifications !== 'granted' && devOn()) { devSet(false); pushRemove(); } else if (r.notifications === 'granted' && devOn()) pushRegister(); }, function () { dev.perm = 'unknown'; }); }
+  function devCheck() { var P = devPlug(); if (!P) return Promise.resolve(); return fcmProbe().then(function () { return P.check(); }).then(function (r) { var was = dev.perm; dev.perm = r.notifications; if (was !== dev.perm && state.owner !== null) queueRender(); if (r.notifications !== 'granted' && devOn()) { devSet(false); pushRemove(); } else if (r.notifications === 'granted' && devOn()) pushRegister(); }, function () { dev.perm = 'unknown'; }); }
   function devNotify(j) {
     var P = devPlug(); if (!P || !devOn() || dev.perm !== 'granted' || !j || !j.items) return;
     var seen = '0'; try { seen = localStorage.getItem('olora.devSeen') || '0'; } catch (e) { /* ignore */ }
@@ -968,7 +974,7 @@
   function pushSave(t) { try { if (t) localStorage.setItem('olora.pushToken', t); else localStorage.removeItem('olora.pushToken'); } catch (e) { /* kept for this visit only */ } }
   function pushToken() { try { return localStorage.getItem('olora.pushToken') || ''; } catch (e) { return ''; } }
   function pushRegister() {
-    var P = cfg.pushNative === true ? pushPlug() : null; if (!P || !devOn() || dev.perm !== 'granted' || state.owner === null) return;
+    var P = fcmReady ? pushPlug() : null; if (!P || !devOn() || dev.perm !== 'granted' || state.owner === null) return;
     if (!pushWired) {
       pushWired = true;
       P.addListener('registration', function (t) { if (!t || !t.value || state.owner === null) return; pushSave(t.value); call('PUT', '/v1/devices/push', { token: t.value }).catch(function () { pushSave(''); }); });
@@ -999,8 +1005,8 @@
     if (P && P.unregister) { try { P.unregister(); } catch (e) { /* ignore */ } }
     return call('POST', '/v1/devices/push/remove', { token: t }).catch(function () { /* the server drops dead tokens by itself */ });
   }
-  /** True only when this build can really receive push while the app is closed: the native plugin is present AND the build was made with google-services.json (PUSH_NATIVE=1). */
-  function pushLive() { return cfg.pushNative === true && !!pushPlug(); }
+  /** True only when this build can really receive push while the app is closed: the native plugin is present AND the APK carries google-services.json (it says so, or the web build forces it with PUSH_NATIVE=1). */
+  function pushLive() { return fcmReady && !!pushPlug(); }
   function devCard() {
     var P = devPlug(), p = dev.perm;
     if (!P) return '<p class="meta">Phone notifications work in the Olora Android app.</p>';

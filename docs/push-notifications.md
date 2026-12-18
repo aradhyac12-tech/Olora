@@ -16,5 +16,12 @@ Not covered: connection requests (they have no outbox row yet, so no push); iOS;
 ## Contacts permission (fixed in the same build)
 `READ_CONTACTS` was never declared in the app manifest, so Android refused the request without showing a dialog and the app could only report "denied". It is now declared in `plugins/location/android/src/main/AndroidManifest.xml`. A "denied" answer before the app has asked is no longer treated as final: the app asks once with its own explanation, and only a refusal of that request shows "Open phone settings". Needs a new APK.
 
-## Build flag: `PUSH_NATIVE`
-Registering for push in an APK built without `google-services.json` crashes the app natively (JS cannot catch it). The web build therefore leaves phone push off unless `PUSH_NATIVE=1` is set. Set it only after the APK is built with `android-config/google-services.json` in place, then rebuild the web bundle/OTA.
+## Build flag: `PUSH_NATIVE` (no longer needed)
+Registering for push in an APK built without `google-services.json` crashes the app natively (JS cannot catch it). Since 2026-12-18 the installed app reports this itself: `OloraNotify.firebase()` answers `{ ready: true }` only when the APK carries the `google_app_id` resource that the google-services Gradle plugin writes. The web code registers for push only then. An APK built before this method existed answers nothing, so push stays off there and it cannot crash. `PUSH_NATIVE=1` in a web build still forces push on (old behaviour); leave it unset.
+
+## Signing key fingerprints (APKForge)
+APKForge signs every release APK with the keystore saved in its settings (GitHub secret `APKFORGE_KEYSTORE_B64` in `aradhyac12-tech/apkforge-builds`). Each build log prints the certificate. For that key:
+- SHA-1: `88:5C:B7:FD:DA:AE:10:0A:59:52:E5:47:53:05:0B:F5:B1:18:BE:7D`
+- SHA-256: `D3:1C:F2:F4:1D:96:34:DD:BE:F7:67:16:1B:FB:4A:3C:9B:77:60:C1:5B:23:83:B9:77:A0:BC:63:A7:20:22:BA`
+
+FCM itself does not need them; Firebase uses them for Google sign-in, Dynamic Links and App Check. They are also the value for `ANDROID_CERT_SHA256` (passkeys, `assetlinks.json`), written without colons in lower case. If the keystore in APKForge ever changes, read the new values from the build log ("V2 Signer: certificate SHA-1 digest").

@@ -19,8 +19,8 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 /**
- * Shows a phone notification for an update the app has already fetched from Olora. There is no push service here, so
- * nothing arrives while the app is closed; the app asks for updates when it is opened. Java only, no extra libraries.
+ * Shows a phone notification for an update the app has already fetched from Olora, and tells the web code whether this APK
+ * carries the Firebase config that phone push (FCM, via @capacitor/push-notifications) needs. Java only, no extra libraries.
  */
 @CapacitorPlugin(name = "OloraNotify", permissions = { @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications") })
 public class OloraNotifyPlugin extends Plugin {
@@ -64,6 +64,14 @@ public class OloraNotifyPlugin extends Plugin {
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CHANNEL).setSmallIcon(icon).setContentTitle(call.getString("title", "Olora"))
             .setContentText(call.getString("body", "")).setAutoCancel(true).setContentIntent(pi).setPriority(NotificationCompat.PRIORITY_DEFAULT);
         try { NotificationManagerCompat.from(c).notify(call.getInt("id", 1), b.build()); call.resolve(); } catch (SecurityException e) { call.reject("denied"); }
+    }
+
+    /** Whether this APK was built with google-services.json. Phone push (FCM) must not register without it: Firebase would crash the app natively. */
+    @PluginMethod
+    public void firebase(PluginCall call) {
+        Context c = getContext();
+        boolean ready = c.getResources().getIdentifier("google_app_id", "string", c.getPackageName()) != 0;
+        JSObject r = new JSObject(); r.put("ready", ready); call.resolve(r);
     }
 
     @PluginMethod
