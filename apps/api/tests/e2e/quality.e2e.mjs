@@ -41,7 +41,7 @@ await cy.page.reload(); await t.tab(cy, 'Introduction'); await cy.page.waitForSe
 await cy.page.evaluate(() => { const b = document.querySelector('button[data-act=target_accept]'); b.click(); b.click(); b.click(); });
 await cy.page.waitForSelector('.ask-row small:text-is("Introduced")'); await cy.page.waitForTimeout(500);
 assert.equal(await cy.page.locator('[role=alert]').count(), 0, 'no error from the repeated taps');
-assert.equal(sql(`select count(*) from introduction_requests where status = 'accepted'`), '1', 'exactly one introduction was accepted');
+assert.equal(sql(`select count(*) from introduction_requests i join users u on u.id = i.requester_id where i.status = 'accepted' and u.username = 'q.ana'`), '1', 'exactly one introduction was accepted');
 // ---- completed
 await inbox(ana); await ana.page.waitForSelector('.ask-row small:text-is("Introduced")'); assert.ok(!(await ana.page.content()).includes('@example.test'), 'no contact details are exposed');
 

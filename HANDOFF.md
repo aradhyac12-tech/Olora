@@ -5,7 +5,8 @@
 - EXECUTED locally (Node 22, PostgreSQL 16, Chrome headless): see the RESULTS line below.
 - RESULTS: typecheck clean; unit 313 passed; PG 375 tests, 0 skipped: 374 passed in the full run, the one failure was an old expectation of the inbox response and passes after its update (that file re-run alone, not the full suite); build OK; `audit-actions` none missing. Browser journeys one by one: 29 of 36 pass, including introductions, engage, onboard, findbar, notices, thread and a11y2.
 - FAIL, all failing before this work too: quality and trust (all their introduction steps now pass; they stop later at the old orb / old Identity chip), a11y, orb, relationships, speed, ux. They look for older Orb, Privacy, Profile and Home screens or labels.
-- NOT RUN: GitHub Actions on this code, real Render / Supabase / Vercel, a real Android phone (frame rate, haptics), screen reader.
+- GitHub Actions on 0406b82: typecheck, unit 313, migrations, PG 375/375, TLS 6 all pass. The browser step stops at `quality` (first failing journey ends the run), so the job is red and will stay red until the 7 old journeys are updated.
+- NOT RUN: real Render / Supabase / Vercel, a real Android phone (frame rate, haptics), screen reader.
 - OPEN: `purgeClosed()` is also never scheduled, so closed requests are kept for good. How long to keep them is a policy decision, so it was left alone.
 - Deploy: web (Vercel) and API (Render) both need this change; the new page needs the new endpoint.
 
