@@ -41,7 +41,7 @@ await cy.page.reload(); await t.tab(cy, 'Introduction'); await cy.page.waitForSe
 await cy.page.evaluate(() => { const b = document.querySelector('button[data-act=target_accept]'); b.click(); b.click(); b.click(); });
 await t.see(cy, 'You are introduced'); await cy.page.waitForTimeout(500);
 assert.equal(await cy.page.locator('[role=alert]').count(), 0, 'no error from the repeated taps');
-assert.equal(sql(`select count(*) from introduction_requests where status = 'accepted'`), '1', 'exactly one introduction was accepted');
+assert.equal(sql(`select count(*) from introduction_requests i join users u on u.id = i.requester_id where i.status = 'accepted' and u.username = 'q.ana'`), '1', 'exactly one introduction was accepted');
 // ---- completed
 await inbox(ana); await t.see(ana, 'Introduced.'); assert.ok(!(await ana.page.content()).includes('@example.test'), 'no contact details are exposed');
 
@@ -64,15 +64,15 @@ fail = false; await ana.page.click('button[data-do=dirRetry]'); await ana.page.w
 await ana.page.unroute('**/v1/discover/directory');
 
 // ---- Orb: the canvas and the list carry the same people; a mode change never keeps the old selection
-await t.tab(ana, 'Connections'); await ana.page.waitForSelector('.orb-canvas');
+await t.tab(ana, 'Connections'); await ana.page.waitForSelector('canvas.orb3d');
 const names = async () => (await ana.page.locator('#orbList .orb-item strong').allInnerTexts()).map((x) => x.trim()).sort();
 await ana.page.click('summary:has-text("List of")');
 const all = await names(); assert.deepEqual(all, ['Bo Quality'], 'one confirmed connection (an accepted introduction is not a connection)');
-const label = await ana.page.getAttribute('.orb-canvas', 'aria-label'); for (const n of all) assert.ok(label.includes(n), `the canvas label names ${n}`);
-await ana.page.click('.orbmodes button:has-text("Recently connected")'); await ana.page.waitForSelector('.orbmodes button.on:has-text("Recently connected")'); await t.see(ana, '30 days');
+assert.match(await ana.page.getAttribute('canvas.orb3d', 'aria-label'), /^1 person you are connected to/, 'the picture says how many; the list under it says who');
+await ana.page.click('.orb3d-moods button:has-text("Recently connected")'); await ana.page.waitForSelector('.orb3d-moods button.on:has-text("Recently connected")');
 assert.deepEqual(await names(), all, 'everyone was connected within 30 days, so the list matches');
-await ana.page.click('.orbmodes button:has-text("Connection timeline")'); await ana.page.waitForSelector('.orbmodes button.on:has-text("Connection timeline")');
-assert.equal(await ana.page.locator('.orb-info button:has-text("Open connection details")').count(), 0, 'no person stays selected after the mode changed');
+await ana.page.click('.orb3d-moods button:has-text("Connection timeline")'); await ana.page.waitForSelector('.orb3d-moods button.on:has-text("Connection timeline")');
+assert.deepEqual(await names(), all); assert.match(await ana.page.textContent('.orb3d-sub'), /^1 person/, 'no person stays selected after the mode changed');
 await ana.page.click('#orbList .orb-item button >> nth=0'); await ana.page.waitForFunction(() => document.activeElement && document.activeElement.getAttribute('data-do') === 'connMore'); // the list action opens that person's details and puts focus there
 // ---- Home: while data loads the Thread says so (never a false quiet state); offline and server errors say so and offer a retry
 let hold = true, release; const gate = new Promise((r) => { release = r; });

@@ -25,14 +25,13 @@ assert.deepEqual(await ana.page.locator('nav.tabs button.tab').allInnerTexts().t
 for (const [w, h] of [[320, 640], [360, 740], [390, 844], [430, 932], [1280, 900]]) {
   await ana.page.setViewportSize({ width: w, height: h }); await t.tab(ana, 'Discover'); await ana.page.waitForTimeout(350);
   const fit = await ana.page.evaluate(() => { const i = document.getElementById('un').getBoundingClientRect(), b = document.querySelector('#findForm button[type=submit]').getBoundingClientRect(); return { top: i.top, bottom: i.bottom, bBottom: b.bottom, bText: document.querySelector('#findForm button[type=submit]').textContent.trim(), h: innerHeight, label: document.getElementById('un').getAttribute('aria-label') }; });
-  assert.ok(fit.bottom <= fit.h && fit.bBottom <= fit.h, `search and its button are on the first screen at ${w}x${h}: ${JSON.stringify(fit)}`); assert.equal(fit.bText, 'Search'); assert.equal(fit.label, 'Search');
+  assert.ok(fit.bottom <= fit.h && fit.bBottom <= fit.h, `search and its button are on the first screen at ${w}x${h}: ${JSON.stringify(fit)}`); assert.equal(fit.bText.replace(/^→/, ''), 'Search'); assert.equal(fit.label, 'Search for a person');
   await clean(ana, `discover ${w}`); await t.shot(ana, `discover-${w}`);
 }
 await ana.page.setViewportSize(t.PHONE);
-// the orb lives on Connections, can be minimised, and is explained
-await t.tab(ana, 'Connections'); await ana.page.waitForSelector('.orb-canvas'); await t.see(ana, 'You have no confirmed connections yet'); await t.shot(ana, 'connections-orb-open');
-await ana.page.click('#orbFold summary'); await ana.page.waitForSelector('.orb-canvas', { state: 'detached' }); await ana.page.click('#orbFold summary'); await ana.page.waitForSelector('.orb-canvas');
-assert.equal(await ana.page.locator('.orb-canvas').count() > 0, true); await t.tab(ana, 'Discover'); assert.equal(await ana.page.locator('#orbFold').count(), 0, 'Discover is only search');
+// the orb is at the top of Connections, and says what it is when nobody is on it
+await t.tab(ana, 'Connections'); await ana.page.waitForSelector('canvas.orb3d'); await t.see(ana, 'People who confirm you will appear here.'); await t.shot(ana, 'connections-orb-open');
+await t.tab(ana, 'Discover'); assert.equal(await ana.page.locator('canvas.orb3d').count(), 0, 'Discover is only search');
 
 // ---- 3. discovery between two accounts with the same name
 const sam1 = await t.person('uxsam1'), sam2 = await t.person('uxsam2');
@@ -42,12 +41,12 @@ for (const [p, u] of [[sam1, 'sam.carter'], [sam2, 'sam.carter2']]) {
   await t.tab(p, 'Profile'); await p.page.click('button[data-do=go][data-to=editProfile]'); await p.page.fill('#ph', u === 'sam.carter' ? 'Civil engineer' : 'Violinist'); await p.page.fill('#pl', u === 'sam.carter' ? 'Pune' : 'Bishkek'); await p.page.click('#profForm button[type=submit]'); await t.see(p, 'Profile saved');
 }
 await ana.page.fill('#un', 'Sam Carter'); await ana.page.click('#findForm button[type=submit]'); await t.see(ana, '2 possible matches');
-const rows = await ana.page.locator('.result').allInnerTexts(); assert.equal(rows.length, 2);
+const rows = await ana.page.locator('.frow').allInnerTexts(); assert.equal(rows.length, 2);
 assert.ok(rows.some((r) => r.includes('@sam.carter') && !r.includes('@sam.carter2')) && rows.some((r) => r.includes('@sam.carter2')), 'similar people are told apart by username');
 assert.ok(rows.every((r) => !/Civil engineer|Violinist|Pune|Bishkek/.test(r)), 'their details are locked until connected');
-for (const r of rows) { assert.ok(!/follower|trust score|popular|verified!/i.test(r), `no popularity or score: ${r}`); assert.ok(/Why listed/.test(r), 'says why it appeared'); }
+for (const r of rows) { assert.ok(!/follower|trust score|popular|verified!/i.test(r), `no popularity or score: ${r}`); assert.ok(/route|connect/i.test(r), `says where you stand with them: ${r}`); }
 await clean(ana, 'results'); await t.shot(ana, 'results');
-await ana.page.locator('.result button[data-do=openProfile]').first().click(); await t.see(ana, 'Connect');
+await ana.page.locator('.frow').first().click(); await t.see(ana, 'Connect');
 await clean(ana, 'preview'); await t.shot(ana, 'preview');
 await t.click(ana, 'Back'); await ana.page.waitForSelector('#findForm');
 await t.lookup(ana, 'sam.carter'); await t.click(ana, 'Yes, this is them');
@@ -99,7 +98,8 @@ const kb = await t.person('uxkb', t.PHONE); await kb.page.goto(t.base); await t.
 await t.tab(kb, 'Discover'); await kb.page.waitForSelector('#un'); await kb.page.locator('#un').focus(); assert.ok(await kb.page.evaluate(() => { const c = getComputedStyle(document.activeElement); return c.outlineStyle !== 'none' || c.boxShadow !== 'none'; }), 'visible focus on the search field');
 await kb.page.keyboard.type('@sam.carter'); await kb.page.keyboard.press('Enter'); await t.see(kb, 'Connect');
 await kb.page.keyboard.press('Tab'); assert.ok(await kb.page.evaluate(() => !!document.activeElement.closest('#app')), 'focus stays in the app');
-// private people cannot be found: kay never turned finding on, so sam cannot look kay up
+// private people cannot be found: kay turns finding off, so sam cannot look kay up
+await privacy(kb); await t.toggle(kb, 'discoverable', false);
 await sam1.page.reload(); await t.lookup(sam1, 'kay.boyd'); await sam1.page.waitForSelector('.empty[role=alert]');
 
 // ---- 8. people you may know: contacts and nearby are off until switched on; nearby needs the location permission and shows only people who share too

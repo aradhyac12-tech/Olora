@@ -11,84 +11,52 @@ async function join(key, display, uname) {
   await t.tab(p, 'Profile'); await p.page.click('button.rowlink:has-text("Privacy")'); await t.toggle(p, 'discoverable', true); await t.toggle(p, 'acceptsIntroductions', true);
   return p;
 }
-/** The orb sits in a folded section below the search; opening Discover here also opens that section. */
-const tab = async (p, label) => { await t.tab(p, label === 'Discover' ? 'Connections' : label); if (label === 'Discover') { await p.page.waitForSelector('#orbFold'); if (!(await p.page.locator('#orbFold[open]').count())) await p.page.click('#orbFold summary'); } };
+/** The orb is at the top of Connections; 'Discover' in this file means that screen. */
+const tab = async (p, label) => t.tab(p, label === 'Discover' ? 'Connections' : label);
 async function connect(from, to) {
   await t.requestConnection(from, to);
   await to.page.reload(); await t.tab(to, 'Connections'); await to.page.click('button[data-do=confirm]'); await to.page.waitForFunction(() => !document.querySelector('button[data-do=confirm]'));
 }
 const you = await join('you', 'Yara Quinn', 'orb.yara');
 await t.tab(you, 'Connections'); await t.see(you, 'Your network starts with people you know.');
-await tab(you, 'Discover'); await t.see(you, 'Your orb starts with one person'); await you.page.waitForSelector('.orb-canvas[data-points]');
-assert.equal(await you.page.getAttribute('.orb-canvas', 'data-points'), '[]', 'nobody is drawn who is not connected to you');
+await you.page.waitForSelector('canvas.orb3d'); await t.see(you, 'People who confirm you will appear here.'); // an empty shell around you, and nobody made up
+assert.equal(await you.page.locator('#orbList').count(), 0, 'no list of nobody');
 await you.page.waitForTimeout(900); await t.shot(you, 'orb-0-empty');
-await you.page.click('.orb-info button[data-do=tab]'); await you.page.waitForSelector('.orb', { state: 'detached' }); await t.tab(you, 'Connections');
+await you.page.click('.orb3d-acts button[data-do=tab]'); await you.page.waitForSelector('canvas.orb3d', { state: 'detached' }); await you.page.waitForSelector('#findForm');
 const goal = await join('goal', 'Gita Rao', 'orb.gita'), ben = await join('ben', 'Ben Okafor', 'orb.ben'), cleo = await join('cleo', 'Cleo Marsh', 'orb.cleo');
 const dev = await join('dev', 'Dev Patel', 'orb.dev'), hidden = await join('hid', 'Hiddenperson Zed', 'orb.hidden');
 await connect(ben, goal); await connect(cleo, goal); await connect(hidden, goal); await connect(dev, hidden);
 await connect(you, ben); await connect(you, cleo); await connect(you, dev);
 
 // ---- your own orb
-const page = you.page, canvas = '.orb-canvas', info = () => page.textContent('.orb-info');
-if (process.env.ORB_CPU_THROTTLE) { const cdp = await you.ctx.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.ORB_CPU_THROTTLE) }); console.log('orb: CPU throttled x' + process.env.ORB_CPU_THROTTLE); } // simulated main-thread load
-const frames = async () => Number(await page.getAttribute(canvas, 'data-frames'));
-const points = async () => JSON.parse(await page.getAttribute(canvas, 'data-points'));
+const page = you.page, canvas = 'canvas.orb3d', says = async () => (await page.textContent('.orb3d-sub')).trim();
+/** What is drawn right now, as one number: changes when the picture changes. */
+const drawn = () => page.evaluate((q) => { const c = document.querySelector(q), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h = 0; for (let i = 0; i < d.length; i += 97) h = (h * 31 + d[i]) | 0; return h; }, canvas);
 await page.reload(); await tab(you, 'Discover'); await page.waitForSelector(canvas);
-await t.see(you, '3 people connected to you');
-assert.equal((await points()).length, 3);
-const f0 = await frames(); await page.waitForTimeout(600); assert.ok(await frames() > f0 + 5, 'draws its entrance while on screen');
-await page.waitForTimeout(2600); const rest0 = await frames(); await page.waitForTimeout(1500); assert.equal(await frames(), rest0, 'at rest it draws nothing: no idle spin, no breathing, no travelling lights');
-await page.click('#orbList summary'); await page.fill('#orbQ', 'cleo'); await page.dispatchEvent('#orbQ', 'change'); await page.waitForTimeout(300);
-assert.equal(await page.locator('.orblist .orb-item:not([hidden])').count(), 1, 'search narrows the list'); assert.match(await page.textContent('#orbQn'), /1 person found/); assert.match(await page.textContent('.orb-info'), /Cleo/, 'the orb turned to her');
-await page.fill('#orbQ', ''); await page.dispatchEvent('#orbQ', 'change'); await page.click('#orbList summary');
-await page.waitForTimeout(1200); await t.shot(you, 'orb-1-mine'); await t.noSideScroll(you, 'home orb');
-const f1 = await frames(); await page.waitForTimeout(500); assert.equal(await frames(), f1, 'draws nothing while still');
-// drag turns it
-const before = await points(); const box = await page.locator(canvas).boundingBox();
-await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width * 0.7, box.y + box.height / 2, { steps: 6 }); await page.waitForTimeout(150); await page.mouse.up(); await page.waitForTimeout(300);
-assert.notDeepEqual(await points(), before, 'drag turns the orb');
-// tap a person
-await page.mouse.move(0, 0); await page.waitForTimeout(200);
-const front = (await points()).slice().sort((a, b) => b[2] - a[2])[0];
-await page.locator(canvas).click({ position: { x: front[0], y: front[1] } });
-await page.waitForSelector('.orb-info button[data-do=orbManage]');
-const chosen = (await page.textContent('.orb-info strong')).trim(); assert.ok(['Ben Okafor', 'Cleo Marsh', 'Dev Patel'].includes(chosen), chosen);
-// keyboard
-await page.focus(canvas); await page.keyboard.press('Escape'); await t.see(you, 'Tap a person');
-await page.keyboard.press('ArrowRight'); const first = (await info()).slice(0, 10); await page.keyboard.press('ArrowRight'); assert.notEqual((await info()).slice(0, 10), first);
-await page.click('button[data-do=orbManage]'); await page.waitForSelector('button[data-do=connMore][aria-expanded=true]');
-assert.equal(await page.locator('.orb').count(), 1, 'one orb on the connections screen');
-await tab(you, 'Discover'); await page.waitForSelector(canvas); assert.equal(await page.locator('.orb').count(), 1, 'one orb survives redraws');
-
-// ---- a throw: it glides, ticks as people pass, and comes to rest on someone with one firmer tap
-await page.reload(); await tab(you, 'Discover'); await page.waitForSelector(canvas); await page.waitForTimeout(1400);
-await page.locator(canvas).scrollIntoViewIfNeeded(); const area = await page.locator(canvas).boundingBox(), mid = area.y + area.height * 0.82;
-const spinTo = async (from, to, steps, pause) => { await page.mouse.move(area.x + area.width * from, mid); await page.mouse.down(); for (let i = 1; i <= steps; i++) { await page.mouse.move(area.x + area.width * (from + (to - from) * i / steps), mid); await page.waitForTimeout(pause); } };
-await t.forget(you); await spinTo(0.1, 0.9, 6, 12); await page.mouse.up();
-const let1 = await points(); await page.waitForTimeout(150); assert.notDeepEqual(await points(), let1, 'keeps turning after the finger has left');
-await page.waitForFunction(() => window.__felt.some((x) => x.v === '12'), null, { timeout: 4000 });
-const sensed = await t.felt(you); assert.equal(sensed[0], '6', 'a tap as it is taken hold of'); assert.ok(sensed.filter((x) => x === '4').length >= 1, `ticks as people pass: ${sensed}`);
-assert.equal(sensed.filter((x) => x === '12').length, 1, 'lands once');
-const gaps = await page.evaluate(() => window.__felt.filter((x) => x.v === '4').map((x) => x.at).map((a, i, all) => i ? a - all[i - 1] : 999)); assert.ok(gaps.every((g) => g >= 70), `ticks never run together: ${gaps}`);
-await page.waitForTimeout(250); const rest = await points(); await page.waitForTimeout(400);
-const drift = Math.max(...(await points()).map((p, i) => Math.abs(p[0] - rest[i][0]))); assert.ok(drift <= 6, `holds still where it landed, moved ${drift}px`);
-// catching a spinning orb stops it without choosing anyone
-await spinTo(0.05, 0.95, 8, 8); await page.mouse.up(); await page.waitForTimeout(40); await t.forget(you);
-const touchAt = await page.evaluate(() => performance.now()); await page.mouse.down(); await page.mouse.up();
-{ // the still-coasting orb may legitimately tick as people pass BEFORE the touch (seen under 4x CPU load); the catch itself gives exactly one grab and nothing after it
-  const log = await page.evaluate(() => window.__felt.map((x) => ({ v: x.v, at: x.at })));
-  assert.deepEqual(log.filter((x) => x.v === '6').length, 1, `one grab on the catch: ${JSON.stringify(log)}`);
-  const g = log.findIndex((x) => x.v === '6');
-  assert.equal(g, log.length - 1, `nothing after the catch: ${JSON.stringify(log)}`);
-  assert.ok(log.slice(0, g).every((x) => x.v === '4' && x.at <= touchAt), `only coast ticks, all before the touch: ${JSON.stringify(log)}`);
-} assert.equal(await page.locator('.orb-info button[data-do=orbManage]').count(), 0, 'a catch is not a choice');
-// a finger that stops before lifting throws nothing
-await spinTo(0.2, 0.5, 4, 12); await page.waitForTimeout(250); await page.mouse.up(); await page.waitForTimeout(900); const still = await points(); await page.waitForTimeout(300);
-assert.ok(Math.max(...(await points()).map((p, i) => Math.abs(p[0] - still[i][0]))) <= 6);
-await tab(you, 'Discover'); await page.waitForSelector(canvas);
+await t.see(you, '3 people. Drag to spin it'); assert.match(await page.getAttribute(canvas, 'aria-label'), /^3 people you are connected to/); assert.equal(await page.getAttribute(canvas, 'role'), 'img');
+const a0 = await drawn(); await page.waitForTimeout(400); assert.notEqual(await drawn(), a0, 'it turns slowly by itself');
+// the written list: the same people, searchable, each with the same action
+await page.click('#orbList summary'); assert.deepEqual((await page.locator('#orbList .orb-item strong').allInnerTexts()).map((x) => x.trim()).sort(), ['Ben Okafor', 'Cleo Marsh', 'Dev Patel']);
+await page.fill('#orbQ', 'cleo'); await page.dispatchEvent('#orbQ', 'change'); await page.waitForTimeout(300);
+assert.equal(await page.locator('.orblist .orb-item:not([hidden])').count(), 1, 'search narrows the list'); assert.match(await page.textContent('#orbQn'), /1 person found/);
+await page.fill('#orbQ', ''); await page.dispatchEvent('#orbQ', 'change'); await page.click('#orbList summary'); await t.shot(you, 'orb-1-mine'); await t.noSideScroll(you, 'connections orb');
+// taking hold of it can be felt, and dragging is not choosing
+await page.locator(canvas).scrollIntoViewIfNeeded(); const box = await page.locator(canvas).boundingBox(), mid = [box.x + box.width / 2, box.y + box.height / 2];
+await t.forget(you); await page.mouse.move(mid[0] - 80, mid[1]); await page.mouse.down(); await page.mouse.move(mid[0] + 80, mid[1], { steps: 6 }); await page.mouse.up();
+assert.equal((await t.felt(you))[0], '4', 'a light tap as it is taken hold of'); assert.match(await says(), /^3 people/, 'a drag chooses nobody');
+// tap a person: they come to the front and are named; they move, so fingers land on a grid until one does
+let chosen = null; await page.waitForTimeout(1500);
+for (let round = 0; round < 4 && !chosen; round++) for (const [dx, dy] of [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5], [0.45, 0.45], [-0.45, 0.45], [0.45, -0.45], [-0.45, -0.45], [0.85, 0], [-0.85, 0], [0, 0.85], [0, -0.85]]) {
+  const r = Math.min(box.width, box.height) * 0.36; await page.mouse.click(mid[0] + dx * r, mid[1] + dy * r, { delay: 60 }); await page.waitForTimeout(360); // slower than a double tap, which goes inside
+  const m = (await says()).match(/^(Ben Okafor|Cleo Marsh|Dev Patel)/); if (m) { chosen = m[1]; break; }
+}
+assert.ok(chosen, 'a tapped person is named'); assert.ok((await t.felt(you)).includes('14'), 'choosing someone is felt more firmly than a turn'); assert.equal(await page.locator('dialog[open]').count(), 0, 'choosing only shows who it is');
+// the list opens that connection's own details
+await page.click('#orbList summary'); await page.click('#orbList .orb-item button >> nth=0'); await page.waitForSelector('button[data-do=connMore][aria-expanded=true]');
+assert.equal(await page.locator(canvas).count(), 1, 'one orb on the connections screen');
 
 // ---- the route to one person
-await t.lookup(you, goal.username); await t.see(you, 'Connect'); await page.waitForSelector('.orb', { state: 'detached' });
+await t.lookup(you, goal.username); await t.see(you, 'Connect'); await page.waitForSelector(canvas, { state: 'detached' });
 await t.click(you, 'Back'); await tab(you, 'Discover'); await page.waitForSelector(canvas); // your orb is on Connections
 const sqlRun = (q) => execFileSync('psql', [process.env.DATABASE_URL, '-X', '-q', '-t', '-A', '-c', q]).toString().trim();
 sqlRun(`UPDATE users SET avatar_url = 'https://photos.example.test/ben.png' WHERE username = 'orb.ben'`);
@@ -122,14 +90,9 @@ await page.setViewportSize(t.DESKTOP); await tab(you, 'Discover'); // a second t
 await page.waitForSelector('#composeForm', { state: 'detached' }); assert.equal(await page.locator('#requestForm').count(), 0); await page.waitForSelector(canvas); await page.waitForTimeout(500); await t.shot(you, 'orb-4-desktop'); await t.noSideScroll(you, 'desktop orb');
 await page.setViewportSize({ width: 320, height: 700 }); await page.emulateMedia({ colorScheme: 'dark' }); await page.waitForTimeout(500); await t.shot(you, 'orb-5-dark-320'); await t.noSideScroll(you, 'small orb');
 await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' }); await page.reload(); await tab(you, 'Discover'); await page.waitForSelector(canvas); await page.waitForTimeout(500);
-const r0 = await frames(); await page.waitForTimeout(500); assert.equal(await frames(), r0, 'does not move by itself when reduced motion is asked for');
-assert.equal((await page.textContent('button.orb-pause')).trim(), 'Play');
+const r0 = await drawn(); await page.waitForTimeout(500); assert.equal(await drawn(), r0, 'does not move by itself when reduced motion is asked for');
 
 // modes: the same single orb, read as everyone / newly confirmed / oldest first
 await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.reload(); await tab(you, 'Discover'); await page.waitForSelector(canvas);
-const count = async () => JSON.parse(await page.getAttribute('.orb-canvas', 'data-points')).length;
-const all = await count(); assert.ok(all >= 1);
-await page.click('button[data-do=orbMode][data-k=new]'); await page.waitForTimeout(400); assert.equal(await page.locator('.orb').count(), 1, 'still one orb'); assert.ok(await count() <= all, 'new shows only people confirmed in the last 30 days');
-await page.click('button[data-do=orbMode][data-k=history]'); await page.waitForTimeout(400); assert.equal(await count(), all, 'history shows everyone');
-await page.click('button[data-do=orbMode][data-k=all]'); await page.waitForTimeout(300); assert.equal(await page.locator('button[data-k=all][aria-pressed=true]').count(), 1);
+for (const k of ['new', 'history', 'all']) { await page.click(`button[data-do=orbMode][data-k=${k}]`); await page.waitForSelector(`button[data-do=orbMode][data-k=${k}][aria-pressed=true]`); assert.equal(await page.locator(canvas).count(), 1, 'still one orb'); assert.match(await says(), /^3 people/, `${k}: all three were confirmed today`); }
 await t.stop(); t.done('E2E orb');

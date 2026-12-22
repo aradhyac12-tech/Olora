@@ -55,8 +55,8 @@ for (const [label, shape] of [['Home', '.sk-title'], ['Connections', '.sk-av'], 
 await mira.page.waitForTimeout(6500); await mira.page.waitForSelector('.sk-slow', { state: 'visible' });
 await t.tab(mira, 'Connections');
 await release(); await mira.page.waitForSelector('.tabs'); await t.tab(mira, 'Connections'); await mira.page.waitForSelector('article.person', { state: 'attached' });
-// ---- saved data of someone else, or older than a week, is thrown away unseen
-for (const [label, change] of [['another person', (c) => { c.userId = '00000000-0000-4000-8000-000000000000'; }], ['too old', (c) => { c.at -= 8 * 24 * 3600 * 1000; }], ['sign-in expired', null]]) {
+// ---- saved data of someone else, or older than two weeks, is thrown away unseen
+for (const [label, change] of [['another person', (c) => { c.userId = '00000000-0000-4000-8000-000000000000'; }], ['too old', (c) => { c.at -= 15 * 24 * 3600 * 1000; }], ['sign-in expired', null]]) {
   await settle(mira); await mira.page.waitForFunction(() => localStorage.getItem('olora.cache'));
   const c = await cache(mira); if (change) change(c);
   const session = await mira.page.evaluate(() => localStorage.getItem('wcim.session'));

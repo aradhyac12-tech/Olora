@@ -74,7 +74,7 @@ await t.lookup(nia, 'eng.tess'); await t.click(nia, 'Yes, this is them'); await 
 await nia.page.fill('#ms', 'Hello, I would like to learn about your work.'); await nia.page.click('#composeForm button[type=submit]'); await t.see(nia, 'Request sent');
 await carl.page.reload(); await t.tab(carl, 'Introduction'); await carl.page.waitForSelector('button[data-act=connector_decline]'); await carl.page.click('button[data-act=connector_decline]');
 if (await carl.page.locator('dialog.sheet button[data-sheet=yes]').count()) await t.yes(carl);
-await nia.page.reload(); await t.tab(nia, 'Introduction'); await t.click(nia, 'Declined or expired'); await nia.page.waitForSelector('ol.track li.end'); await t.click(nia, 'Completed'); assert.equal(await nia.page.locator('ol.track li.end').count(), 0, 'a declined introduction is not listed as completed'); await t.click(nia, 'Declined or expired'); await nia.page.waitForSelector('ol.track li.end');
+await nia.page.reload(); await t.tab(nia, 'Introduction'); await t.click(nia, 'Declined or expired'); await nia.page.waitForSelector('ol.track li.end'); assert.equal(await nia.page.locator('.segmented button:has-text("Completed")').count(), 0, 'a declined introduction is not listed as completed: with none completed, that group is not offered');
 assert.deepEqual(await stage(nia, 'end'), ['Carl Ito: Declined']); assert.equal(await nia.page.locator('ol.track li.done:has-text("Introduction completed")').count(), 0);
 assert.equal(await nia.page.locator('ol.track li.done:has-text("Tess Ward")').count(), 0, 'the recipient never agreed'); await t.shot(nia, 'progress-declined');
 await t.stop(); t.done('E2E engage');
