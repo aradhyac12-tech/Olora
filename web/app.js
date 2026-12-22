@@ -707,6 +707,9 @@
     var confirmed = known.length, open = !state.orbMin, mode = state.orbMode || 'all';
     var modes = [['all', 'All connections'], ['new', 'Recently connected'], ['history', 'Connection timeline']];
     var note = { all: 'Everyone you have a confirmed connection with.', new: 'People you confirmed in the last 30 days.', history: 'Your confirmed connections, oldest first.' }[mode];
+    var orbModes = confirmed ? '<div class="orb3d-moods" role="group" aria-label="How to look at your network">' + modes.map(function (m) { return '<button type="button" class="orb3d-pill' + (mode === m[0] ? ' on' : '') + '" data-do="orbMode" data-k="' + m[0] + '" aria-pressed="' + (mode === m[0]) + '">' + m[1] + '</button>'; }).join('') + '</div>' : '';
+    // The approved orb (orb3d.js) stands on its own at the top, as in its preview; the written list stays under it.
+    if (window.Olora.orb3d) var orb3 = state.conns ? window.Olora.myOrb(state.conns, mode, orbModes) + (window.Olora.orbList ? window.Olora.orbList(state.conns, mode) : '') : '<p class="meta">Loading your connections…</p>';
     var orb = window.Olora.myOrb ? '<details class="fold orbfold" id="orbFold"' + (open ? ' open' : '') + '><summary>Your network</summary>' + (!open ? '' : '<div class="card inner">' +
       '<p class="meta" id="orbText">' + (state.conns ? (confirmed ? 'You have ' + confirmed + ' confirmed connection' + (confirmed > 1 ? 's' : '') + '. ' + note : 'You have no confirmed connections yet.') : 'Loading your connections…') + '</p>' +
       (confirmed ? '<div class="seg orbmodes" role="group" aria-label="How to look at your network">' + modes.map(function (m) { return '<button type="button" class="chip' + (mode === m[0] ? ' on' : '') + '" data-do="orbMode" data-k="' + m[0] + '" aria-pressed="' + (mode === m[0]) + '">' + m[1] + '</button>'; }).join('') + '</div>' : '') +
@@ -714,7 +717,7 @@
     var body = group('Received', incoming, '') + group('Your connections', known, '') + group('Sent', sent, '') +
       (ended.length ? '<details class="fold"><summary>Past connections (' + ended.length + ')</summary><div class="card people">' + ended.map(connCard).join('') + '</div></details>' : '');
     var empty = '<div class="card empty-state"><h2>Your network starts with people you know.</h2><p class="sub">A connection exists only when both of you confirm it.</p><div class="actions"><button type="button" data-do="tab" data-k="search">Find someone</button></div></div>';
-    return pageHead('Connections', 'People you know. Both of you confirm.') + connNav('connections') + orb + (confirmed && window.Olora.networkInsights ? window.Olora.networkInsights() : '') + (confirmed && window.Olora.exploreNetwork ? window.Olora.exploreNetwork() : '') +
+    return pageHead('Connections', 'People you know. Both of you confirm.') + connNav('connections') + (window.Olora.orb3d ? orb3 : orb) + (confirmed && window.Olora.networkInsights ? window.Olora.networkInsights() : '') + (confirmed && window.Olora.exploreNetwork ? window.Olora.exploreNetwork() : '') +
       panel('conns', 'Connections', body, '', false).replace(/^$/, '') + (state.conns && !all.length ? empty : '') + (all.length ? moreRow() : '');
   }
 

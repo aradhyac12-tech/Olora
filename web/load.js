@@ -9,7 +9,7 @@
 //  phone-lib.js is not listed: contacts.js loads it when phone numbers are first read.
 (function () {
   if (window.__oloraLoader) return; // never start twice
-  var ORDER = ['config.js', 'build.js', 'app.js', 'signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'tree.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'gestures.js'];
+  var ORDER = ['config.js', 'build.js', 'app.js', 'signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'tree.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'gestures.js'];
   var TIMEOUT = 20000; // a stalled download counts as a failure instead of waiting for ever
   var status = {}, pre = {}, url = {}, tries = 0, next = 0, running = false, fired = false, failure = null, current = null, execError = null, errBox = null, started = false;
   ORDER.forEach(function (s) { status[s] = 'pending'; });

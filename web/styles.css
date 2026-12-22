@@ -873,3 +873,17 @@ button.orb-pause{display:none} /* the orb no longer moves by itself, so there is
 .tree-ph.none{display:inline-block;border:1px solid #2b3350}
 @media (prefers-reduced-motion:no-preference){.tr-n,.tr-b{transition:opacity .12s linear}}
 @media (min-width:720px){.tree-svg{max-height:560px}}
+
+/* the approved connection orb (orb3d.js) */
+.orb3d-wrap{display:flex;flex-direction:column;align-items:center}
+canvas.orb3d{display:block;width:100%;height:min(92vw,420px);touch-action:none;cursor:grab;background:radial-gradient(120% 80% at 50% 45%,#14142c 0,#08080f 65%);border-radius:var(--r-l,18px)}
+.orb3d-sub{margin:0 0 var(--s2);text-align:center;min-height:21px}
+/* Dec 22: the connection orb drawn as in its approved preview */
+.orb3d-wrap{background:radial-gradient(120% 80% at 50% 42%,#12122a 0,#07070d 60%);color:#eef0ff;border-radius:var(--r-l,18px);padding:16px 12px 18px;margin:0 0 var(--s3);overflow:hidden}
+.orb3d-title{font:600 20px Inter,system-ui,sans-serif;letter-spacing:-.01em;margin:4px 0 0;color:#eef0ff;text-align:center}
+.orb3d-wrap .orb3d-sub{margin:2px 0 0;color:#9aa0c4;font-size:14px;text-align:center;min-height:21px}
+.orb3d-wrap canvas.orb3d{background:none;border-radius:0;height:clamp(340px,calc(100svh - 360px),620px)}
+.orb3d-moods,.orb3d-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+.orb3d-pill{border:1px solid rgba(157,176,255,.2);background:rgba(255,255,255,.03);color:#9aa0c4;font:500 14px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:999px;cursor:pointer}
+.orb3d-pill.on,.orb3d-pill[aria-pressed=true]{color:#eef0ff;border-color:rgba(157,176,255,.55);background:rgba(157,176,255,.12)}
+.orb3d-pill:focus-visible{outline:2px solid #9db0ff;outline-offset:2px}
