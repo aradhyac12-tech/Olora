@@ -2,7 +2,7 @@
 // moderation and appeals → communities → analytics, on phone and desktop sizes, plus keyboard use.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-async function adm(p, label) { const pg = p.page; const home = pg.locator('button[data-do=staffSection][data-k=home]'); if (await home.count()) await home.first().click(); else if (await pg.locator('.admin-entry button').count()) await pg.click('.admin-entry button'); const PARENT = { Appeals: 'Reports and appeals', 'Identity checks': 'Verification', Affiliations: 'Verification', Institutions: 'Universities' }; await pg.click(`.card.list button[data-do=staffSection]:has-text("${PARENT[label] || label}")`); if (PARENT[label]) { const chip = pg.locator(`nav.chips button[data-do=staffSection]:has-text("${label}")`); if (!(await chip.getAttribute('aria-pressed') === 'true')) await chip.click(); } }
+async function adm(p, label) { const pg = p.page; const home = pg.locator('button[data-do=staffSection][data-k=home]'); if (await home.count()) await home.first().click(); else { if (!(await pg.locator('.admin-entry button').count())) { await pg.reload(); await t.tab(p, 'Profile'); } await pg.click('.admin-entry button'); } const PARENT = { Appeals: 'Reports and appeals', Institutions: 'Universities' }; await pg.click(`.card.list button[data-do=staffSection]:has-text("${PARENT[label] || label}")`); if (PARENT[label]) { const chip = pg.locator(`nav.chips button[data-do=staffSection]:has-text("${label}")`); if (!(await chip.getAttribute('aria-pressed') === 'true')) await chip.click(); } }
 import * as t from './support.mjs';
 const grant = (email, role) => execFileSync('node', ['scripts/grant-role.mjs', 'grant', email, role], { stdio: 'pipe', env: process.env });
 const step = (s) => console.log('  -', s);
@@ -67,13 +67,13 @@ const late = await t.person('late'); await late.page.goto(personal); await t.see
 step('staff: identity check');
 await t.register(admin, 'Asha Admin', 'asha.admin'); grant(admin.email, 'admin');
 await t.register(second, 'Sana Second', 'sana.second'); grant(second.email, 'admin');
-await t.chip(priya, 'Identity'); await t.click(priya, 'Request an identity check'); await t.see(priya, 'Waiting for a reviewer');
+await t.trust(priya); await t.click(priya, 'Request an identity check'); await t.see(priya, 'Waiting for a reviewer');
 await adm(admin, 'Identity checks'); await t.click(admin, 'Take this check'); await t.click(admin, 'Record result'); await admin.page.waitForSelector('#ir-m');
 for (const k of ['document_viewed_live', 'person_matches_document', 'name_matches_profile', 'dob_matches_document', 'age_at_least_18']) await admin.page.check(`#ir-${k}`);
 await admin.page.fill('#ir-b', '1990-01-01');
 await admin.page.fill('#ir-n', 'Priya Nair'); await t.click(admin, 'Save'); await admin.page.waitForSelector('.pill:has-text("Verified")'); await t.shot(admin, '10-identity-review');
-await t.chip(priya, 'Overview'); await t.chip(priya, 'Identity'); await priya.page.reload(); await t.trust(priya, 'Identity'); await priya.page.waitForSelector('.pill.ok:has-text("Checked")');
-await t.chip(priya, 'Privacy'); await t.toggle(priya, 'showIdentityCheck', true);
+await priya.page.reload(); await t.trust(priya); await priya.page.waitForSelector('.pill.ok:has-text("Checked")');
+await t.tab(priya, 'Profile'); await priya.page.click('button.rowlink:has-text("Privacy")'); await t.toggle(priya, 'showIdentityCheck', true);
 
 step('profile authenticity shows only consented evidence');
 await t.lookup(arjun, 'priya.n'); await t.see(arjun, 'What is known'); const card = await arjun.page.textContent('.profile-card');

@@ -60,11 +60,11 @@ await page.fill('#pn', 'Ana Access'); await page.click('#profForm button[type=su
 assert.equal(await page.getAttribute('#toast', 'role'), 'status'); assert.equal(await page.getAttribute('#toast', 'aria-live'), 'polite');
 
 // the Orb: the canvas is labelled and never the only way in; the list has the same people, each with a real button
-await t.tab(ana, 'Connections'); await page.waitForSelector('.orb-canvas');
-const lab = await page.getAttribute('.orb-canvas', 'aria-label'); assert.match(lab, /Bo Access/); assert.match(lab, /arrow keys/);
+await t.tab(ana, 'Connections'); await page.waitForSelector('canvas.orb3d');
+assert.match(await page.getAttribute('canvas.orb3d', 'aria-label'), /^1 person you are connected to/);
 assert.equal(await page.locator('#orbList').count(), 1, 'the list alternative exists'); assert.equal(await page.locator('#orbList .orb-item button').count(), 1);
-const roleAttr = await page.getAttribute('.orb-canvas', 'role'); assert.ok(roleAttr, 'the canvas has a role');
-await page.focus('.orb-canvas'); await page.keyboard.press('ArrowRight'); await page.waitForFunction(() => /Bo Access/.test(document.querySelector('.orb-foot')?.innerText || ''));
+assert.equal(await page.getAttribute('canvas.orb3d', 'role'), 'img', 'the picture is announced as one');
+await page.focus('#orbList summary'); await page.keyboard.press('Enter'); await page.waitForSelector('#orbList[open] .orb-item:has-text("Bo Access")'); await page.focus('#orbList .orb-item button'); await page.keyboard.press('Enter'); await page.waitForSelector('button[data-do=connMore][aria-expanded=true]'); // everything the picture offers, by keyboard
 
 // 200% text: no horizontal scroll and nothing clipped on the main screens
 await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });

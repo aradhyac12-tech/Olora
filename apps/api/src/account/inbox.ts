@@ -1,6 +1,7 @@
 // In-app notifications, read from the same rows the introduction service writes inside each state change.
 // An item carries only what happened and which request it was: no names and no message text. Opening it goes through the
 // introduction API, which applies its own visibility rules.
+import { NOT_CUT } from '../introductions/service.ts';
 import { noopLogger, errFields, type Logger } from '../introductions/logger.ts';
 import { asDate, asStr, fail, isUuid, ok, TRUSTED_TYPES, type Out, type SocialPool } from '../social/db.ts';
 
@@ -9,7 +10,7 @@ export interface Inbox {
   items: InboxItem[];
   unread: number;
   /** Things waiting for THIS person's answer right now. */
-  waiting: { introductions: number; connections: number };
+  waiting: { introductions: number; /** Which ones, so the app can leave out those this person chose to ignore. */ introductionIds: string[]; connections: number };
 }
 export const INBOX_DAYS = 90;
 /** Requests that need this person's answer. They cannot be hidden: hiding them would stop the introduction process. */
@@ -36,8 +37,8 @@ export class InboxService {
         this.pool.query(`SELECT n.id::text AS id, n.event_type, n.request_id, n.created_at, n.read_at ${visible} ORDER BY n.id DESC LIMIT ${SHOWN}`, [userId]),
         this.pool.query(`SELECT count(*)::int AS n ${visible} AND n.read_at IS NULL`, [userId]),
         this.pool.query(`SELECT
-            (SELECT count(*)::int FROM introduction_requests WHERE expires_at > now()
-               AND ((connector_id = $1 AND status = 'pending_connector') OR (target_id = $1 AND status = 'pending_target'))) AS introductions,
+            ARRAY(SELECT r.id::text FROM introduction_requests r WHERE ${NOT_CUT('$1')} AND expires_at > now()
+               AND ((connector_id = $1 AND status = 'pending_connector') OR (target_id = $1 AND status = 'pending_target')) ORDER BY r.created_at LIMIT 100) AS introductions,
             (SELECT count(*)::int FROM relationships r JOIN relationship_confirmations mc ON mc.relationship_id = r.id AND mc.confirming_user_id = $1::uuid
               WHERE r.direction = 'mutual' AND r.relationship_type = ANY($2::text[]) AND r.revoked_at IS NULL AND r.verification_status <> 'confirmed'
                 AND mc.confirmation_status = 'pending' AND (r.confirm_by IS NULL OR r.confirm_by > now())) AS connections`, [userId, [...TRUSTED_TYPES]]),
@@ -45,7 +46,7 @@ export class InboxService {
       return ok({
         items: list.rows.map((x) => ({ id: asStr(x.id), event: asStr(x.event_type), requestId: asStr(x.request_id), createdAt: asDate(x.created_at)!.toISOString(), read: x.read_at !== null })),
         unread: Number(unread.rows[0]?.n ?? 0),
-        waiting: { introductions: Number(waiting.rows[0]?.introductions ?? 0), connections: Number(waiting.rows[0]?.connections ?? 0) },
+        waiting: { introductions: ((waiting.rows[0]?.introductions as string[] | undefined) ?? []).length, introductionIds: (waiting.rows[0]?.introductions as string[] | undefined) ?? [], connections: Number(waiting.rows[0]?.connections ?? 0) },
       });
     } catch (e) { this.log.error('inbox.get.error', errFields(e)); return fail('INTERNAL'); }
   }

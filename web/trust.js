@@ -141,7 +141,7 @@
   // ------------------------------------------------------------------ privacy
   var PRIVACY = [
     ['discoverable', 'Appear in search and suggestions', 'On by default. People can find you by name or username, see you as a suggestion through shared connections, ask to connect, and search for a route to you. Turn it off to make your profile private.', '/v1/privacy'],
-    ['acceptsIntroductions', 'Allow introductions through me', 'On by default. Each connection can still say no for itself. Turn this off to pause every introduction through you.'],
+    ['acceptsIntroductions', 'Allow introductions through me', 'On by default. Each connection can still say no for itself. Turn this off to pause every introduction through you.', '/v1/privacy'],
     ['allowOffnetRequests', 'Let connections ask me to invite someone', 'For people who are not on Olora yet. You can always decline or ignore.'],
     ['showContactVerified', 'Show that my email is confirmed', 'Never the address itself.'],
     ['showIdentityCheck', 'Show my identity check', 'Only the fact and date of a current check.'],

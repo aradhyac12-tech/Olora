@@ -453,7 +453,7 @@
     var list = O.res('outcomes', '/v1/outcomes', 'outcomes'); if (!list) return '';
     var mine = list.filter(function (o) { return o.introductionId === i.id; })[0];
     return '<fieldset class="ask"><legend>Did this introduction connect the right people?</legend><div class="chips">' + Object.keys(OUTCOMES).map(function (k) {
-      return '<button type="button" class="chip' + (mine && mine.outcome === k ? ' on' : '') + '" aria-pressed="' + (mine && mine.outcome === k) + '" data-do="outcome" data-id="' + esc(i.id) + '" data-k="' + k + '">' + OUTCOMES[k] + '</button>';
+      return '<button type="button" class="chip' + (mine && mine.outcome === k ? ' on' : '') + '" aria-pressed="' + !!(mine && mine.outcome === k) + '" data-do="outcome" data-id="' + esc(i.id) + '" data-k="' + k + '">' + OUTCOMES[k] + '</button>';
     }).join('') + '</div></fieldset>';
   });
   O.DO.outcome = function (el) { var id = el.getAttribute('data-id'); O.act(function () { return call('PUT', '/v1/introductions/' + id + '/outcome', { outcome: el.getAttribute('data-k') }); }, 'Thank you', ['outcomes'], 'outcome:' + id); };

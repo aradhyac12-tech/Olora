@@ -191,7 +191,7 @@
   O.FORMS.idDecisionForm = function (f) {
     var id = f.getAttribute('data-id'), d = f.getAttribute('data-decision') || val('ir-d') || 'approve', body = { decision: d };
     if (d === 'approve') { body.method = val('ir-m'); body.checks = Object.keys(CHECKS).filter(function (k) { return checked('ir-' + k); }); body.expectedName = val('ir-n').trim(); body.dateOfBirth = val('ir-b'); if (val('ir-e').trim()) body.evidenceReference = val('ir-e').trim();
-      if (body.checks.length !== 3) { O.toast('Confirm all three checks, or choose another result.'); return; } }
+      if (body.checks.length !== Object.keys(CHECKS).length) { O.toast('Confirm every check, or choose another result.'); return; } }
     else body.reasonCode = val('ir-r');
     send('POST', '/v1/review/identity/' + id + '/decision', body, 'idd:' + id, 'Saved', ['idq', 'appeals'], function () { state.data.idPick = null; });
   };

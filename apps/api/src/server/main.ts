@@ -81,6 +81,9 @@ void (async () => {
 const upkeep = () => { void social.trust?.finding?.maintain().catch((e) => logger.error('finding.upkeep.failed', errFields(e))); };
 setTimeout(upkeep, 20_000).unref(); setInterval(upkeep, 5 * 60_000).unref(); // contact tokens and expired places: off the request path
 const sweep = setInterval(() => { void connections.expireOverduePending(); }, 10 * 60_000); sweep.unref();
+// Introductions nobody answered in time are closed and the asker is told. Also soon after start: a free server sleeps, and the timers with it.
+const closeDue = async (): Promise<void> => { for (let n = 0; n < 20; n++) if (await service.expireDue(100) < 100) break; };
+setTimeout(() => { void closeDue(); }, 25_000).unref(); setInterval(() => { void closeDue(); }, 10 * 60_000).unref();
 // Retention (docs/data-retention.md): once shortly after boot, then hourly. Idempotent, so several instances may run it.
 const retention = () => { void runRetention(pool).catch((e) => logger.error('retention.failed', errFields(e))); };
 setTimeout(retention, 30_000).unref(); setInterval(retention, 60 * 60_000).unref();
