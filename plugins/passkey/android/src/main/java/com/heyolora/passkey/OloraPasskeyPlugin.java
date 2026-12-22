@@ -121,7 +121,7 @@ public class OloraPasskeyPlugin extends Plugin {
     /** Android refuses when the website does not name this app's signing key in assetlinks.json. */
     private static String domain(String message) {
         String m = message == null ? "" : message.toLowerCase();
-        return m.contains("rp id") || m.contains("assetlinks") || m.contains("asset links") || m.contains("securityerror") || m.contains("not associated") ? "DOMAIN" : "FAILED";
+        return m.contains("rp id") || m.contains("cannot be validated") || m.contains("assetlinks") || m.contains("asset links") || m.contains("securityerror") || m.contains("not associated") ? "DOMAIN" : "FAILED";
     }
 
     private static void answer(PluginCall call, String json) {

@@ -51,9 +51,9 @@ assert.equal(await page.inputValue('#kpw'), '', 'the password is cleared after u
 await page.fill('#kpw', t.PASSWORD); await page.click('#passkeyForm button[type=submit]'); await t.see(mia, 'already has a passkey');
 await look('5-security-key');
 await signOut(); await page.waitForSelector('button.pk-in'); await page.click('button.pk-in'); await page.waitForSelector('.tabs');
-// closing the phone's sheet is not an error
+// closing the phone's sheet is not an error, but it is never silent: the page says nothing was used and how to add one
 await signOut(); await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
-await page.click('button.pk-in'); await page.waitForSelector('button.pk-in:not([disabled])'); assert.equal(await page.locator('.tabs').count(), 0); assert.equal(await page.locator('text=did not work').count(), 0);
+await page.click('button.pk-in'); await t.see(mia, 'No passkey was used'); await page.waitForSelector('button.pk-in:not([disabled])'); assert.equal(await page.locator('.tabs').count(), 0); assert.equal(await page.locator('text=did not work').count(), 0);
 await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: true });
 
 // ---- forgotten password

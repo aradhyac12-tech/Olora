@@ -46,6 +46,7 @@
     else { out.response.authenticatorData = text(r.authenticatorData); out.response.signature = text(r.signature); if (r.userHandle) out.response.userHandle = text(r.userHandle); }
     return out;
   }
+  var ADD_FIRST = 'To add one, sign in another way, then open Profile → Settings → Account & Security.';
   /** kind 'create' or 'get'. Rejects with { quiet: true } when the person simply closed the sheet. */
   function device(kind, opts) {
     var own = plugin();
@@ -56,11 +57,15 @@
     return p.catch(function (e) {
       // Android's plugin sends a text code; a browser's DOMException has a number there and says what happened in its name.
       var why = (e && (typeof e.code === 'string' ? e.code : e.name)) || '';
+      // Android words a missing link between app and website in several ways, and older apps pass them on as a plain failure.
+      if (own && why === 'FAILED' && /cannot be validated|rp ?id|asset ?links|securityerror/i.test(String(e.message))) why = 'DOMAIN';
+      // A browser gives one and the same answer for "closed" and "there is no passkey here". When signing in, silence would look broken.
+      if (kind === 'get' && why === 'NotAllowedError') throw { say: 'No passkey was used. ' + ADD_FIRST };
       if (why === 'CANCELLED' || why === 'NotAllowedError' || why === 'AbortError') throw { quiet: true };
       if (why === 'EXISTS' || why === 'InvalidStateError') throw { say: 'This device already has a passkey for your account.' };
       if (why === 'UNSUPPORTED') throw { say: 'This phone has no passkey provider set up. Turn on a passkey service (such as Google Password Manager) in your phone’s settings, and update Google Play services.' };
-      if (why === 'DOMAIN') throw { say: 'Android would not link this app to the passkey website. The app’s signing key has to be published for the site; see the setup notes.' };
-      if (why === 'NONE') throw { say: 'No passkey for Olora was found on this device.' };
+      if (why === 'DOMAIN') throw { say: 'Android has not linked this app to Olora’s website yet. Check your connection, close the app fully and try again.' };
+      if (why === 'NONE') throw { say: 'There is no passkey for Olora on this phone yet. ' + ADD_FIRST };
       throw { say: 'The passkey could not be used on this device.' };
     });
   }
