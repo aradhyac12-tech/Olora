@@ -221,7 +221,7 @@
     return '<article class="card profile-card">' + head + actions + button('Back', 'notPerson', {}, 'link') + button('Report impersonation', 'go', { to: 'report', arg: f.username }, 'link') + '</article>';
   }
   function openProfile(username, fromList) {
-    state.tab = state.introNew ? 'introductions' : 'search'; state.sub = null; state.search = null; state.compose = null; state.found = null; // started from Introduction: stay there
+    state.tab = 'search'; state.sub = null; state.search = null; state.compose = null; state.found = null;
     O.run(function () {
       return call('POST', '/v1/discovery/profile', { username: username }).then(function (j) { state.found = j.profile; state.found.confirmed = true; /* no separate "is this them" step: the card shows the username and details, and the duplicate-name notice still shows */ }, function (e) {
         state.found = e && (e.code === 'NOT_FOUND' || e.code === 'INVALID_INPUT') ? { error: 'No one with that username can be found. They may not exist, or may have chosen not to be findable.', none: true } : { error: O.explain(e), retryId: username, retryList: !!fromList };
@@ -453,7 +453,7 @@
     var list = O.res('outcomes', '/v1/outcomes', 'outcomes'); if (!list) return '';
     var mine = list.filter(function (o) { return o.introductionId === i.id; })[0];
     return '<fieldset class="ask"><legend>Did this introduction connect the right people?</legend><div class="chips">' + Object.keys(OUTCOMES).map(function (k) {
-      return '<button type="button" class="chip' + (mine && mine.outcome === k ? ' on' : '') + '" aria-pressed="' + (mine && mine.outcome === k) + '" data-do="outcome" data-id="' + esc(i.id) + '" data-k="' + k + '">' + OUTCOMES[k] + '</button>';
+      return '<button type="button" class="chip' + (mine && mine.outcome === k ? ' on' : '') + '" aria-pressed="' + !!(mine && mine.outcome === k) + '" data-do="outcome" data-id="' + esc(i.id) + '" data-k="' + k + '">' + OUTCOMES[k] + '</button>';
     }).join('') + '</div></fieldset>';
   });
   O.DO.outcome = function (el) { var id = el.getAttribute('data-id'); O.act(function () { return call('PUT', '/v1/introductions/' + id + '/outcome', { outcome: el.getAttribute('data-k') }); }, 'Thank you', ['outcomes'], 'outcome:' + id); };

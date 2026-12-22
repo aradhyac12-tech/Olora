@@ -12,6 +12,7 @@ import { SearchService, pgSearchDeps } from '../../src/search/service.ts';
 import { UsernameService } from '../../src/social/username.ts';
 import { StrengthService } from '../../src/strength/service.ts';
 import { TreeService } from '../../src/strength/tree.ts';
+import { IntroPeopleService } from '../../src/introductions/people.ts';
 import { InstagramService } from '../../src/social/instagram.ts';
 import { ConnectionService } from '../../src/social/connections.ts';
 import { ProfileService } from '../../src/social/profile.ts';
@@ -47,7 +48,7 @@ const auth = new AuthService(pool), accountSecurity = new AccountSecurityService
 // "localhost" is the one host browsers allow passkeys on without https.
 const security = { security: accountSecurity, passkeys: new PasskeyService(accountSecurity, auth, { rpId: 'localhost', origins: [`http://localhost:${port}`] }) };
 const strengthSvc = new StrengthService(pool);
-const app = buildApp({ service: intro, auth, search, security, social: { policy: new PolicyService(pool), inbox: new InboxService(pool), strength: strengthSvc, tree: new TreeService(pool, strengthSvc), usernames: new UsernameService(pool), instagram: new InstagramService(pool, { provider: null }), connections,
+const app = buildApp({ service: intro, auth, search, security, social: { policy: new PolicyService(pool), inbox: new InboxService(pool), strength: strengthSvc, tree: new TreeService(pool, strengthSvc), introPeople: new IntroPeopleService(pool, strengthSvc), usernames: new UsernameService(pool), instagram: new InstagramService(pool, { provider: null }), connections,
   profile: new ProfileService(pool), safety, account: new AccountService(pool), intro, search, limits, trust, limiter },
   authRateLimit: { max: 10_000, timeWindow: '1 minute' }, searchRateLimit: { max: 10_000, timeWindow: '1 minute' }, corsOrigins: [`http://localhost:${port}`, ...(process.env.E2E_EXTRA_ORIGINS ?? '').split(',').filter(Boolean)], sessionCookie: parseCookieMode(process.env.SESSION_COOKIE) ?? 'off' });
 await app.ready();

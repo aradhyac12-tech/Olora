@@ -1,11 +1,11 @@
-// Browser e2e: the Introductions "find a person" bar. A brand-new member is findable with no setup; typing finds them live without losing focus; clear works; the rows are honest; nothing is invented.
+// Browser e2e: the "find a person" bar under Connections. A brand-new member is findable with no setup; typing finds them live without losing focus; clear works; the rows are honest; nothing is invented.
 import assert from 'node:assert/strict';
 import * as t from './support.mjs';
 
 await t.start();
 const ana = await t.person('fbana'), bea = await t.person('fbbea');
 await t.register(ana, 'Ana Finder', 'ana.finder'); await t.register(bea, 'Bea Searchable', 'bea.searchable'); // Bea changes no setting after signing up
-await t.tab(ana, 'Introduction'); await ana.page.click('button:has-text("Start an introduction")'); await ana.page.waitForSelector('#findForm.pro');
+await t.tab(ana, 'Discover'); await ana.page.waitForSelector('#findForm.pro');
 assert.equal(await ana.page.locator('.fchips .chip').count(), 5, 'five ways to search, as chips'); assert.equal(await ana.page.locator('.fclear').count(), 0, 'no clear button on an empty field');
 // typing finds her live, and the field keeps focus
 await ana.page.click('#un'); await ana.page.keyboard.type('Bea Search', { delay: 40 });

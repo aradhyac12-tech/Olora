@@ -34,6 +34,8 @@ export interface ServiceOptions {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const KEY = /^[A-Za-z0-9._:-]{8,128}$/;
 const COLS = `id, requester_id, connector_id, target_id, status, message, version, created_at, expires_at, connector_accepted_at, decided_at, purpose`;
+/** Once a block stands between the person being asked and anyone else in the request, the request leaves their screen. The asker keeps seeing their own request as unanswered: a change would reveal the block. */
+export const NOT_CUT = (viewer: string): string => `(r.requester_id = ${viewer}::uuid OR NOT (wcim_users_blocked(${viewer}::uuid, r.requester_id) OR wcim_users_blocked(${viewer}::uuid, r.connector_id) OR wcim_users_blocked(${viewer}::uuid, r.target_id)))`;
 const ACTIONS: readonly IntroAction[] = ['connector_accept', 'connector_decline', 'target_accept', 'target_decline', 'requester_cancel'];
 
 type Row = Record<string, unknown>;
@@ -85,7 +87,10 @@ export class IntroductionService {
         await lockIntroductionPath(c, requesterId, connectorId, targetId);
         if (this.afterPathLocked) await this.afterPathLocked('create');
         if (!(await this.eligibleOn(c, requesterId, connectorId, targetId, this.clock()))) { this.log.info('intro.create.rejected', { code: 'NOT_ELIGIBLE', requesterId }); return fail<IntroRecord>('NOT_ELIGIBLE'); }
-        const open = await c.query(`SELECT count(*)::int AS n FROM introduction_requests WHERE requester_id=$1 AND status IN ('pending_connector','pending_target')`, [requesterId]);
+        // A request whose time is up is closed here too: a server that was asleep may not have swept yet, and an old unanswered request must not stand in the way of a new one.
+        const due = await c.query(`SELECT ${COLS} FROM introduction_requests WHERE requester_id=$1 AND connector_id=$2 AND target_id=$3 AND status IN ('pending_connector','pending_target') AND expires_at <= $4 FOR UPDATE SKIP LOCKED`, [requesterId, connectorId, targetId, this.clock()]);
+        for (const r of due.rows) await this.apply(c, r, 'expire', null, null, 'expired', this.clock(), [{ recipientId: requesterId, event: 'introduction_expired' }]);
+        const open = await c.query(`SELECT count(*)::int AS n FROM introduction_requests WHERE requester_id=$1 AND status IN ('pending_connector','pending_target') AND expires_at > $2`, [requesterId, this.clock()]);
         if (Number(open.rows[0]!.n) >= this.maxOpen) { this.log.warn('intro.create.rejected', { code: 'TOO_MANY_OPEN', requesterId }); return fail<IntroRecord>('TOO_MANY_OPEN'); }
         const dup = await c.query(`SELECT 1 FROM introduction_requests WHERE requester_id=$1 AND connector_id=$2 AND target_id=$3 AND status IN ('pending_connector','pending_target')`, [requesterId, connectorId, targetId]);
         if (dup.rows.length > 0) return fail<IntroRecord>('DUPLICATE_OPEN');
@@ -207,12 +212,15 @@ export class IntroductionService {
     } catch (e) { this.log.error('intro.purge.failed', errFields(e)); return 0; }
   }
 
+  /** Past its time but not swept yet: shown as what it is. */
+  private asOfNow(r: IntroRecord): IntroRecord { return isOpen(r.status) && r.expiresAt.getTime() <= this.clock().getTime() ? { ...r, status: 'expired' } : r; }
+
   async get(actorId: string, requestId: string): Promise<Result<IntroRecord>> {
     if (!UUID.test(requestId ?? '') || !UUID.test(actorId ?? '')) return fail('NOT_FOUND');
     try {
-      const { rows } = await this.pool.query(`SELECT ${COLS} FROM introduction_requests WHERE id=$1`, [requestId]);
+      const { rows } = await this.pool.query(`SELECT ${COLS} FROM introduction_requests r WHERE id=$1 AND ${NOT_CUT('$2')}`, [requestId, actorId]);
       if (rows.length === 0 || !canSee(parties(rows[0]!), actorId)) return fail('NOT_FOUND');
-      return { ok: true, value: record(rows[0]!), replayed: false };
+      return { ok: true, value: this.asOfNow(record(rows[0]!)), replayed: false };
     } catch { return fail('INTERNAL'); }
   }
 
@@ -227,9 +235,9 @@ export class IntroductionService {
           rq.display_name AS requester_name, cn.display_name AS connector_name, tg.display_name AS target_name
         FROM introduction_requests r
         JOIN users rq ON rq.id = r.requester_id JOIN users cn ON cn.id = r.connector_id JOIN users tg ON tg.id = r.target_id
-        WHERE r.requester_id = $1 OR r.connector_id = $1 OR (r.target_id = $1 AND r.connector_accepted_at IS NOT NULL)
+        WHERE (r.requester_id = $1 OR r.connector_id = $1 OR (r.target_id = $1 AND r.connector_accepted_at IS NOT NULL)) AND ${NOT_CUT('$1')}
         ORDER BY r.created_at DESC, r.id DESC LIMIT $2`, [actorId, limit]);
-      return { ok: true, replayed: false, value: rows.map((r) => ({ ...record(r), requesterName: s(r.requester_name), connectorName: s(r.connector_name), targetName: s(r.target_name) })) };
+      return { ok: true, replayed: false, value: rows.map((r) => ({ ...this.asOfNow(record(r)), requesterName: s(r.requester_name), connectorName: s(r.connector_name), targetName: s(r.target_name) })) };
     } catch (e) { this.log.error('intro.list.failed', { actorId, ...errFields(e) }); return fail('INTERNAL'); }
   }
 }

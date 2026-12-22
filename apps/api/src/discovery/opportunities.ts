@@ -3,6 +3,7 @@
 import { BaseService, iso, metric, optStr, validIds } from '../trust/common.ts';
 import { eligibleTarget, canConnectThrough } from './eligibility.ts';
 import { asStr, fail, ok, type Out } from '../social/db.ts';
+import { NOT_CUT } from '../introductions/service.ts';
 import { expandedTerms, hasAny, likeEscape, normText, words } from './terms.ts';
 
 export const NEEDS = { career: ['career', 'job', 'jobs', 'hiring', 'recruit', 'recruiter', 'recruiting', 'recruitment'], education: ['education', 'study', 'university', 'teacher', 'research', 'researcher'],
@@ -253,7 +254,7 @@ export class OpportunityService extends BaseService {
       const [newConnections, introductionsCompleted, introductionsWaiting, invitationsAccepted, communitiesJoined, now] = await Promise.all([
         n(`SELECT count(*)::int AS n FROM wcim_trusted_relationships WHERE (source_user_id = $1 OR target_user_id = $1) AND confirmed_at > now() - interval '7 days'`),
         n(`SELECT count(*)::int AS n FROM introduction_requests WHERE status = 'accepted' AND decided_at > now() - interval '7 days' AND (requester_id = $1 OR connector_id = $1 OR target_id = $1)`),
-        n(`SELECT count(*)::int AS n FROM introduction_requests WHERE expires_at > now() AND ((connector_id = $1 AND status = 'pending_connector') OR (target_id = $1 AND status = 'pending_target'))`),
+        n(`SELECT count(*)::int AS n FROM introduction_requests r WHERE ${NOT_CUT('$1')} AND expires_at > now() AND ((connector_id = $1 AND status = 'pending_connector') OR (target_id = $1 AND status = 'pending_target'))`),
         n(`SELECT count(*)::int AS n FROM invite_redemptions v JOIN invite_links l ON l.id = v.invite_id WHERE l.owner_id = $1 AND v.outcome = 'accepted' AND v.created_at > now() - interval '7 days'`),
         n(`SELECT count(*)::int AS n FROM community_members WHERE user_id = $1 AND status = 'active' AND joined_at > now() - interval '7 days'`),
         this.pool.query('SELECT now() AS t'),

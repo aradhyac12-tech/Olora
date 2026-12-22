@@ -50,13 +50,14 @@ await rahul.page.check('#ivKnow'); await rahul.page.check('#ivFind'); await rahu
 await rahul.page.click('#inviteForm button[type=submit]'); await t.see(rahul, 'A connection request was sent'); await t.click(rahul, 'Continue');
 await t.confirmEmail(rahul); await t.trust(rahul, 'Privacy'); await t.toggle(rahul, 'acceptsIntroductions', true);
 
+const openRow = async (p) => { await p.page.waitForSelector('.ask-row'); if (!(await p.page.locator('.ask-row[open]').count())) await p.page.locator('.ask-row summary').first().click(); };
 step('connection confirmed, introduction runs to an outcome');
 await t.tab(priya, 'Connections'); await priya.page.click('button[data-do=confirm]'); await priya.page.waitForFunction(() => document.querySelectorAll('.pill.ok').length >= 2);
 await t.tab(arjun, 'Introduction'); await arjun.page.waitForSelector('button:has-text("Continue introduction")'); await t.click(arjun, 'Continue introduction'); await t.see(arjun, 'Introduction started');
-await t.tab(priya, 'Introduction'); await priya.page.click('button[data-act=connector_accept]'); await t.see(priya, 'Passed on');
-await t.tab(rahul, 'Introduction'); await rahul.page.click('button[data-act=target_accept]'); await rahul.page.waitForSelector('button[data-do=outcome]');
+await t.tab(priya, 'Introduction'); await priya.page.click('button[data-act=connector_accept]'); await t.see(priya, 'Waiting for Rahul');
+await t.tab(rahul, 'Introduction'); await rahul.page.click('button[data-act=target_accept]'); await rahul.page.waitForSelector('.ask-row small:text-is("Introduced")'); await openRow(rahul); await rahul.page.waitForSelector('button[data-do=outcome]');
 await rahul.page.click('button[data-do=outcome][data-k=connected]'); await rahul.page.waitForSelector('button[data-k=connected].on');
-await t.tab(arjun, 'Introduction'); await arjun.page.waitForSelector('button[data-do=outcome]'); await arjun.page.click('button[data-do=outcome][data-k=connected]'); await arjun.page.waitForSelector('button[data-k=connected].on');
+await t.tab(arjun, 'Introduction'); await openRow(arjun); await arjun.page.waitForSelector('button[data-do=outcome]'); await arjun.page.click('button[data-do=outcome][data-k=connected]'); await arjun.page.waitForSelector('button[data-k=connected].on');
 await t.shot(arjun, '07-introduced'); await t.noSideScroll(arjun, 'introductions');
 
 step('personal links: create and revoke');

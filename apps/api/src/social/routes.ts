@@ -3,7 +3,7 @@
 // Order of defence for every handler: authenticated user (done by the caller) -> rate limit -> Zod parse -> service (ownership + transactions).
 import type { z } from 'zod';
 import {
-  BlockBody, ByUsernameSearchBody, ConnectionRequestBody, ConnectionsQuery, DeleteAccountBody, IdentityBody, IdentityVisibilityBody, IdParams, InstagramStartBody, IntroCreateBody,
+  BlockBody, ByUsernameSearchBody, IntroPeopleBody, ConnectionRequestBody, ConnectionsQuery, DeleteAccountBody, IdentityBody, IdentityVisibilityBody, IdParams, InstagramStartBody, IntroCreateBody,
   NotificationsReadBody, NotificationPrefsBody, PermissionBody, PhotoBody, PolicyAcceptBody, PrivacyBody, ProfilePatchBody, ReportBody, UsernameBody, UsernameCheckQuery, UsernameParams, idemKeySchema,
 } from '../contracts/index.ts';
 import type { UsernameService } from './username.ts';
@@ -40,6 +40,8 @@ export interface SocialDeps {
   strength?: import('../strength/service.ts').StrengthService;
   /** The introduction tree (people you know, and who they can introduce you to). */
   tree?: import('../strength/tree.ts').TreeService;
+  /** Who you could be introduced to, and through whom (the Introduction page). */
+  introPeople?: import('../introductions/people.ts').IntroPeopleService;
   intro?: IntroService; search?: SearchPort; limiter?: LimiterPort; limits?: Partial<Limits>;
   /** Slice 5.3: trust, moderation, discovery and growth routes. Absent = those routes are not registered. */
   trust?: TrustDeps;
@@ -111,6 +113,14 @@ export function socialRoutes(d: SocialDeps & { intro: IntroService }): Route[] {
       const num = (v: unknown, dflt: number): number => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.trunc(n) : dflt; };
       const focus = typeof r.query?.focus === 'string' && r.query.focus !== '' ? r.query.focus : undefined;
       const o = await d.tree.tree(r.userId, { introducers: num(r.query?.introducers, 8), perIntroducer: num(r.query?.perIntroducer, focus ? 12 : 4), focus });
+      return o.ok ? { status: 200, body: o.value, headers: NO_STORE } : fail(o.code);
+    } },
+    // Suggestions for the Introduction page, or with `q` a search. POST, so that what someone types never lands in an address or a log.
+    { method: 'POST', path: '/v1/introductions/people', async handle(r) {
+      if (!d.introPeople) return { status: 404, body: { error: { code: 'NOT_FOUND' } }, headers: NO_STORE };
+      const p = parse(IntroPeopleBody, r.body); if (!p.ok) return p.res;
+      const g = await hit(`intropeople:${p.data.q === undefined ? 'all' : 'q'}:${r.userId}`, p.data.q === undefined ? 240 : 180, HOUR); if (g) return g;
+      const o = await d.introPeople.people(r.userId, p.data.q);
       return o.ok ? { status: 200, body: o.value, headers: NO_STORE } : fail(o.code);
     } },
     { method: 'GET', path: '/v1/connections', async handle(r) {

@@ -471,21 +471,7 @@ html[data-motion=reduce] .thread-tip{animation:none}
 .next{margin:6px 0 0;font-size:.9375rem;color:var(--text-2)}
 .next.mine{color:var(--text);font-weight:550}
 .meta.now{font-weight:600}
-ol.track{display:grid;gap:10px;margin:var(--s3) 0 var(--s1);padding:0;list-style:none}
-ol.track li{display:flex;align-items:flex-start;gap:var(--s3);color:var(--text-2)}
-ol.track .dot{flex:none;width:14px;height:14px;margin-top:3px;background:transparent;border:2px solid var(--field);border-radius:50%}
-ol.track li.done .dot{background:var(--ink);border-color:var(--ink)}
-ol.track li.now .dot{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-ol.track li.end .dot{background:var(--err);border-color:var(--err)}
-ol.track li.done,ol.track li.now,ol.track li.end{color:var(--text)}
-ol.track strong{font-weight:600}
-ol.track small{display:block;font-size:.85em;color:var(--text-2)}
 [data-intro]:focus-visible{outline:2px solid var(--text);outline-offset:2px}
-.updates button.update{align-items:center;gap:var(--s3)}
-.updates button.update>span{display:flex;flex-direction:column;min-width:0;white-space:normal}
-.updates .what{font-weight:400}
-.updates .new .what{font-weight:600}
-.updates button.more{padding:var(--s2) var(--s3)}
 
 /* ---------- feedback and loading ---------- */
 .toast{pointer-events:none;position:fixed;z-index:30;left:var(--s4);right:var(--s4);bottom:calc(80px + env(safe-area-inset-bottom));max-width:400px;margin:0 auto;padding:var(--s3) var(--s4);font-weight:500;color:var(--on-ink);background:var(--ink);border-radius:var(--r-m);box-shadow:var(--float);animation:up .225s ease-out}
@@ -833,55 +819,70 @@ button.orb-pause{display:none} /* the orb no longer moves by itself, so there is
 .chips{display:flex;flex-wrap:wrap;gap:var(--s2);margin:var(--s2) 0 0}
 .chips:empty{display:none}
 
-/* ---- Introduction Constellation (constellation.js): a dark stage with the 3D network, and a panel under it for the person you chose. */
+/* ---- Introduction (introductions.js): one graphite surface with a field, two rings, a name and one action. */
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-.constel{position:relative;margin:var(--s3) 0;border-radius:20px;overflow:hidden;color:#f2f0fa;background:#06050e radial-gradient(90% 60% at 55% 38%,#150f30,#06050e 75%);color-scheme:dark}
-.cs-stage{position:relative;height:clamp(360px,calc(100svh - 370px),640px)}
-.constel.picked .cs-stage{height:clamp(300px,calc(100svh - 485px),640px)} /* someone is chosen: the ask button must be on screen without scrolling */
-.cs-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;-webkit-mask-image:linear-gradient(transparent,#000 56px);mask-image:linear-gradient(transparent,#000 56px)}
-.cs-stage canvas[hidden]{display:none}
-.cs-stage canvas:active{cursor:grabbing}
-.constel :focus-visible{outline:2px solid #b9abff;outline-offset:2px}
-.cs-stage canvas:focus-visible{outline-offset:-4px;border-radius:20px}
-.constel button{width:auto;margin:0;font:inherit;color:inherit;cursor:pointer}
-.cs-tools{position:absolute;top:6px;right:6px;display:flex;z-index:2}
-.cs-tools button{width:44px;height:44px;min-height:44px;padding:0;border:0;border-radius:50%;background:none;color:#c3bed6;display:grid;place-items:center}
-.cs-tools button[hidden],.constel .cs-back[hidden],.cs-note[hidden],.cs-list[hidden]{display:none}
-.cs-tools button[aria-pressed=true]{color:#b9abff}
-.cs-tools svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.constel .cs-back{position:absolute;z-index:2;left:6px;top:6px;min-height:44px;padding:0 12px;border:0;background:none;color:#c3bed6;font-size:.875rem;font-weight:500}
-.cs-note{position:absolute;left:0;right:0;bottom:12%;padding:0 28px;text-align:center}
-.cs-note h2{margin:0 0 4px;font-size:1.1875rem;color:#f2f0fa}
-.cs-note p{margin:0 auto;max-width:320px;color:#bbb6cd}
-.cs-note .cs-go{width:auto;min-width:150px;margin-top:16px}
-.cs-list{position:absolute;inset:50px 8px 8px;overflow:auto;border-radius:12px;background:#110f1c;overscroll-behavior:contain}
-.cs-list h2{margin:0;padding:14px 14px 4px;font-size:.875rem;font-weight:500;color:#a39eb8}
-.constel .cs-row{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:8px 14px;border:0;border-radius:0;background:none;text-align:left;font-weight:500}
-.cs-row+.cs-row{border-top:1px solid rgba(255,255,255,.08)}
-.cs-row span:last-child{min-width:0;flex:1;overflow-wrap:anywhere}
-.cs-row small,.cs-routes small{display:block;font-size:.8125rem;font-weight:400;color:#a39eb8}
-.cs-av{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;object-fit:cover;background:#262138;color:#ded8ff;font-size:.8125rem;font-weight:600}
-.cs-av.big{width:52px;height:52px;font-size:1.0625rem}
-.cs-panel{padding:16px 18px 18px;background:#110f1c;border-top:1px solid rgba(255,255,255,.08)}
-.cs-panel[hidden]{display:none}
-.cs-who{display:flex;align-items:center;gap:14px}
-.cs-who>div{min-width:0}
-.cs-who h2{margin:0;font-size:1.1875rem;line-height:1.2;color:#f2f0fa;overflow-wrap:anywhere;outline:none}
-.cs-who p{margin:2px 0 0;font-size:.875rem;color:#a39eb8;overflow-wrap:anywhere}
-.cs-line{margin:0;color:#bbb6cd}
-.cs-who~.cs-line{margin-top:12px}
-.cs-line b{font-weight:600;color:#f2f0fa}
-.cs-err{color:#ffb0a8}
-.cs-routes{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.constel .cs-routes button{flex:1 1 92px;min-height:54px;padding:6px 11px;border:1px solid rgba(255,255,255,.14);border-radius:12px;background:none;text-align:left;font-weight:500;line-height:1.25}
-.constel .cs-routes button[aria-pressed=true]{border-color:rgba(185,171,255,.75);background:rgba(170,150,255,.12)}
-.cs-routes [aria-pressed=true] small{color:#c9beff}
-.constel .cs-go{width:100%;min-height:50px;margin-top:14px;padding:0 20px;border:0;border-radius:14px;background:#f2f0fa;color:#110f1c;font-weight:600}
-.constel .cs-note .cs-go{width:auto}
-.constel .cs-go:disabled{background:#262138;color:#bbb6cd;opacity:1}
-.constel .cs-quiet{display:block;min-height:44px;margin:6px auto -8px;padding:0 14px;border:0;background:none;color:#bbb6cd;font-size:.875rem;font-weight:500}
-@media (min-width:900px){.cs-stage{height:clamp(420px,calc(100svh - 340px),680px)}.constel.picked .cs-stage{height:clamp(320px,calc(100svh - 470px),680px)}}
-
+.intro-one{margin:var(--s3) 0;border-radius:20px;overflow:hidden;background:#0e0f13;color:#eceef4;color-scheme:dark}
+.intro-one [hidden]{display:none!important}
+.intro-one button,.intro-one input{margin:0;font:inherit;color:inherit}
+.intro-one button{width:auto;cursor:pointer}
+.intro-one :focus-visible{outline:2px solid #aab6ff;outline-offset:2px}
+.in-find{display:flex;align-items:center;gap:4px;padding:10px 10px 0}
+.in-find input{flex:1;min-width:0;height:44px;min-height:44px;padding:0 14px;border:1px solid transparent;border-radius:12px;background:#1a1c22;font-size:1rem;-webkit-appearance:none;appearance:none}
+.in-find input::placeholder,#innote::placeholder{color:#9a9eac;opacity:1}
+.in-find input:focus{border-color:rgba(170,182,255,.5);outline:none}
+.intro-one .in-x{min-height:44px;padding:0 12px;border:0;background:none;color:#c2c6d2;font-weight:500}
+.in-stage{position:relative;height:clamp(236px,calc(100svh - 500px),420px)}
+.in-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:pan-y;cursor:grab;-webkit-user-select:none;user-select:none}
+.in-stage canvas:active{cursor:grabbing}
+.in-stage canvas:focus-visible{outline-offset:-4px;border-radius:16px}
+.in-note{position:absolute;left:0;right:0;bottom:0;padding:0 28px 26px;text-align:center;background:linear-gradient(transparent,#0e0f13 34%);padding-top:60px}
+.intro-one.empty .in-stage{height:auto}
+.intro-one.empty canvas{position:static;height:210px;cursor:default}
+.intro-one.empty .in-note{position:static;padding:0 28px 30px;background:none}
+.in-note h2{margin:0 0 4px;font-size:1.1875rem;color:#f1f2f6}
+.in-note p{max-width:310px;margin:0 auto;color:#b4b8c5}
+.intro-one .in-note .in-go{width:auto;margin-top:16px;padding:0 24px}
+.in-panel{padding:6px 18px 18px;text-align:center}
+.in-panel h2{margin:0;font-size:1.375rem;line-height:1.2;letter-spacing:-.01em;color:#f5f6f9;overflow-wrap:anywhere;outline:none}
+.in-why,.in-say,.in-or,.in-err{margin:4px 0 0;color:#b4b8c5;overflow-wrap:anywhere}
+.in-why{color:#c9ccd7}
+.in-panel .in-say{margin-top:8px}
+.in-say b{font-weight:600;color:#f1f2f6}
+.in-ch{white-space:nowrap;color:#9a9eac}
+.in-or{margin-top:-4px;font-size:.875rem;color:#9a9eac}
+.intro-one .in-or button{min-height:44px;padding:0 7px;border:0;background:none;color:#dfe2ea;font-weight:500;text-decoration:underline;text-decoration-color:rgba(255,255,255,.28);text-underline-offset:4px}
+#innote{display:block;width:100%;height:46px;min-height:46px;margin-top:10px;padding:0 2px;border:0;border-bottom:1px solid rgba(255,255,255,.16);border-radius:0;background:none;font-size:1rem;text-align:center}
+#innote:focus{border-color:#aab6ff;outline:none}
+.intro-one .in-go{width:100%;min-height:50px;margin-top:14px;padding:0 20px;border:0;border-radius:14px;background:#eceef4;color:#0e0f13;font-weight:600}
+.intro-one .in-go:disabled{background:#262932;color:#b4b8c5;opacity:1}
+.intro-one .in-quiet{min-height:44px;margin-top:6px;padding:0 14px;border:0;background:none;color:#c2c6d2;font-size:.9375rem;font-weight:500}
+.intro-one .in-err{margin-top:10px;color:#ffb0a8}
+.in-list{max-height:min(62svh,560px);margin-top:8px;padding:0 0 10px;overflow:auto;overscroll-behavior:contain}
+.in-list>.in-say{padding:14px 20px}
+.in-list>.in-quiet{display:block;width:100%;text-align:left;padding:0 20px}
+.intro-one .in-row{display:flex;align-items:center;gap:13px;width:100%;min-height:62px;padding:8px 18px;border:0;border-radius:0;background:none;text-align:left}
+.intro-one .in-row:active{background:#1a1c22}
+.in-row span:last-child{flex:1;min-width:0}
+.in-row b{display:block;font-weight:500;color:#eceef4;overflow-wrap:anywhere}
+.in-row small{display:block;font-size:.875rem;color:#a4a8b6;overflow-wrap:anywhere}
+.in-av{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;object-fit:cover;background:#23262e;color:#c9ccd7;font-size:.875rem;font-weight:600}
+@media (min-width:900px){.in-stage{height:clamp(280px,calc(100svh - 470px),440px)}}
+/* a question waiting for you, and what became of the others */
+.ask-one h2{font-size:1.125rem;line-height:1.3}
+.ask-one .actions{align-items:center}
+.ask-one .actions .link{width:auto;margin-left:auto}
+.requests>h2{margin-bottom:0}
+.ask-row{border-bottom:1px solid var(--line);outline-offset:-2px}
+.ask-row:last-child{border-bottom:0}
+.ask-row summary{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 0;cursor:pointer;list-style:none}
+.ask-row summary::-webkit-details-marker{display:none}
+.ask-row summary>span:first-child{flex:1;min-width:0}
+.ask-row b{display:block;font-weight:500;overflow-wrap:anywhere}
+.ask-row small{display:block;font-size:.875rem;color:var(--text-2)}
+.ask-row summary::after{content:"";flex:none;width:7px;height:7px;margin:0 6px 4px 0;border:solid var(--text-3);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.ask-row[open] summary::after{transform:rotate(225deg);margin-bottom:-4px}
+.ask-new{flex:none;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:.8125rem;font-weight:500}
+.ask-more{padding:0 0 14px}
 /* the approved connection orb (orb3d.js) */
 .orb3d-wrap{display:flex;flex-direction:column;align-items:center}
 canvas.orb3d{display:block;width:100%;height:min(92vw,420px);touch-action:none;cursor:grab;background:radial-gradient(120% 80% at 50% 45%,#14142c 0,#08080f 65%);border-radius:var(--r-l,18px)}

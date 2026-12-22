@@ -42,7 +42,7 @@ assert.deepEqual(seen.filter((x) => x === 'skeleton' || x === 'app'), [], `no pl
 assert.ok(await ada.page.evaluate(() => window.__moves) > 0, 'the previous step slides out');
 await clean(ada, 'step 4'); await t.shot(ada, '4-network');
 await ada.page.click('button[data-do=netGo][data-k=skip]'); await ada.page.waitForSelector('.tabs');
-await ada.page.click('button[data-do=tab][data-k=introductions]'); await ada.page.click('button[data-do=introStart]'); await ada.page.waitForSelector('#findForm'); assert.equal(await ada.page.locator('h1[data-heading]').first().innerText(), 'Start an introduction', 'people are found inside Introduction'); assert.equal(await ada.page.locator('button[data-do=tab][data-k=introductions][aria-current]').count() + await ada.page.locator('.tabs [aria-current=page]').count() > 0, true); await ada.page.click('button[data-do=introCancel]'); await ada.page.waitForSelector('button[data-do=introStart]'); await ada.page.click('button[data-do=tab][data-k=home]');
+await ada.page.click('button[data-do=tab][data-k=introductions]'); await t.see(ada, 'It starts with one person'); assert.equal(await ada.page.locator('h1[data-heading]').first().innerText(), 'Introduction'); assert.equal(await ada.page.locator('#inq').count(), 1, 'people are found inside Introduction'); await ada.page.click('button[data-do=tab][data-k=home]');
 // no phone number was asked for; the account is findable, as chosen
 await t.see(ada, 'Your network starts with people you know'); await t.tab(ada, 'Discover'); await t.see(ada, 'Find people');
 await t.tab(ada, 'Profile'); assert.equal(await ada.page.locator(':text("Hidden from search")').count(), 0, 'findable by default: no hidden notice');

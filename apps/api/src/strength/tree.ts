@@ -4,7 +4,7 @@
 // PRIVACY: introducers are the viewer's own confirmed connections. A destination is shown only if the discovery rules already show them to this viewer. A private branch names
 // nobody between the introducer and the destination: it carries no id, name, username or photo for that middle person.
 import { BaseService, optStr, validIds } from '../trust/common.ts';
-import { canConnectThrough, eligibleTarget } from '../discovery/eligibility.ts';
+import { canConnectThrough, eligibleTarget, INTRO_BARRING_RESTRICTIONS } from '../discovery/eligibility.ts';
 import { asStr, fail, ok, type Out } from '../social/db.ts';
 import type { StrengthService } from './service.ts';
 import type { ChanceBand, StrengthBand } from './model.ts';
@@ -21,7 +21,9 @@ export interface TreePrivate { introducerId: string }
 export interface IntroTree { me: TreePerson; introducers: TreeIntroducer[]; destinations: TreeDestination[]; privatePaths: TreePrivate[]; more: boolean }
 
 const OTHER = (t: string, a: string) => `CASE WHEN ${t}.source_user_id = ${a} THEN ${t}.target_user_id ELSE ${t}.source_user_id END`;
-const NOT_MINE = `NOT EXISTS (SELECT 1 FROM wcim_trusted_relationships d WHERE (d.source_user_id = $1 AND d.target_user_id = u.id) OR (d.target_user_id = $1 AND d.source_user_id = u.id))`;
+/** Not someone you are already connected to, whether or not that connection carries introductions; and not someone barred from introductions, whom every request would be refused for. */
+const NOT_MINE = `NOT EXISTS (SELECT 1 FROM relationships d WHERE d.direction = 'mutual' AND d.verification_status = 'confirmed' AND d.revoked_at IS NULL AND (d.expires_at IS NULL OR d.expires_at > now()) AND ((d.source_user_id = $1 AND d.target_user_id = u.id) OR (d.target_user_id = $1 AND d.source_user_id = u.id)))
+  AND NOT wcim_has_restriction(u.id, ${INTRO_BARRING_RESTRICTIONS})`;
 
 export class TreeService extends BaseService {
   private readonly strength: StrengthService;
@@ -67,7 +69,7 @@ export class TreeService extends BaseService {
       const lastOf = new Map(last.filter((r) => asStr(r.status) !== 'cancelled').map((r) => [asStr(r.target_id), { id: asStr(r.id), state: asStr(r.status) as TreeLatest['state'], introducerId: asStr(r.connector_id) }]));
       const reqs = picked.length === 0 ? [] : (await this.pool.query(`SELECT DISTINCT ON (target_id) target_id, status FROM introduction_requests WHERE requester_id = $1 AND target_id = ANY($2::uuid[]) AND status IN ('pending_connector','pending_target') ORDER BY target_id, created_at DESC`, [userId, picked.map((s) => s.it.uid)])).rows;
       const rq = new Map(reqs.map((r) => [asStr(r.target_id), asStr(r.status) as 'pending_connector' | 'pending_target']));
-      const destinations: TreeDestination[] = picked.map((s) => ({ username: asStr(s.e.row.username), displayName: asStr(s.e.row.display_name), avatarUrl: optStr(s.e.row.avatar_url) ?? null, headline: optStr(s.e.row.headline) ?? null,
+      const destinations: TreeDestination[] = picked.map((s) => ({ username: asStr(s.e.row.username), displayName: asStr(s.e.row.display_name), avatarUrl: optStr(s.e.row.avatar_url) ?? null, headline: null /* locked until the two are connected, as everywhere else */,
         introducerId: s.it.connectorId, alsoVia: s.e.via.slice(1), chance: { band: s.c.band }, request: rq.has(s.it.uid) ? { state: rq.get(s.it.uid)! } : null,
         routes: ways.get(s.it.uid)!.map((w) => ({ introducerId: w.id, chance: { band: w.band } })), latest: lastOf.get(s.it.uid) ?? null }));
       // private branches: a few people two introductions away, with nothing about the middle person

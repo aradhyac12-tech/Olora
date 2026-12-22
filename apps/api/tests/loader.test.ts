@@ -13,7 +13,7 @@ test('loader lists real files in dependency order, without the lazily loaded pho
   assert.equal(new Set(ORDER).size, ORDER.length, 'no file twice');
   const at = (f: string) => ORDER.indexOf(f);
   assert.ok(at('config.js') < at('app.js') && at('build.js') < at('app.js'), 'configuration before the application');
-  for (const f of ['signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'gestures.js']) assert.ok(at('app.js') < at(f), `app.js before ${f}`);
+  for (const f of ['signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'introductions.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'gestures.js']) assert.ok(at('app.js') < at(f), `app.js before ${f}`);
   assert.ok(!ORDER.includes('phone-lib.js'), 'phone-lib.js loads on demand');
 });
 

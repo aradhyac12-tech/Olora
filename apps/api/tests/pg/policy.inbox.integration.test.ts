@@ -66,8 +66,8 @@ const events = (j: any) => j.items.map((x: any) => x.event);
 test('notifications: each step reaches the right person once, counts what waits for an answer, and carries no names or message', { skip }, async () => {
   const w = await world({ policy: true }); const [ria, conn, tara] = await trio(w);
   const asker = await w.member('Zed'); await w.expect(201, asker, 'POST', '/v1/connections/request', { username: tara.username, relationshipType: 'colleague' });
-  assert.deepEqual((await inbox(w, tara)).waiting, { introductions: 0, connections: 1 });
-  assert.deepEqual((await inbox(w, asker)).waiting, { introductions: 0, connections: 0 }, 'the sender is not waiting on themselves');
+  assert.deepEqual((await inbox(w, tara)).waiting, { introductions: 0, introductionIds: [], connections: 1 });
+  assert.deepEqual((await inbox(w, asker)).waiting, { introductions: 0, introductionIds: [], connections: 0 }, 'the sender is not waiting on themselves');
 
   const created = (await w.expect(201, ria, 'POST', '/v1/introductions', { connectorId: conn.id, targetId: tara.id, message: 'PRIVATE-WORDS' })).introduction;
   const c1 = await inbox(w, conn);
