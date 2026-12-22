@@ -98,7 +98,7 @@ if (offline) offlineShell(out);
 // Vercel publishes the updates. An APK build does not need them inside itself.
 const publish = (process.env.OTA_PUBLISH || (process.env.VERCEL ? 'true' : '')).trim() === 'true';
 if (publish) { const m = publishBundle(out, build, { apkUrl: apkUrl || null }); console.log(`update ${m.version} published (${Math.round(m.size / 1024)} KB)`); }
-for (const f of ['sw.js', 'index.html', 'load.js', 'app.js', 'signin.js', 'phone-lib.js', 'contacts.js', 'network.js', 'discover.js', 'webpush.js', 'trust.js', 'staff.js', 'orb.js', 'thread.js', 'introductions.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'qr-gen.js', 'qr-scan.js', 'update.js', 'gestures.js', 'styles.css', 'config.js', 'build.js', 'boot.js', 'manifest.webmanifest', 'privacy.html', 'terms.html', 'data-deletion.html', 'legal.css', 'app-icon-1024.png',
+for (const f of ['sw.js', 'index.html', 'load.js', 'app.js', 'signin.js', 'phone-lib.js', 'contacts.js', 'network.js', 'discover.js', 'webpush.js', 'trust.js', 'staff.js', 'orb.js', 'thread.js', 'constellation.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'qr-gen.js', 'qr-scan.js', 'update.js', 'gestures.js', 'styles.css', 'config.js', 'build.js', 'boot.js', 'manifest.webmanifest', 'privacy.html', 'terms.html', 'data-deletion.html', 'legal.css', 'app-icon-1024.png',
   'fonts/figtree-latin-400-normal.woff2', 'fonts/figtree-latin-500-normal.woff2', 'fonts/figtree-latin-600-normal.woff2', 'fonts/figtree.LICENSE.txt']) {
   if (!existsSync(resolve(out, f)) || statSync(resolve(out, f)).size === 0) { console.error(`dist/${f} missing or empty`); process.exit(1); }
 }

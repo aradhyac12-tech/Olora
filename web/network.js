@@ -221,7 +221,7 @@
     return '<article class="card profile-card">' + head + actions + button('Back', 'notPerson', {}, 'link') + button('Report impersonation', 'go', { to: 'report', arg: f.username }, 'link') + '</article>';
   }
   function openProfile(username, fromList) {
-    state.tab = 'search'; state.sub = null; state.search = null; state.compose = null; state.found = null;
+    state.tab = state.introNew ? 'introductions' : 'search'; state.sub = null; state.search = null; state.compose = null; state.found = null; // started from Introduction: stay there
     O.run(function () {
       return call('POST', '/v1/discovery/profile', { username: username }).then(function (j) { state.found = j.profile; state.found.confirmed = true; /* no separate "is this them" step: the card shows the username and details, and the duplicate-name notice still shows */ }, function (e) {
         state.found = e && (e.code === 'NOT_FOUND' || e.code === 'INVALID_INPUT') ? { error: 'No one with that username can be found. They may not exist, or may have chosen not to be findable.', none: true } : { error: O.explain(e), retryId: username, retryList: !!fromList };

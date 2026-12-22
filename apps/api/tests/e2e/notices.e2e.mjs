@@ -59,21 +59,21 @@ await colin.page.reload(); await t.tab(colin, 'Connections'); await colin.page.c
 await t.lookup(ria, 'tara.iyer'); await t.click(ria, 'Yes, this is them'); await t.click(ria, 'Request introduction'); await ria.page.click('button[data-do=ask]'); await ria.page.waitForSelector('#composeForm');
 await ria.page.locator('#composeForm textarea').fill('Could you introduce us?'); await ria.page.click('#composeForm button[type=submit]'); await ria.page.waitForSelector('#composeForm', { state: 'detached' });
 await colin.page.reload(); await colin.page.waitForSelector('button.tab:has-text("Introduction") .badge'); await t.shot(colin, '3-badge');
-await t.tab(colin, 'Introduction'); await t.see(colin, 'would like to meet'); await t.shot(colin, '4-updates'); await t.noSideScroll(colin, 'updates');
+await t.tab(colin, 'Introduction'); await t.see(colin, 'Someone you know asked you for an introduction.'); await t.see(colin, 'New ·'); await t.shot(colin, '4-updates'); await t.noSideScroll(colin, 'updates');
 assert.match((await badge(colin, 'Introduction').textContent()).trim(), /^1/, 'still waiting for an answer after being read');
 await colin.page.click('button[data-act=connector_accept]'); await badge(colin, 'Introduction').waitFor({ state: 'detached' });
 
 // ---- the target is told, opens it from the update, and answers; the requester sees the result without a reload
 await tara.page.reload(); await tara.page.waitForSelector('button.tab:has-text("Introduction") .badge');
-await t.tab(tara, 'Introduction'); await t.see(tara, 'would like to meet you'); await t.shot(tara, '5-desktop'); await t.noSideScroll(tara, 'desktop updates');
+await t.tab(tara, 'Introduction'); await tara.page.click('button.update'); await tara.page.waitForSelector('[data-intro]:focus'); await t.shot(tara, '5-desktop'); await t.noSideScroll(tara, 'desktop updates');
 await t.tab(ria, 'Discover');
 await tara.page.click('button[data-act=target_accept]'); await badge(tara, 'Introduction').waitFor({ state: 'detached' });
 await ria.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // what coming back to the app does
 await ria.page.waitForSelector('button.tab:has-text("Introduction") .badge.dot');
-await t.tab(ria, 'Introduction'); await ria.page.waitForSelector('.ask-row:has-text("Introduced") .ask-new');
+await t.tab(ria, 'Introduction'); await t.see(ria, 'An introduction was accepted.');
 await ria.page.waitForSelector('button.tab:has-text("Introduction") .badge', { state: 'detached' });
-await ria.page.reload(); await t.tab(ria, 'Introduction'); await ria.page.waitForSelector('.ask-row:has-text("Introduced")'); assert.equal(await ria.page.locator('.ask-new').count(), 0, 'read stays read');
+await ria.page.reload(); await t.tab(ria, 'Introduction'); await t.see(ria, 'An introduction was accepted.'); assert.equal(await ria.page.locator('.update.new').count(), 0, 'read stays read');
 
 // ---- signing out clears it
-await t.tab(ria, 'Profile'); await ria.page.click('button.signout'); await ria.page.waitForSelector('#authForm'); assert.equal(await ria.page.locator('.badge, .ask-row').count(), 0);
+await t.tab(ria, 'Profile'); await ria.page.click('button.signout'); await ria.page.waitForSelector('#authForm'); assert.equal(await ria.page.locator('.badge, .updates').count(), 0);
 await t.stop(); t.done('E2E notices');

@@ -13,7 +13,7 @@
   var state = { draft: {}, mode: 'login', error: '', pending: Object.create(null), intro: null, list: null, loading: false, search: null, compose: null,
     tab: 'home', sub: null, conns: null, connFilter: 'all', connOpen: null, profile: null, blocks: null, load: {}, loadVersion: Object.create(null), found: null, unameCheck: null, unameVersion: 0,
     data: Object.create(null), checks: Object.create(null), owner: null, results: null,
-    policy: null, consentManage: false, inbox: null, fresh: Object.create(null), askOpen: Object.create(null), allAsks: false,
+    policy: null, consentManage: false, inbox: null, fresh: Object.create(null), allUpdates: false,
     changed: Object.create(null) }; // resources changed by an action and not yet reloaded: never saved to the device
   // Everything that belongs to one signed-in person. Wiped whenever the session's user changes (sign-out, expiry, another account).
   var marking = null; // the newest notification a "mark as read" is in flight for
@@ -22,9 +22,9 @@
     state.intro = state.list = state.search = state.compose = state.found = state.unameCheck = state.results = state.sub = null;
     state.conns = state.profile = state.blocks = null; state.load = {}; state.data = Object.create(null); state.draft = {}; state.checks = Object.create(null);
     csrfSet(''); state.pending = Object.create(null); state.connFilter = 'all'; state.changed = Object.create(null); forget();
-    state.policy = state.inbox = null; state.consentManage = state.checkAccount = false; state.moderation = null; state.fresh = Object.create(null); marking = null;
+    state.policy = state.inbox = null; state.consentManage = state.allUpdates = state.checkAccount = false; state.moderation = null; state.fresh = Object.create(null); marking = null;
     stopTelegram(); state.setupInfo = null; state.secSent = null; try { localStorage.removeItem('olora.setupOk'); localStorage.removeItem('olora.access'); } catch (e) { /* ignore */ }
-    state.step = null; state.country = null; state.setupView = null; state.askOpen = Object.create(null); state.allAsks = false; state.intro = null; state.orbMin = false; state.orbMode = 'all'; state.orbListOpen = false; state.moreOpen = false;
+    state.step = null; state.country = null; state.setupView = null; state.inboxFilter = null; state.orbMin = false; state.orbMode = 'all'; state.orbListOpen = false; state.moreOpen = false;
     Object.keys(state.loadVersion).forEach(function (k) { state.loadVersion[k] += 1; }); // late answers for the previous person are ignored
     resetHooks.forEach(function (f) { f(); });
   }
@@ -516,27 +516,40 @@
     if ((i.connectorId === me && i.status === 'pending_connector') || (i.targetId === me && i.status === 'pending_target')) return 'needs';
     return 'waiting';
   }
-  var PURPOSE = { meet: 'Meet a person', career: 'Career opportunity', mentorship: 'Mentorship', business: 'Business connection', education: 'Education', collaboration: 'Collaboration', advice: 'Professional advice', other: 'Other' };
-  var PLAIN_ASK = 'Could you introduce us?'; // what is sent when no note was written: shown to nobody as if it were their words
-  function said(i) { return (i.message && i.message !== PLAIN_ASK ? '<div class="msg">' + esc(i.message) + '</div>' : '') + (i.purpose && PURPOSE[i.purpose] ? '<p class="meta">Purpose: ' + esc(PURPOSE[i.purpose]) + '</p>' : ''); }
-  function given(n) { n = String(n || '').trim().split(/\s+/)[0]; return n || 'they'; }
-  function introButton(i, act, label, cls) { return '<button type="button" class="' + (cls || '') + '" data-do="intro" data-act="' + act + '" data-id="' + esc(i.id) + '"' + (isBusy('intro:' + i.id) ? ' disabled' : '') + '>' + label + '</button>'; }
-  /** Someone is waiting for your answer: who wants to meet whom, and yes, no, or nothing. */
-  function askCard(i, me) {
-    var mid = i.connectorId === me, R = esc(i.requesterName || 'Someone'), T = esc(i.targetName || 'someone'), C = esc(i.connectorName || 'Someone you know');
-    return '<section class="card needs ask-one" data-intro="' + esc(i.id) + '" tabindex="-1"><h2>' + R + ' would like to meet ' + (mid ? T : 'you') + '</h2><p class="sub">' + (mid ? 'You know them both. If you say yes, ' + esc(given(i.targetName)) + ' is asked next. Until then they know nothing about this.' : C + ' knows you both and passed this on. You’re introduced only if you say yes.') + '</p>' + said(i) +
-      '<div class="actions">' + introButton(i, mid ? 'connector_accept' : 'target_accept', mid ? 'Introduce them' : 'Yes, introduce us') + introButton(i, mid ? 'connector_decline' : 'target_decline', 'Decline', 'sec') + '<button type="button" class="link" data-do="introIgnore" data-id="' + esc(i.id) + '" data-when="' + esc(when(i.expiresAt)) + '">Ignore</button></div></section>';
+  function introCard(i, me) {
+    var st = STATUS[i.status] || [i.status || 'Unknown', 'mute'];
+    var roles = []; if (i.requesterId === me) roles.push('requester'); if (i.connectorId === me) roles.push('connector'); if (i.targetId === me) roles.push('target');
+    var acts = [], mine = introCat(i, me) === 'needs';
+    if (roles.indexOf('connector') >= 0 && i.status === 'pending_connector') acts.push(['connector_accept', 'Accept request', ''], ['connector_decline', 'Decline', 'danger']);
+    if (roles.indexOf('target') >= 0 && i.status === 'pending_target') acts.push(['target_accept', 'Accept request', ''], ['target_decline', 'Decline', 'danger']);
+    if (roles.indexOf('requester') >= 0 && (i.status === 'pending_connector' || i.status === 'pending_target')) acts.push(['requester_cancel', 'Cancel request', 'sec full']);
+    var role = roles.length ? 'Your part: ' + (roles[0] === 'requester' ? 'you asked for this' : roles[0] === 'connector' ? 'you are the person who can introduce them' : 'you are the person being introduced') : '';
+    var who = i.requesterName ? (i.requesterId === me ? 'You' : i.requesterName) + ' would like to meet ' + (i.targetId === me ? 'you' : i.targetName) + (i.connectorId === me ? ', and you are the connector.' : ', through ' + i.connectorName + '.') : '';
+    var outcome = i.status === 'pending_connector' ? (roles.indexOf('connector') >= 0 ? 'If you accept, the request goes to ' + (i.targetName || 'them') + ', who then decides separately. If you decline, it ends here and nothing is shared.' : 'Waiting for ' + (i.connectorName || 'the connector') + ' to decide whether to pass it on.')
+      : i.status === 'pending_target' ? (roles.indexOf('target') >= 0 ? 'If you accept, you and ' + (i.requesterName || 'they') + ' are introduced and can start a conversation. If you decline, nothing is shared and ' + (i.requesterName || 'they') + ' is told only that it was declined.' : 'Waiting for ' + (i.targetName || 'them') + ' to agree. Nothing is shared until they do.')
+      : i.status === 'declined' ? 'This ended with a decline. Nothing was shared, and no one needs to do anything more.'
+      : i.status === 'cancelled' ? 'The requester cancelled this. Nothing was shared, and no one needs to do anything more.'
+      : i.status === 'expired' ? 'No answer arrived in time, so this ended. Nothing was shared. ' + (i.requesterId === me ? 'You can send a new request.' : 'The requester can send a new request.') : '';
+    var actions = acts.length ? '<div class="actions">' + acts.map(function (a) { return '<button class="' + a[2] + '" data-do="intro" data-act="' + a[0] + '" data-id="' + esc(i.id) + '"' + (isBusy('intro:' + i.id) ? ' disabled' : '') + '>' + a[1] + '</button>'; }).join('') + '</div>' : '';
+    var next = outcome ? '<p class="next' + (mine ? ' mine' : '') + '">' + esc(outcome) + '</p>' : '';
+    return '<div class="card' + (mine ? ' needs' : '') + '" data-intro="' + esc(i.id) + '" tabindex="-1"><div class="row"><h2>' + esc(mine ? 'Needs your answer' : 'Introduction') + '</h2><span class="pill ' + st[1] + '">' + esc(st[0]) + '</span></div>' +
+      (who ? '<p class="who-line">' + esc(who) + '</p>' : '') + (mine ? next + actions : '') + (i.purpose && PURPOSE[i.purpose] ? '<p class="meta">Purpose: ' + esc(PURPOSE[i.purpose]) + '</p>' : '') + (i.message ? '<div class="msg">' + esc(i.message) + '</div>' : '') +
+      (i.requesterName ? track(i, me) : '') + (mine ? '' : next) + (i.status === 'accepted' ? '<div class="notice ok" role="status"><strong>Introduced.</strong> Everyone agreed. Olora does not share anyone’s email or phone: start the conversation in a way you both choose.</div>' : '') +
+      '<p class="meta">' + esc(role) + (i.expiresAt ? (role ? ' · ' : '') + 'expires ' + esc(when(i.expiresAt)) : '') + '</p>' + (mine ? '' : actions) +
+      introExtras.map(function (f) { return f(i, me); }).join('') + '</div>';
   }
-  /** One quiet line per request, opened for its details. The person who asked is told how it stands, not who said no. */
-  function askRow(i, me) {
-    var asker = i.requesterId === me, mid = i.connectorId === me, open = i.status === 'pending_connector' || i.status === 'pending_target', C = given(i.connectorName), T = given(i.targetName), needs = introCat(i, me) === 'needs';
-    var name = asker ? i.targetName : mid ? (i.requesterName || 'Someone') + ' and ' + (i.targetName || 'someone') : i.requesterName;
-    var st = i.status === 'accepted' ? 'Introduced' : i.status === 'declined' ? (asker ? 'Didn’t go ahead' : 'Declined') : i.status === 'cancelled' ? 'Cancelled' : i.status === 'expired' ? 'No answer in time' : needs ? 'Waiting for you' : i.status === 'pending_connector' ? 'Waiting for ' + C : asker ? C + ' said yes. Waiting for ' + T : 'Waiting for ' + T;
-    var isNew = state.inbox && state.inbox.items.some(function (u) { return u.requestId === i.id && (!u.read || state.fresh[u.id]); });
-    var more = said(i) + '<p class="meta">' + esc(asker ? 'Through ' + (i.connectorName || 'someone you know') : mid ? 'You are the one who knows them both' : 'Through ' + (i.connectorName || 'someone you know')) + ' · ' + esc(when(i.createdAt)) + (open && i.expiresAt ? ' · closes ' + esc(when(i.expiresAt)) : '') + '</p>' +
-      (i.status === 'accepted' ? '<p class="meta">Olora shares no email or phone. Start the conversation in a way you both choose.</p>' : '') +
-      (needs ? '<div class="actions">' + introButton(i, mid ? 'connector_accept' : 'target_accept', mid ? 'Introduce them' : 'Yes, introduce us') + introButton(i, mid ? 'connector_decline' : 'target_decline', 'Decline', 'sec') + '</div>' : asker && open ? '<div class="actions">' + introButton(i, 'requester_cancel', 'Cancel request', 'sec') + '</div>' : '') + introExtras.map(function (f) { return f(i, me); }).join('');
-    return '<details class="ask-row" data-intro="' + esc(i.id) + '" tabindex="-1"' + (state.askOpen[i.id] ? ' open' : '') + '><summary><span><b>' + esc(name || 'Someone') + '</b><small>' + esc(st) + '</small></span>' + (isNew ? '<span class="ask-new">New</span>' : '') + '</summary><div class="ask-more">' + more + '</div></details>';
+  var PURPOSE = { meet: 'Meet a person', career: 'Career opportunity', mentorship: 'Mentorship', business: 'Business connection', education: 'Education', collaboration: 'Collaboration', advice: 'Professional advice', other: 'Other' };
+  /** Real stages only, from the server's own record: nothing is shown as done until it happened. */
+  function track(i, me) {
+    var ended = i.status === 'declined' || i.status === 'cancelled' || i.status === 'expired', gone = i.status === 'declined' ? 'Declined' : i.status === 'cancelled' ? 'Cancelled by the requester' : 'Expired without an answer';
+    // The person looking at the card is addressed as "you", never by their own name.
+    var meC = i.connectorId === me, meT = i.targetId === me;
+    var cn = meC ? 'You' : (i.connectorName || 'The connector'), tn = meT ? 'You' : (i.targetName || 'The person');
+    var s1 = ['Request sent', 'done', when(i.createdAt)];
+    var s2 = i.connectorAcceptedAt ? [cn + ' agreed to pass it on', 'done', when(i.connectorAcceptedAt)] : i.status === 'pending_connector' ? [meC ? 'Waiting for your answer' : 'Waiting for ' + cn, 'now', meC ? 'Take the time you need' : 'They decide without pressure'] : ended ? [cn + ': ' + gone, 'end', ''] : [cn + (meC ? ' decide' : ' to decide'), 'todo', ''];
+    var s3 = i.status === 'accepted' ? [tn + ' agreed', 'done', i.decidedAt ? when(i.decidedAt) : ''] : i.status === 'pending_target' ? [meT ? 'Waiting for your answer' : 'Waiting for ' + tn, 'now', meT ? 'Nothing is shared until you agree' : 'Nothing is shared until they agree'] : ended && i.connectorAcceptedAt ? [tn + ': ' + gone, 'end', ''] : [tn + (meT ? ' agree' : ' to agree'), 'todo', ''];
+    var s4 = i.status === 'accepted' ? ['Introduction completed', 'done', ''] : ['Introduction completed', 'todo', ''];
+    return '<ol class="track" aria-label="Progress of this introduction">' + [s1, s2, s3, s4].map(function (x) { return '<li class="' + x[1] + '"><span class="dot" aria-hidden="true"></span><span><strong>' + esc(x[0]) + '</strong>' + (x[2] ? '<small>' + esc(x[2]) + '</small>' : '') + '</span><span class="sr"> (' + (x[1] === 'done' ? 'done' : x[1] === 'now' ? 'waiting now' : x[1] === 'end' ? 'ended here' : 'not reached') + ')</span></li>'; }).join('') + '</ol>';
   }
 
   // ================================================================ find someone by username
@@ -568,7 +581,7 @@
   function threadFacts() {
     var n = state.inbox, c = state.conns, errs = String(state.load.inbox).indexOf('err:') === 0 || String(state.load.conns).indexOf('err:') === 0;
     var known = (c || []).filter(function (x) { return x.status === 'confirmed'; }).length;
-    var waitI = n ? waitingIntros(n) : 0, waitC = n ? n.waiting.connections : 0, unread = n ? n.unread : 0;
+    var waitI = n ? n.waiting.introductions : 0, waitC = n ? n.waiting.connections : 0, unread = n ? n.unread : 0;
     var text, mood;
     if ((!n || !c) && !errs) { mood = 'loading'; text = 'Loading your network…'; }
     else if (waitI > 0) { mood = 'waiting'; text = waitI === 1 ? 'One introduction is waiting for your answer.' : waitI + ' introductions are waiting for your answer.'; }
@@ -624,19 +637,29 @@
     return pageHead('Find people', '') + connNav('search') +
       composeBlock() + hub('search');
   }
-  /** Introduction: questions waiting for you, then the one place to find and ask (introductions.js), then what became of earlier requests. */
+  var INBOX = [['needs', 'Needs your response'], ['waiting', 'In progress'], ['completed', 'Completed'], ['ended', 'Declined or expired']];
+  /** One inbox for every introduction: between members, and requests about people who are not on Olora yet. */
   function introductionsTab(me) {
     need('intros'); need('conns');
-    var all = (state.list || []).slice(); if (state.intro && !all.some(function (x) { return x.id === state.intro.id; })) all.unshift(state.intro);
-    var hide = ignored(), asks = all.filter(function (i) { return introCat(i, me) === 'needs' && !hide[i.id] && i.requesterName; }), rest = all.filter(function (i) { return asks.indexOf(i) < 0; });
-    rest.sort(function (a, b) { function live(x) { return x.status === 'pending_connector' || x.status === 'pending_target' ? 0 : 1; } return live(a) - live(b); }); // open ones first; the server's newest-first order is kept within each
-    var off = window.Olora.offnetItems ? window.Olora.offnetItems() : { list: [] }, offs = (off && off.list) || [], offNeed = offs.filter(function (x) { return x.cat === 'needs'; }), offRest = offs.filter(function (x) { return x.cat !== 'needs'; });
-    var few = state.allAsks || rest.some(function (i, n) { return n >= 5 && state.askOpen[i.id]; }) ? rest : rest.slice(0, 5), html = function (x) { return x.html; };
-    var body = few.length || offRest.length ? '<section class="card requests" aria-label="Requests"><h2>Requests</h2>' + few.map(function (i) { return askRow(i, me); }).join('') + (rest.length > few.length ? '<button type="button" class="link more" data-do="allAsks">Show ' + (rest.length - few.length) + ' earlier</button>' : '') + offRest.map(html).join('') + '</section>' : '';
-    return pageHead('Introduction', '') + asks.map(function (i) { return askCard(i, me); }).join('') + offNeed.map(html).join('') + '<div class="intro-slot"></div>' + devAskCard() + (state.load.intros === undefined || state.load.intros === 'loading' ? body : panel('intros', 'Requests', body, '', false)) + hub('introductions');
+    var items = (state.list || []).map(function (i) { return { cat: introCat(i, me), html: introCard(i, me), open: state.intro && state.intro.id === i.id }; });
+    var opened = state.intro && !(state.list || []).some(function (x) { return x.id === state.intro.id; });
+    if (opened) items.unshift({ cat: introCat(state.intro, me), html: introCard(state.intro, me), open: true });
+    var off = window.Olora.offnetItems ? window.Olora.offnetItems() : { list: [] };
+    if (off && off.list) items = items.concat(off.list);
+    var counts = {}; INBOX.forEach(function (g) { counts[g[0]] = 0; }); items.forEach(function (x) { counts[x.cat]++; });
+    var f = state.inboxFilter || (counts.needs ? 'needs' : counts.waiting ? 'waiting' : counts.completed ? 'completed' : counts.ended ? 'ended' : 'needs'); // until chosen, the first group that has something
+    if (state.intro && items.some(function (x) { return x.open && x.cat !== f; })) f = items.filter(function (x) { return x.open; })[0].cat; // an opened link shows its own card
+    var chips = INBOX.filter(function (g) { return counts[g[0]] || f === g[0] || g[0] === 'needs'; }).map(function (g) { return '<button type="button" class="chip' + (f === g[0] ? ' on' : '') + '" data-do="inboxFilter" data-k="' + g[0] + '" aria-pressed="' + (f === g[0]) + '">' + esc(g[1]) + (counts[g[0]] ? ' <span class="count">' + counts[g[0]] + '</span>' : '') + '</button>'; }).join('');
+    var loadingIntros = !state.list && String(state.load.intros).indexOf('err:') !== 0, shown = items.filter(function (x) { return x.cat === f; });
+    var empty = { needs: 'Nothing needs your response.', waiting: 'Nothing in progress.', completed: 'Nothing completed yet.', ended: 'Nothing declined, cancelled or expired.' }[f];
+    var none = !items.length && !loadingIntros && off !== null;
+    if (state.introNew) return pageHead('Start an introduction', '') + '<div class="actions"><button type="button" class="ghost back" data-do="introCancel">← Back</button></div>' + composeBlock() + (window.Olora.hubHtml ? window.Olora.hubHtml('search') : hub('search'));
+    return pageHead('Introduction', 'Nobody is introduced until each person agrees.') + '<div class="constel-slot"></div>' + devAskCard() + updatesBlock() +
+      (none ? '<div class="card empty-state"><h2>No requests yet</h2><p class="sub">Requests you send, and requests that need your answer, appear here.</p></div>'
+        : '<div class="chips segmented" role="group" aria-label="Filter introductions">' + chips + '</div>' +
+          panel('intros', 'Introductions', shown.map(function (x) { return x.html; }).join('') || '<div class="card"><p class="empty">' + esc(empty) + '</p></div>', '', false)) +
+      '<div class="card list"><button type="button" class="rowlink" data-do="go" data-to="offnet">Reach someone who is not on Olora yet</button></div>' + hub('introductions');
   }
-  /** Requests this person chose to leave unanswered, on this device. They close by themselves; nobody is told. */
-  function ignored() { try { return JSON.parse(localStorage.getItem('olora.ignored.' + state.owner) || '{}') || {}; } catch (e) { return {}; } }
 
   // ================================================================ connections
   function connCard(c) {
@@ -874,18 +897,29 @@
   var UPDATE_TEXT = { introduction_requested: 'Someone you know asked you for an introduction.', introduction_consent_needed: 'An introduction is waiting for your answer.',
     introduction_accepted: 'An introduction was accepted.', introduction_declined: 'An introduction request was declined.',
     introduction_cancelled: 'An introduction request was cancelled.', introduction_expired: 'An introduction request expired.' };
-  /** How many introductions still wait for an answer here: the server's count, less those left unanswered on purpose (matched one by one, so a new request is never hidden). */
-  function waitingIntros(n) { var h = ignored(), ids = n.waiting.introductionIds; return ids ? ids.filter(function (id) { return !h[id]; }).length : n.waiting.introductions; }
   function badge(tab) {
     var n = state.inbox; if (!n) return '';
-    var count = tab === 'introductions' ? waitingIntros(n) : tab === 'connections' ? n.waiting.connections : 0;
+    var count = tab === 'introductions' ? n.waiting.introductions : tab === 'connections' ? n.waiting.connections : 0;
     if (count > 0) return '<span class="badge">' + (count > 9 ? '9+' : count) + '<span class="sr"> waiting for you</span></span>';
     return tab === 'introductions' && n.unread > 0 ? '<span class="badge dot"><span class="sr">new updates</span></span>' : '';
+  }
+  function updatesBlock() {
+    var n = state.inbox, st = state.load.inbox || '';
+    if (!n) {
+      if (st.indexOf('err:') !== 0 || st === 'err:HTTP_404' || st === 'err:NOT_FOUND') return '';
+      return '<div class="card"><h2>Updates</h2><p class="empty" role="alert">' + esc(status(st.slice(4))) + '</p><button type="button" class="sec" data-do="retry" data-k="inbox">Try again</button></div>';
+    }
+    if (!n.items.length) return '';
+    var shown = state.allUpdates ? n.items : n.items.slice(0, 3);
+    return '<section class="card list updates" aria-label="Updates"><h2>Updates</h2>' + shown.map(function (u) {
+      var isNew = !u.read || state.fresh[u.id];
+      return '<button type="button" class="rowlink update' + (isNew ? ' new' : '') + '" data-do="openIntro" data-id="' + esc(u.requestId) + '"><span><span class="what">' + esc(UPDATE_TEXT[u.event] || 'An introduction changed.') + '</span><span class="meta">' + (isNew ? 'New · ' : '') + esc(when(u.createdAt)) + '</span></span></button>';
+    }).join('') + (n.items.length > 3 ? '<button type="button" class="link more" data-do="allUpdates" aria-expanded="' + state.allUpdates + '">' + (state.allUpdates ? 'Show fewer' : 'Show all updates') + '</button>' : '') + '</section>';
   }
   /** Seeing the list is reading it. They stay labelled "New" until the person leaves the tab. */
   function markSeen() {
     var n = state.inbox;
-    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('[data-intro]')) return;
+    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('.updates')) return;
     var upTo = n.items[0].id, owner = state.owner; if (marking === upTo) return;
     marking = upTo;
     call('POST', '/v1/notifications/read', { upTo: upTo }).then(function () {
@@ -1229,7 +1263,7 @@
     introductions: '<path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/>', profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>' };
   var overrides = []; // a screen that takes precedence over the tabs (an invitation waiting for an answer)
   function homeActions() {
-    var n = state.inbox, up = n ? waitingIntros(n) + n.waiting.connections + (n.unread || 0) : 0;
+    var n = state.inbox, up = n ? n.waiting.introductions + n.waiting.connections + (n.unread || 0) : 0;
     return '<div class="topacts"><button type="button" class="ghost iconbtn" data-do="tab" data-k="introductions" aria-label="Notifications' + (up ? ', ' + up + ' new' : '') + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15zM10 21h4"/></svg>' + (up ? '<span class="badge dot"></span>' : '') + '</button>' +
       '<button type="button" class="ghost iconbtn" data-do="tab" data-k="profile" aria-label="Your profile">' + avatar(state.profile || {}) + '</button></div>';
   }
@@ -1276,7 +1310,7 @@
     if (themeSelect) themeSelect.value = localStorage.getItem(THEME_KEY) || 'system';
     flush();
     var pend = load('wcim.pending');
-    if (pend && !isBusy('open-intro')) { localStorage.removeItem('wcim.pending'); run(function () { return call('GET', '/v1/introductions/' + encodeURIComponent(pend)).then(function (j) { state.intro = j.introduction; state.askOpen[j.introduction.id] = true; state.tab = 'introductions'; state.sub = null; }, function (e) { if (!e || e.code !== 'NOT_FOUND') throw e; state.tab = 'introductions'; state.sub = null; stale('intros', 'inbox'); toast('That request is no longer open to you.', true, true); }); }, 'open-intro').then(function () { var c = state.intro && root.querySelector('[data-intro="' + String(state.intro.id).replace(/["\\]/g, '') + '"]'); if (c) { c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'center' }); } }); }
+    if (pend && !isBusy('open-intro')) { localStorage.removeItem('wcim.pending'); run(function () { return call('GET', '/v1/introductions/' + encodeURIComponent(pend)).then(function (j) { state.intro = j.introduction; state.tab = 'introductions'; }, function (e) { if (!e || e.code !== 'NOT_FOUND') throw e; state.tab = 'introductions'; stale('intros', 'inbox'); toast('That request is no longer open to you.'); }); }, 'open-intro'); }
   }
   function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
   function clearDraft() { for (var i = 0; i < arguments.length; i++) delete state.draft[arguments[i]]; }
@@ -1289,7 +1323,7 @@
     // While it is off to one side it must not make the page scroll sideways.
     var frame = v.parentNode; if (way && frame) { frame.style.overflowX = 'clip'; move.onfinish = move.oncancel = function () { frame.style.overflowX = ''; }; }
   }
-  var INTRO_DONE = { connector_accept: 'Passed on. They decide next.', connector_decline: 'Declined. Nothing was shared.', target_accept: 'You’re introduced.', target_decline: 'Declined. Nothing was shared.', requester_cancel: 'Request cancelled.' };
+  var INTRO_DONE = { connector_accept: 'Passed on. The recipient decides next.', connector_decline: 'Declined. Nothing was shared.', target_accept: 'You are introduced.', target_decline: 'Declined. Nothing was shared.', requester_cancel: 'Request cancelled.' };
   var DO = {
     orbMode: function (el) { haptic('select'); var k = el.getAttribute('data-k'); state.orbMode = k === 'new' || k === 'history' ? k : 'all'; render(); },
     home: function () { state.tab = 'home'; state.sub = null; render(); },
@@ -1297,8 +1331,8 @@
       // Tapping Find people while already there goes back to the start: an empty search.
       if (el.getAttribute('data-k') === 'search' && !state.sub) { state.search = state.compose = state.found = state.results = null; window.scrollTo(0, 0); }
       var order = ['home', 'connections', 'search', 'introductions', 'profile'], way = Math.sign(order.indexOf(el.getAttribute('data-k')) - order.indexOf(state.tab));
-      state.tab = el.getAttribute('data-k'); state.sub = null; state.draft = {}; state.checks = Object.create(null); state.unameCheck = null;
-      state.fresh = Object.create(null); state.allAsks = false; state.askOpen = Object.create(null); state.intro = null; marking = null; stale('inbox');
+      state.introNew = false; state.tab = el.getAttribute('data-k'); state.sub = null; state.draft = {}; state.checks = Object.create(null); state.unameCheck = null;
+      state.fresh = Object.create(null); state.allUpdates = false; marking = null; stale('inbox');
       stale.apply(null, { home: ['conns'], search: ['conns'], connections: ['conns', 'netIns'], introductions: ['intros'], profile: ['profile', 'blocks'] }[state.tab]);
       staleLike.apply(null, { home: [], search: ['onboarding'], connections: [], introductions: ['offnet', 'outcomes'], profile: ['trust'] }[state.tab]);
       render(); enter(way * 0.5); // the new tab comes in from the side it sits on
@@ -1312,6 +1346,8 @@
       var k = el.getAttribute('data-k'), input = document.getElementById('pp'); if (!input || state.country === k) return;
       state.country = k; var p = readPhone(input.value, k); state.country = p.country; input.value = layout(p.digits, p.country); state.draft.pp = input.value; haptic('tick'); paintPhone(p);
     },
+    introStart: function () { state.introNew = true; state.search = state.compose = state.found = state.results = null; render(); window.scrollTo(0, 0); },
+    introCancel: function () { state.introNew = false; state.search = state.compose = state.found = state.results = null; render(); },
     aboutSkip: function () { setSetup({ about: true }); state.setupView = null; render(); },
     aboutOff: function () { try { localStorage.setItem('olora.aboutOff.' + state.owner, '1'); } catch (e) { /* hidden for this visit */ } render(); },
     stepBack: function (el) { state.setupView = el.getAttribute('data-k'); if (state.setupView === 'visibility') setSetup({ net: false, about: false }); if (state.setupView === 'about') setSetup({ net: false, about: false }); render(); },
@@ -1323,8 +1359,13 @@
     rmPhone: function () { sure('Remove your contact number?', 'Remove number', function () { savePhone(null, 'Number removed'); }); },
     checkAccount: function () { state.checkAccount = false; state.moderation = null; Object.keys(state.load).forEach(function (k) { stale(k); }); render(); },
     consentManage: function () { state.consentManage = true; render(); focusHeading(); },
-    allAsks: function () { state.allAsks = true; render(); },
-    introIgnore: function (el) { var h = ignored(); h[el.getAttribute('data-id')] = 1; Object.keys(h).slice(0, -50).forEach(function (k) { delete h[k]; }); try { localStorage.setItem('olora.ignored.' + state.owner, JSON.stringify(h)); } catch (e) { /* hidden for this visit only */ } toast('Hidden. It closes by itself on ' + el.getAttribute('data-when') + '.', true, true); render(); },
+    allUpdates: function () { state.allUpdates = !state.allUpdates; render(); },
+    openIntro: function (el) {
+      var id = el.getAttribute('data-id');
+      run(function () { return call('GET', '/v1/introductions/' + encodeURIComponent(id)).then(function (j) { state.intro = j.introduction; stale('intros'); }); }, 'open-intro').then(function () {
+        var card = root.querySelector('[data-intro="' + id.replace(/["\\]/g, '') + '"]'); if (card) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'center' }); }
+      });
+    },
     pickPhoto: function () { var f = document.getElementById('photoFile'); if (f) f.click(); },
     rmPhoto: function () { sure('Remove your photo?', 'Remove photo', function () { run(function () { return call('DELETE', '/v1/profile/photo').then(photoSaved('Photo removed')); }, 'photo'); }); },
     secSend: function (el) {
@@ -1370,10 +1411,11 @@
         toast('Your data was downloaded.', true);
       }); }, 'export');
     },
+    inboxFilter: function (el) { state.inboxFilter = el.getAttribute('data-k'); render(); },
     filter: function (el) { state.connFilter = el.getAttribute('data-k'); render(); },
-    ask: function (el) { state.sub = null; state.tab = 'search'; state.compose = { connectorId: el.getAttribute('data-c'), name: el.getAttribute('data-name'), username: state.search.username, target: state.search.result.target.displayName }; render(); var m = document.getElementById('ms'); if (m) { m.focus(); } },
+    ask: function (el) { state.sub = null; state.tab = state.introNew ? 'introductions' : 'search'; state.compose = { connectorId: el.getAttribute('data-c'), name: el.getAttribute('data-name'), username: state.search.username, target: state.search.result.target.displayName }; render(); var m = document.getElementById('ms'); if (m) { m.focus(); } },
     cancelCompose: function () { state.compose = null; render(); },
-    intro: function (el) { var id = el.getAttribute('data-id'); act(function () { return call('POST', '/v1/introductions/' + encodeURIComponent(id) + '/transitions', { action: el.getAttribute('data-act') }, { idem: uuid() }).then(function (j) { if (state.intro && state.intro.id === id) state.intro = j.introduction; }, function (e) { stale('intros', 'inbox'); if (e && /^(NOT_ELIGIBLE|INVALID_STATE|EXPIRED|NOT_FOUND)$/.test(e.code)) { toast({ NOT_ELIGIBLE: 'This introduction isn’t possible any more. You can decline it or let it close.', EXPIRED: 'This request has closed.' }[e.code] || 'This request has already been settled.'); return Promise.reject({ said: true }); } throw e; }); }, INTRO_DONE[el.getAttribute('data-act')] || 'Saved', ['intros'], 'intro:' + id); },
+    intro: function (el) { var id = el.getAttribute('data-id'); act(function () { return call('POST', '/v1/introductions/' + encodeURIComponent(id) + '/transitions', { action: el.getAttribute('data-act') }, { idem: uuid() }).then(function (j) { if (state.intro && state.intro.id === id) state.intro = j.introduction; }, function (e) { stale('intros', 'inbox'); if (e && /^(NOT_ELIGIBLE|INVALID_STATE|EXPIRED|NOT_FOUND)$/.test(e.code)) { toast({ NOT_ELIGIBLE: 'This introduction isn’t possible any more.', EXPIRED: 'This request has closed.' }[e.code] || 'This request has already been settled.'); return Promise.reject({ said: true }); } throw e; }); }, INTRO_DONE[el.getAttribute('data-act')] || 'Saved', ['intros'], 'intro:' + id); },
     confirm: function (el) { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(el.getAttribute('data-id')) + '/confirm'); }, 'Connected', ['conns'], 'connection:' + el.getAttribute('data-id')); },
     declineConn: function (el) { var id = el.getAttribute('data-id'); sure('Decline this request?', 'Decline request', function () { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(id) + '/decline'); }, 'Declined', ['conns'], 'connection:' + id); }); },
     withdraw: function (el) { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(el.getAttribute('data-id')) + '/revoke'); }, 'Withdrawn', ['conns'], 'connection:' + el.getAttribute('data-id')); },
@@ -1528,7 +1570,7 @@
       }); }, 'profile');
     },
     composeForm: function () {
-      var c = state.compose; run(function () { return call('POST', '/v1/introductions', { connectorId: c.connectorId, targetUsername: c.username, message: val('ms'), purpose: val('pu') || undefined }, { idem: uuid() }).then(function () { state.compose = null; state.search = null; clearDraft('ms'); toast('Request sent', true); stale('intros'); }); }, 'compose');
+      var c = state.compose; run(function () { return call('POST', '/v1/introductions', { connectorId: c.connectorId, targetUsername: c.username, message: val('ms'), purpose: val('pu') || undefined }, { idem: uuid() }).then(function () { state.compose = null; state.search = null; clearDraft('ms'); toast('Request sent', true); state.introNew = false; stale('intros'); }); }, 'compose');
     },
     secEmailForm: function () {
       var code = val('sc').trim(); if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
@@ -1604,7 +1646,7 @@
     if (DO[el.getAttribute('data-do')]) DO[el.getAttribute('data-do')](el);
   });
   root.addEventListener('change', function (ev) { var e = ev.target; if (e && e.name === 'vis') state.draft.vis = e.value; });
-  root.addEventListener('toggle', function (ev) { var d = ev.target; if (d && d.classList && d.classList.contains('ask-row')) { state.askOpen[d.getAttribute('data-intro')] = d.open; return; } if (d && d.id === 'moreFold' && d.open !== !!state.moreOpen) { state.moreOpen = d.open; render(); return; } if (d && d.id === 'orbFold' && d.open === !!state.orbMin) { state.orbMin = !d.open; render(); } if (d && d.id === 'orbList') state.orbListOpen = d.open; }, true);
+  root.addEventListener('toggle', function (ev) { var d = ev.target; if (d && d.id === 'moreFold' && d.open !== !!state.moreOpen) { state.moreOpen = d.open; render(); return; } if (d && d.id === 'orbFold' && d.open === !!state.orbMin) { state.orbMin = !d.open; render(); } if (d && d.id === 'orbList') state.orbListOpen = d.open; }, true);
   root.addEventListener('change', function (ev) { if (ev.target && ev.target.type === 'checkbox') haptic(ev.target.checked ? 'toggleOn' : 'toggleOff'); });
   root.addEventListener('change', function (ev) { var el = ev.target; if (el && (el.tagName === 'INPUT' || el.tagName === 'SELECT') && el.getAttribute('data-do') && DO[el.getAttribute('data-do')]) DO[el.getAttribute('data-do')](el); });
   root.addEventListener('submit', function (ev) {

@@ -22,39 +22,39 @@ const ask = async (p, uname, note) => {
   await p.page.fill('#ms', note); await p.page.click('#composeForm button[type=submit]'); await t.see(p, 'Request sent');
 };
 const inbox = async (p) => { await p.page.reload(); await t.tab(p, 'Introduction'); await p.page.waitForSelector('[data-intro]'); };
-const openRow = async (p) => { if (!(await p.page.locator('.ask-row').first().getAttribute('open') !== null)) await p.page.locator('.ask-row summary').first().click(); await p.page.waitForSelector('.ask-row[open]'); }; // the newest request, opened for its details
 
 // ---- new request -> waiting for the connector: each person is told what happens next
 await ask(ana, 'q.cy', 'Hello Cy, a short note to introduce myself properly.');
-await inbox(ana); await t.see(ana, 'Waiting for Bo'); await openRow(ana);
+await inbox(ana); await t.see(ana, 'Waiting for Bo Quality to decide whether to pass it on');
 assert.equal(await ana.page.locator('button[data-act=connector_accept]').count(), 0, 'the requester has no connector action');
 assert.equal(await ana.page.locator('button[data-act=requester_cancel]').count(), 1, 'the requester can cancel');
-await inbox(bo); await t.see(bo, 'Ana Quality would like to meet Cy Quality'); await t.see(bo, 'If you say yes, Cy is asked next');
+await inbox(bo); await t.see(bo, 'Needs your answer'); await t.see(bo, 'If you accept, the request goes to Cy Quality, who then decides separately');
 assert.equal(await bo.page.locator('button[data-act=target_accept]').count(), 0, 'the connector cannot answer for the recipient');
-await bo.page.click('button[data-act=connector_accept]'); await t.see(bo, 'Waiting for Cy');
+await bo.page.click('button[data-act=connector_accept]'); await t.see(bo, 'Passed on');
 // ---- waiting for the recipient
-await inbox(cy); await t.see(cy, 'Ana Quality would like to meet you'); await t.see(cy, 'introduced only if you say yes');
+await inbox(cy); await t.see(cy, 'Needs your answer'); await t.see(cy, 'If you accept, you and Ana Quality are introduced');
 assert.equal(await cy.page.locator('button[data-act=connector_accept]').count(), 0, 'the recipient cannot answer for the connector');
-await inbox(ana); await t.see(ana, 'Bo said yes. Waiting for Cy'); // what has already been approved is shown
+await inbox(ana); await t.see(ana, 'Waiting for Cy Quality to agree. Nothing is shared until they do');
+assert.ok((await ana.page.locator('ol.track li.done strong').allInnerTexts()).some((x) => /Bo Quality agreed to pass it on/.test(x)), 'what has already been approved is shown');
 // a second tap cannot submit twice
 await cy.page.reload(); await t.tab(cy, 'Introduction'); await cy.page.waitForSelector('button[data-act=target_accept]');
 await cy.page.evaluate(() => { const b = document.querySelector('button[data-act=target_accept]'); b.click(); b.click(); b.click(); });
-await cy.page.waitForSelector('.ask-row small:text-is("Introduced")'); await cy.page.waitForTimeout(500);
+await t.see(cy, 'You are introduced'); await cy.page.waitForTimeout(500);
 assert.equal(await cy.page.locator('[role=alert]').count(), 0, 'no error from the repeated taps');
-assert.equal(sql(`select count(*) from introduction_requests i join users u on u.id = i.requester_id where i.status = 'accepted' and u.username = 'q.ana'`), '1', 'exactly one introduction was accepted');
+assert.equal(sql(`select count(*) from introduction_requests where status = 'accepted'`), '1', 'exactly one introduction was accepted');
 // ---- completed
-await inbox(ana); await ana.page.waitForSelector('.ask-row small:text-is("Introduced")'); assert.ok(!(await ana.page.content()).includes('@example.test'), 'no contact details are exposed');
+await inbox(ana); await t.see(ana, 'Introduced.'); assert.ok(!(await ana.page.content()).includes('@example.test'), 'no contact details are exposed');
 
 // ---- cancelled by the requester
 await ask(ana, 'q.cy', 'A second request that I will withdraw again.');
-await inbox(ana); await openRow(ana); await ana.page.click('button[data-act=requester_cancel]'); if (await ana.page.locator('dialog.sheet button[data-sheet=yes]').count()) await t.yes(ana); await ana.page.waitForSelector('.ask-row small:text-is("Cancelled")');
-await inbox(ana); assert.equal(await ana.page.locator('.ask-row small:text-is("Cancelled")').count(), 1); assert.equal(await ana.page.locator('button[data-act=requester_cancel]').count(), 0);
+await inbox(ana); await ana.page.click('button[data-act=requester_cancel]'); if (await ana.page.locator('dialog.sheet button[data-sheet=yes]').count()) await t.yes(ana); await t.see(ana, 'Request cancelled');
+await inbox(ana); await t.click(ana, 'Declined or expired'); await t.see(ana, 'The requester cancelled this. Nothing was shared'); assert.equal(await ana.page.locator('ol.track li.end:has-text("Cancelled by the requester")').count(), 1);
 await t.shot(ana, 'intro-cancelled');
 // ---- expired (the server's own status, set directly because the clock cannot be moved here)
 await ask(ana, 'q.cy', 'A third request that nobody answers.');
 sql(`update introduction_requests set status = 'expired', decided_at = now() where status = 'pending_connector'`);
-await inbox(ana); await t.see(ana, 'No answer in time');
-await inbox(bo); await t.see(bo, 'No answer in time'); assert.equal(await bo.page.locator('button[data-act=connector_accept]').count(), 0, 'no action is offered on an ended request');
+await inbox(ana); await t.click(ana, 'Declined or expired'); await t.see(ana, 'No answer arrived in time, so this ended'); await t.see(ana, 'You can send a new request');
+await inbox(bo); await t.click(bo, 'Declined or expired'); await t.see(bo, 'The requester can send a new request'); assert.equal(await bo.page.locator('button[data-act=connector_accept]').count(), 0, 'no action is offered on an ended request');
 await t.noSideScroll(ana, 'introduction states');
 
 // ---- Find people: a failed list says so and offers a retry; the retry works

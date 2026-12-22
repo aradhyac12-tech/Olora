@@ -77,7 +77,7 @@ test('10: the answer is lost on the way: repeating the same send returns the sam
 test('nobody answers: after seven days it is shown as closed, the asker is told once, and it no longer stands in the way', { skip }, async () => {
   const { w, R, C, T, ask, act, open, waiting } = await three(); const id = await open();
   await q(`ALTER TABLE introduction_requests DISABLE TRIGGER USER`); try { await q(`UPDATE introduction_requests SET created_at = now() - interval '8 days', expires_at = now() - interval '1 day' WHERE id = $1`, [id]); } finally { await q(`ALTER TABLE introduction_requests ENABLE TRIGGER USER`); }
-  assert.equal((await w.expect(200, R, 'GET', `/v1/introductions/${id}`)).introduction.status, 'expired', 'told as it is, before anything has swept'); assert.equal((await w.expect(200, R, 'POST', '/v1/introductions/people', {})).people[0].latest.state, 'expired'); assert.equal(await waiting(C), 0);
+  assert.equal((await w.expect(200, R, 'GET', `/v1/introductions/${id}`)).introduction.status, 'expired', 'told as it is, before anything has swept'); assert.equal((await w.expect(200, R, 'GET', '/v1/network/tree')).destinations[0].latest.state, 'expired'); assert.equal(await waiting(C), 0);
   const again = await ask(R, C, T); assert.equal(again.status, 201, again.text); assert.equal((await q(`SELECT status FROM introduction_requests WHERE id = $1`, [id]))[0]!.status, 'expired');
   assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE request_id = $1 AND event_type = 'introduction_expired' AND recipient_user_id = $2`, [id, R.id]), 1); assert.equal((await act(C, id, 'connector_accept')).json.error.code, 'INVALID_STATE');
 });

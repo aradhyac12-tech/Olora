@@ -8,7 +8,6 @@ import { SearchService, pgSearchDeps } from '../../src/search/service.ts';
 import { UsernameService } from '../../src/social/username.ts';
 import { StrengthService } from '../../src/strength/service.ts';
 import { TreeService } from '../../src/strength/tree.ts';
-import { IntroPeopleService } from '../../src/introductions/people.ts';
 import { InstagramService } from '../../src/social/instagram.ts';
 import { ConnectionService } from '../../src/social/connections.ts';
 import { ProfileService } from '../../src/social/profile.ts';
@@ -77,7 +76,7 @@ export async function world(o: WorldOptions = {}) {
   const accountSecurity = new AccountSecurityService(p, cfg.mailer, auth, { passwordSignup: o.security?.passwordSignup });
   const security = o.security ? { security: accountSecurity, passkeys: new PasskeyService(accountSecurity, auth, o.security.passkeys ?? null) } : undefined;
   const strengthSvc = new StrengthService(p);
-  const app = buildApp({ security, service: intro, auth, search, social: { policy: o.policy ? new PolicyService(p) : undefined, inbox: new InboxService(p), strength: strengthSvc, tree: new TreeService(p, strengthSvc), introPeople: new IntroPeopleService(p, strengthSvc), usernames: new UsernameService(p), instagram: new InstagramService(p, { provider: null }), connections,
+  const app = buildApp({ security, service: intro, auth, search, social: { policy: o.policy ? new PolicyService(p) : undefined, inbox: new InboxService(p), strength: strengthSvc, tree: new TreeService(p, strengthSvc), usernames: new UsernameService(p), instagram: new InstagramService(p, { provider: null }), connections,
     profile: new ProfileService(p), safety, account: new AccountService(p), intro, search, limits, trust, limiter },
     authRateLimit: { max: 10_000, timeWindow: '1 minute' }, searchRateLimit: { max: 10_000, timeWindow: '1 minute' }, sharedLimiter: o.sharedLimiter, logger: o.logger });
   await app.ready();

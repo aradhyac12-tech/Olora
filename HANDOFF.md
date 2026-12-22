@@ -1,14 +1,12 @@
-# UPDATE 2026-12-23 (Introductions redesign, new thread) — newest, read first
-- DONE: the Introduction page is rebuilt around one question, "who can introduce me?" (`web/introductions.js`, `docs/INTRODUCTIONS.md`). Two rings, people you know and people you could meet, turn until they line up; one action, Introduce. Search by name, university, organization or interest. New `POST /v1/introductions/people` (`apps/api/src/introductions/people.ts`). It replaces the Living Tree and the short-lived Constellation. `GET /v1/network/tree` stays for installed apps. No migration.
-- FIXED (each has a test): headlines were sent by the network API; a request stayed on screen and in the badge count after a block; people barred from introductions were offered although the request was always refused; **nothing in the server ever ran `expireDue()`**, so unanswered requests stayed open past 7 days and blocked a new one (now every 10 minutes, soon after start, and at once for the same request); the outcome buttons said `aria-pressed="undefined"`.
+# UPDATE 2026-12-23 (Introduction Constellation kept, fixes underneath) — newest, read first
+- **OWNER DECISION: the Introduction page is the Introduction Constellation (`web/constellation.js`, `docs/INTRODUCTION_CONSTELLATION.md`). Do not redesign or replace it.** A different design ("two rings", commit 0406b82) was tried and rejected the same day; the page is back to exactly how it looked in dc27cfa.
+- FIXED underneath, none visible as a design change (each has a test): headlines were sent by the network API; a request stayed on screen and in the badge count after a block; people barred from introductions were offered although the request was always refused; nothing in the server ever ran `expireDue()`, so unanswered requests stayed open past 7 days and blocked a new one (now every 10 minutes, soon after start, and at once for the same request); answering a request that is already over says so plainly; the outcome buttons said `aria-pressed="undefined"`.
 - ALSO in this branch: `web/thread.js` is a dense folding ribbon with loose fibres, on every signed-out screen. Home no longer scrolls sideways by 2 px on phones.
-- EXECUTED locally (Node 22, PostgreSQL 16, Chrome headless): see the RESULTS line below.
-- RESULTS: typecheck clean; unit 313 passed; PG 375 tests, 0 skipped: 374 passed in the full run, the one failure was an old expectation of the inbox response and passes after its update (that file re-run alone, not the full suite); build OK; `audit-actions` none missing. Browser journeys one by one: 29 of 36 pass, including introductions, engage, onboard, findbar, notices, thread and a11y2.
-- FAIL, all failing before this work too: quality and trust (all their introduction steps now pass; they stop later at the old orb / old Identity chip), a11y, orb, relationships, speed, ux. They look for older Orb, Privacy, Profile and Home screens or labels.
-- GitHub Actions on 0406b82: typecheck, unit 313, migrations, PG 375/375, TLS 6 all pass. The browser step stops at `quality` (first failing journey ends the run), so the job is red and will stay red until the 7 old journeys are updated.
-- NOT RUN: real Render / Supabase / Vercel, a real Android phone (frame rate, haptics), screen reader.
-- OPEN: `purgeClosed()` is also never scheduled, so closed requests are kept for good. How long to keep them is a policy decision, so it was left alone.
-- Deploy: web (Vercel) and API (Render) both need this change; the new page needs the new endpoint.
+- EXECUTED locally (Node 22, PostgreSQL 16, Chrome headless): typecheck clean; unit 308/308; PG 369/369, 0 skipped.
+- Browser journeys: being updated for the current Orb, Trust and Home screens; see the next commit.
+- NOT RUN: real Render / Supabase / Vercel, a real Android phone (frame rate, pinch), screen reader.
+- OPEN: `purgeClosed()` is never scheduled, so closed requests are kept for good. How long to keep them is a policy decision.
+- Deploy: web (Vercel) and API (Render) both need this change. An older API still works, without estimates for the other routes. No migration.
 
 # UPDATE 2026-12-09 (Phase 1-3: TLS, cookie sessions, migrations, CI) — newest, read first
 - Migrations are current through **0053** (`docs/MIGRATIONS.md` is the authoritative inventory; `database/migration-state.sql` checks a live database).

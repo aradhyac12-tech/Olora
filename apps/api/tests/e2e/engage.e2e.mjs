@@ -40,27 +40,32 @@ await ava.page.click('section.card:has-text("People on OLOra") button[data-do=op
 await t.click(ava, 'Yes, this is them'); await t.click(ava, 'Request introduction'); await ava.page.click('button[data-do=ask]'); await ava.page.waitForSelector('#composeForm');
 await ava.page.selectOption('#pu', 'mentorship'); await ava.page.fill('#ms', 'I am starting a biotech company and would value your advice on grants.');
 await ava.page.click('#composeForm button[type=submit]'); await t.see(ava, 'Request sent');
-const row = async (p, who, say) => { await p.page.reload(); await t.tab(p, 'Introduction'); await p.page.waitForSelector(`.ask-row:has-text("${who}"):has-text("${say}")`); };
-await row(ava, 'Tess Ward', 'Waiting for Carl'); await ava.page.click('.ask-row summary'); await t.see(ava, 'Purpose: Mentorship'); await t.shot(ava, 'progress-waiting-connector'); await t.noSideScroll(ava, 'progress');
+await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('ol.track'); await t.see(ava, 'Purpose: Mentorship');
+const stage = async (p, cls) => p.page.locator(`ol.track li.${cls} strong`).allInnerTexts();
+assert.deepEqual(await stage(ava, 'done'), ['Request sent']); assert.deepEqual(await stage(ava, 'now'), ['Waiting for Carl Ito']);
+assert.equal(await ava.page.locator('ol.track li.done:has-text("Introduction completed")').count(), 0, 'a pending request is never shown as completed');
+await t.shot(ava, 'progress-waiting-connector'); await t.noSideScroll(ava, 'progress');
 // Tess cannot see it until Carl agrees
 await t.tab(tess, 'Introduction'); await tess.page.reload(); await t.tab(tess, 'Introduction'); assert.equal(await tess.page.locator('[data-intro]').count(), 0, 'the target sees nothing before the connector agrees');
 // Carl decides
 await carl.page.reload(); await t.tab(carl, 'Introduction'); await carl.page.waitForSelector('button[data-act=connector_accept]'); await t.see(carl, 'Purpose: Mentorship'); await t.shot(carl, 'needs-action');
 await carl.page.click('button[data-act=connector_accept]'); await carl.page.waitForSelector('button[data-act=connector_accept]', { state: 'detached' });
-await row(ava, 'Tess Ward', 'Carl said yes. Waiting for Tess'); await t.shot(ava, 'progress-waiting-recipient');
+await ava.page.reload(); await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('ol.track');
+assert.deepEqual(await stage(ava, 'now'), ['Waiting for Tess Ward']); assert.deepEqual(await stage(ava, 'done'), ['Request sent', 'Carl Ito agreed to pass it on']); await t.shot(ava, 'progress-waiting-recipient');
 // Tess agrees
-await tess.page.reload(); await t.tab(tess, 'Introduction'); await tess.page.waitForSelector('button[data-act=target_accept]'); await t.see(tess, 'only if you say yes'); await tess.page.click('button[data-act=target_accept]');
-await row(ava, 'Tess Ward', 'Introduced'); await ava.page.click('.ask-row summary'); await t.see(ava, 'Olora shares no email or phone'); await t.shot(ava, 'progress-completed'); await t.noSideScroll(ava, 'completed');
+await tess.page.reload(); await t.tab(tess, 'Introduction'); await tess.page.waitForSelector('button[data-act=target_accept]'); await t.see(tess, 'If you accept'); await tess.page.click('button[data-act=target_accept]');
+await ava.page.reload(); await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('ol.track li.done:has-text("Introduction completed")');
+await t.see(ava, 'Olora does not share anyone’s email or phone'); assert.equal(await stage(ava, 'now').then((x) => x.length), 0); await t.shot(ava, 'progress-completed'); await t.noSideScroll(ava, 'completed');
 const everything = await ava.page.content(); assert.ok(!/@example\.test|\+91|\+996/.test(everything), 'no contact details are exposed');
 
 // ---- the week, counted from what happened
 await t.tab(ava, 'Home'); await ava.page.waitForSelector('section.card:has-text("Recent activity")'); await t.see(ava, 'introduction accepted');
 assert.equal((await ava.page.textContent('section.card:has-text("Recent activity")')).includes('1 introduction accepted'), true); await t.shot(ava, 'your-week');
 // notification preference: progress updates can be hidden; the setting is honest about what it does not cover
-await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('.ask-new, .ask-row');
+await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('button.update'); assert.ok(await ava.page.locator('button.update').count() > 0, 'there is a real update to hide');
 await t.tab(ava, 'Profile'); await ava.page.click('button.rowlink:has-text("Settings")'); await t.see(ava, 'Requests that need your answer are always shown'); await t.see(ava, 'Updates appear in the app');
 await ava.page.uncheck('input[data-do=progressPref]'); await t.see(ava, 'Saved'); await t.shot(ava, 'settings-notifications'); await t.noSideScroll(ava, 'settings notifications');
-await ava.page.reload(); await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('[data-intro]'); assert.equal(await ava.page.locator('.ask-new').count(), 0, 'progress updates are hidden');
+await ava.page.reload(); await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('[data-intro]'); assert.equal(await ava.page.locator('button.update').count(), 0, 'progress updates are hidden');
 // someone with no network gets honesty, not invented people
 const nia = await join('nia', 'Nia Park', 'eng.nia'); await t.tab(nia, 'Home'); await t.see(nia, 'Members who chose to be discoverable on OLOra'); await t.see(nia, 'Discoverable on OLOra'); assert.equal(await nia.page.locator(':text("Connected to you through")').count(), 0, 'no invented connection'); await t.shot(nia, 'empty-network'); await t.noSideScroll(nia, 'empty discover');
 // ---- a declined introduction ends visibly where it stopped, and the person asking is told plainly
@@ -69,5 +74,7 @@ await t.lookup(nia, 'eng.tess'); await t.click(nia, 'Yes, this is them'); await 
 await nia.page.fill('#ms', 'Hello, I would like to learn about your work.'); await nia.page.click('#composeForm button[type=submit]'); await t.see(nia, 'Request sent');
 await carl.page.reload(); await t.tab(carl, 'Introduction'); await carl.page.waitForSelector('button[data-act=connector_decline]'); await carl.page.click('button[data-act=connector_decline]');
 if (await carl.page.locator('dialog.sheet button[data-sheet=yes]').count()) await t.yes(carl);
-await row(nia, 'Tess Ward', 'Didn’t go ahead'); assert.ok(!/Carl[^·]*declin/i.test(await nia.page.textContent('.requests')), 'it ended; who ended it is not said'); await t.shot(nia, 'progress-declined');
+await nia.page.reload(); await t.tab(nia, 'Introduction'); await t.click(nia, 'Declined or expired'); await nia.page.waitForSelector('ol.track li.end'); await t.click(nia, 'Completed'); assert.equal(await nia.page.locator('ol.track li.end').count(), 0, 'a declined introduction is not listed as completed'); await t.click(nia, 'Declined or expired'); await nia.page.waitForSelector('ol.track li.end');
+assert.deepEqual(await stage(nia, 'end'), ['Carl Ito: Declined']); assert.equal(await nia.page.locator('ol.track li.done:has-text("Introduction completed")').count(), 0);
+assert.equal(await nia.page.locator('ol.track li.done:has-text("Tess Ward")').count(), 0, 'the recipient never agreed'); await t.shot(nia, 'progress-declined');
 await t.stop(); t.done('E2E engage');

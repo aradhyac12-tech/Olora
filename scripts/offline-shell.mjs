@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const SHELL = ['index.html', 'config.js', 'build.js', 'boot.js', 'load.js', 'app.js', 'signin.js', 'phone-lib.js', 'contacts.js', 'network.js', 'discover.js', 'webpush.js', 'orb.js', 'thread.js', 'introductions.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'qr-gen.js', 'qr-scan.js', 'trust.js', 'staff.js', 'update.js', 'gestures.js', 'styles.css', 'manifest.webmanifest', 'logo.svg', 'favicon.svg', 'icon-192.png',
+export const SHELL = ['index.html', 'config.js', 'build.js', 'boot.js', 'load.js', 'app.js', 'signin.js', 'phone-lib.js', 'contacts.js', 'network.js', 'discover.js', 'webpush.js', 'orb.js', 'thread.js', 'constellation.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'qr-gen.js', 'qr-scan.js', 'trust.js', 'staff.js', 'update.js', 'gestures.js', 'styles.css', 'manifest.webmanifest', 'logo.svg', 'favicon.svg', 'icon-192.png',
   'privacy.html', 'terms.html', 'data-deletion.html', 'legal.css',
   'fonts/figtree-latin-400-normal.woff2', 'fonts/figtree-latin-500-normal.woff2', 'fonts/figtree-latin-600-normal.woff2'];
 

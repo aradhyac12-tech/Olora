@@ -11,7 +11,6 @@ import { poolOptions, urlWarnings } from './dbConfig.ts';
 import { UsernameService } from '../social/username.ts';
 import { StrengthService } from '../strength/service.ts';
 import { TreeService } from '../strength/tree.ts';
-import { IntroPeopleService } from '../introductions/people.ts';
 import { InstagramService, metaProvider, unifiedProvider } from '../social/instagram.ts';
 import { ConnectionService } from '../social/connections.ts';
 import { ProfileService } from '../social/profile.ts';
@@ -60,7 +59,7 @@ const instagram = new InstagramService(pool, { logger, provider: cfg.instagram ?
 const safety = new SafetyService(pool, { logger });
 const limiter = new PgRateLimiter(pool);
 const strengthSvc = new StrengthService(pool, logger);
-const social = { policy: new PolicyService(pool, { logger }), inbox: new InboxService(pool, { logger }), strength: strengthSvc, tree: new TreeService(pool, strengthSvc), introPeople: new IntroPeopleService(pool, strengthSvc), usernames: new UsernameService(pool, { logger }), instagram, connections, profile: new ProfileService(pool, { logger }), safety, account: new AccountService(pool, { logger }), intro: service, search, limiter,
+const social = { policy: new PolicyService(pool, { logger }), inbox: new InboxService(pool, { logger }), strength: strengthSvc, tree: new TreeService(pool, strengthSvc), usernames: new UsernameService(pool, { logger }), instagram, connections, profile: new ProfileService(pool, { logger }), safety, account: new AccountService(pool, { logger }), intro: service, search, limiter,
   trust: buildTrust(pool, trustCfg, { connections, safety, intro: service, search, logger }) };
 logger.info('trust.config', { mailProvider: trustCfg.mailer.name, identityReview: social.trust.capabilities.identityReview, requireVerifiedContact: trustCfg.requireVerifiedContact });
 const accountSecurity = new AccountSecurityService(pool, trustCfg.mailer, auth, { logger, passwordSignup: cfg.passwordSignup, appBaseUrl: trustCfg.appBaseUrl });
