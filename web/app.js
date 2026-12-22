@@ -592,33 +592,16 @@
     else { mood = 'empty'; text = 'Your network starts with people you know.'; }
     return { text: text, mood: mood, known: known, waitI: waitI, waitC: waitC };
   }
-  /** The Living Thread (static form, see thread.js): a ribbon of fine strands that gathers to a point at both ends and swells to a lens in the middle, with a dot for each confirmed connection (up to 40).
-   *  Drawn from fixed numbers (no randomness), so a redraw never changes it. Strand count follows the number of confirmed connections (14 with none, up to 38); no connections means no dots.
-   *  It is decoration of real counts only: it never grows unless a connection was actually confirmed. */
+  /** The Living Thread (static form, see thread.js): one ribbon of fine lines that folds over itself, with a dot for each confirmed connection (up to 40). It uses the same shape as the moving one
+   *  (O.threadRibbon), drawn from fixed numbers, so a redraw never changes it. It shows until the canvas starts, and stays where a canvas is unavailable. */
   function thread(known) {
-    var dots = Math.min(known, 40), n = 14 + Math.min(known, 12) * 2, W = 320, H = 118, C = H / 2, out = '', pulses = '', pts = '', grp = ['', '', ''];
-    var seed = function (i, m) { var v = Math.sin(i * 12.9898 + m * 78.233) * 43758.5453; return v - Math.floor(v); };
-    var env = function (x) { return 0.06 + 0.94 * Math.pow(Math.sin(Math.PI * x / W), 1.15); };
-    var lane = [];
-    for (var k = 0; k < n; k++) {
-      var t = (seed(k, 1) * 2 - 1), ph = seed(k, 2) * 6.28, f1 = 0.018 + seed(k, 3) * 0.02, f2 = 0.05 + seed(k, 4) * 0.04, amp = 12 + seed(k, 5) * 14, d, pp = [];
-      for (var x = 0; x <= W; x += 8) {
-        var e = env(x), y = C + e * (t * 40 + amp * Math.sin(x * f1 + ph) * 0.6 + 4 * Math.sin(x * f2 + ph * 2)) + 0.8 * Math.sin(x * 0.06 + k);
-        pp.push([x, y]);
-      }
-      lane.push({ t: t, ph: ph, f1: f1, f2: f2, amp: amp });
-      d = 'M' + pp[0][0] + ' ' + pp[0][1].toFixed(1);
-      for (var i = 1; i < pp.length - 1; i++) d += ' Q' + pp[i][0] + ' ' + pp[i][1].toFixed(1) + ' ' + ((pp[i][0] + pp[i + 1][0]) / 2) + ' ' + ((pp[i][1] + pp[i + 1][1]) / 2).toFixed(1);
-      d += ' L' + pp[pp.length - 1][0] + ' ' + pp[pp.length - 1][1].toFixed(1);
-      if (k === 2 || k === (n >> 1) || k === n - 3) pulses += '<path class="t-pulse p' + (pulses.split('t-pulse').length - 1) % 3 + '" pathLength="100" d="' + d + '"/>';
-      grp[k % 3] += '<path class="t-layer l' + (k % 3) + '" d="' + d + '" stroke-width="' + (0.5 + seed(k, 6) * 0.4).toFixed(2) + '" opacity="' + (0.3 + seed(k, 7) * 0.4).toFixed(2) + '"/>';
+    var dots = Math.min(known, 40), n = 60, W = 320, H = 140, out = '', pts = '', at = window.Olora.threadRibbon;
+    function xy(u, s) { var p = at(u, s); return [(W / 2 + p[0] * W / 2 * 1.06).toFixed(1), (H / 2 + p[1] * H / 2).toFixed(1)]; }
+    if (at) {
+      for (var k = 0; k < n; k++) { var d = ''; for (var i = 0; i <= 40; i++) d += (i ? 'L' : 'M') + xy(k / (n - 1) * 2 - 1, i / 40).join(' '); out += '<path class="t-layer" d="' + d + '" stroke-width="' + (k % 9 === 4 || k === 0 || k === n - 1 ? '1' : '.55') + '" opacity=".7"/>'; }
+      for (var j = 0; j < dots; j++) { var q = xy(0.64 * (((j + 1) * 0.7548776662) % 1) - 0.32, 0.12 + 0.76 * (((j + 1) * 0.6180339887) % 1)); pts += '<circle class="t-dot" cx="' + q[0] + '" cy="' + q[1] + '" r="2"/>'; } // one dot per confirmed connection
     }
-    for (var g = 0; g < 3; g++) out += '<g class="t-grp g' + g + '">' + grp[g] + '</g>';
-    for (var j = 0; j < dots; j++) { // one dot per confirmed connection, resting on one of the strands
-      var L = lane[Math.floor(seed(j, 8) * lane.length)], dx = 36 + seed(j, 9) * (W - 72), e2 = env(dx), dy = C + e2 * (L.t * 30 + L.amp * Math.sin(dx * L.f1 + L.ph) * 0.6 + 4 * Math.sin(dx * L.f2 + L.ph * 2));
-      pts += '<circle class="t-dot" cx="' + dx.toFixed(1) + '" cy="' + dy.toFixed(1) + '" r="' + (1.1 + seed(j, 10) * 1.2).toFixed(1) + '"/>';
-    }
-    return '<div class="thread" data-known="' + dots + '"><svg class="thread-static" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">' + out + pulses + pts + '<circle class="t-knot" cx="' + (W - 6) + '" cy="' + C + '" r="2.8"/></svg></div>';
+    return '<div class="thread" data-known="' + dots + '"><svg class="thread-static" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">' + out + pts + '<circle class="t-knot" cx="' + (W - 6) + '" cy="' + H / 2 + '" r="2.8"/></svg></div>';
   }
   /** Needs your attention: only rendered when the server says something is waiting. Each row goes straight to the place where it is answered. */
   function attention(f) {
@@ -657,7 +640,7 @@
   var INBOX = [['needs', 'Needs your response'], ['waiting', 'In progress'], ['completed', 'Completed'], ['ended', 'Declined or expired']];
   /** One inbox for every introduction: between members, and requests about people who are not on Olora yet. */
   function introductionsTab(me) {
-    need('intros');
+    need('intros'); need('conns');
     var items = (state.list || []).map(function (i) { return { cat: introCat(i, me), html: introCard(i, me), open: state.intro && state.intro.id === i.id }; });
     var opened = state.intro && !(state.list || []).some(function (x) { return x.id === state.intro.id; });
     if (opened) items.unshift({ cat: introCat(state.intro, me), html: introCard(state.intro, me), open: true });
@@ -671,8 +654,8 @@
     var empty = { needs: 'Nothing needs your response.', waiting: 'Nothing in progress.', completed: 'Nothing completed yet.', ended: 'Nothing declined, cancelled or expired.' }[f];
     var none = !items.length && !loadingIntros && off !== null;
     if (state.introNew) return pageHead('Start an introduction', '') + '<div class="actions"><button type="button" class="ghost back" data-do="introCancel">← Back</button></div>' + composeBlock() + (window.Olora.hubHtml ? window.Olora.hubHtml('search') : hub('search'));
-    return pageHead('Introduction', 'Nobody is introduced until each person agrees.') + '<div class="actions"><button type="button" data-do="introStart">Start an introduction</button></div>' + devAskCard() + updatesBlock() +
-      (none ? '<div class="card empty-state"><h2>No introductions yet</h2><p class="sub">Choose a person, then someone you both know.</p></div>'
+    return pageHead('Introduction', 'Nobody is introduced until each person agrees.') + '<div class="constel-slot"></div>' + devAskCard() + updatesBlock() +
+      (none ? '<div class="card empty-state"><h2>No requests yet</h2><p class="sub">Requests you send, and requests that need your answer, appear here.</p></div>'
         : '<div class="chips segmented" role="group" aria-label="Filter introductions">' + chips + '</div>' +
           panel('intros', 'Introductions', shown.map(function (x) { return x.html; }).join('') || '<div class="card"><p class="empty">' + esc(empty) + '</p></div>', '', false)) +
       '<div class="card list"><button type="button" class="rowlink" data-do="go" data-to="offnet">Reach someone who is not on Olora yet</button></div>' + hub('introductions');

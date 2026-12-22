@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { skip, q, closeDb, world } from './trustHarness.ts';
 after(closeDb);
 type Tree = { me: { displayName: string }; introducers: Array<{ id: string; displayName: string; tie: { band: string; reasons: string[] }; reachable: number; shown: number }>;
-  destinations: Array<{ username: string; displayName: string; introducerId: string; alsoVia: string[]; chance: { band: string } | null; request: { state: string } | null }>; privatePaths: Array<Record<string, unknown>>; more: boolean };
+  destinations: Array<{ username: string; displayName: string; introducerId: string; alsoVia: string[]; chance: { band: string } | null; request: { state: string } | null; routes: Array<{ introducerId: string; chance: { band: string } }>; latest: { id: string; state: string; introducerId: string } | null }>; privatePaths: Array<Record<string, unknown>>; more: boolean };
 
 test('tree: your connections are the branches, each person you could meet appears once under one introducer', { skip }, async () => {
   const w = await world({ policy: true });
@@ -72,4 +72,31 @@ test('tree: a pending request shows on its branch and a duplicate is refused', {
   const t = await w.expect(200, a, 'GET', '/v1/network/tree') as unknown as Tree;
   assert.equal(t.destinations.find((d) => d.displayName === 'Target Tara')!.request!.state, 'pending_connector');
   await w.expect(409, a, 'POST', '/v1/introductions', { connectorId: c.id, targetUsername: t0.username, message: 'Hello again, same request.' });
+});
+
+test('tree: every way to a person comes with its own estimate, best first, and only through people shown here', { skip }, async () => {
+  const w = await world({ policy: true });
+  const a = await w.member('Asker Ayla'), ben = await w.member('Ben Branch'), cleo = await w.member('Cleo Branch'), pia = await w.member('Paused Pia'), goal = await w.member('Goal Gita');
+  for (const m of [ben, cleo, pia]) { await w.connect(a, m); await w.connect(m, goal); }
+  await q(`UPDATE users SET accepts_introductions = false WHERE id = $1`, [pia.id]);
+  const t = await w.expect(200, a, 'GET', '/v1/network/tree') as unknown as Tree, g = t.destinations.find((d) => d.displayName === 'Goal Gita')!;
+  assert.deepEqual(g.routes.map((r) => r.introducerId).sort(), [ben.id, cleo.id].sort(), 'someone who paused introductions is not a way');
+  assert.ok(g.routes.every((r) => ['good', 'fair', 'low'].includes(r.chance.band)));
+  const rank = ['low', 'fair', 'good'], l = g.routes.map((r) => rank.indexOf(r.chance.band)); assert.deepEqual(l, [...l].sort((x, y) => y - x));
+  assert.equal(t.more, false, 'everyone reachable is already here'); assert.ok(!JSON.stringify(t).includes('"score"'));
+});
+
+test('tree: the newest request is the viewer\'s own, with its real state; a cancelled one counts as none', { skip }, async () => {
+  const w = await world({ policy: true });
+  const a = await w.member('Asker Ayla'), other = await w.member('Other Ola'), c = await w.member('Connector Cem'), t0 = await w.member('Target Tara');
+  await w.connect(a, c); await w.connect(other, c); await w.connect(c, t0);
+  const see = async (m: typeof a) => (await w.expect(200, m, 'GET', '/v1/network/tree') as unknown as Tree).destinations.find((d) => d.displayName === 'Target Tara')!.latest;
+  const ask = async () => (await w.expect(201, a, 'POST', '/v1/introductions', { connectorId: c.id, targetUsername: t0.username, message: 'I would like to meet Tara.' }) as { introduction: { id: string } }).introduction.id;
+  const move = (m: typeof a, id: string, action: string) => w.expect(200, m, 'POST', `/v1/introductions/${id}/transitions`, { action });
+  assert.equal(await see(a), null);
+  let id = await ask(); assert.deepEqual(await see(a), { id, state: 'pending_connector', introducerId: c.id }); assert.equal(await see(other), null, 'nobody else learns of it');
+  await move(a, id, 'requester_cancel'); assert.equal(await see(a), null);
+  id = await ask(); await move(c, id, 'connector_accept'); assert.equal((await see(a))!.state, 'pending_target'); await move(t0, id, 'target_decline'); assert.equal((await see(a))!.state, 'declined');
+  await q(`ALTER TABLE introduction_requests DISABLE TRIGGER USER`); try { await q(`UPDATE introduction_requests SET created_at = now() - interval '45 days', decided_at = now() - interval '40 days' WHERE id = $1`, [id]); } finally { await q(`ALTER TABLE introduction_requests ENABLE TRIGGER USER`); }
+  assert.equal(await see(a), null, 'an old answer is history');
 });

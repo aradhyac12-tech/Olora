@@ -56,7 +56,7 @@ await clean(ana, 'chosen'); await t.shot(ana, 'chosen');
 
 // ---- 4. connections and the introductions inbox start useful and empty
 await t.tab(ana, 'Connections'); await t.see(ana, 'Your network starts with people you know.'); await t.see(ana, 'A connection exists only when both of you confirm it.'); await clean(ana, 'connections-empty'); await t.shot(ana, 'connections-empty');
-await t.tab(ana, 'Introduction'); await t.see(ana, 'No introductions yet'); await clean(ana, 'inbox-empty'); await t.shot(ana, 'inbox-empty');
+await t.tab(ana, 'Introduction'); await t.see(ana, 'No requests yet'); await clean(ana, 'inbox-empty'); await t.shot(ana, 'inbox-empty');
 // a request goes out and appears as "Waiting for their confirmation"
 await t.requestConnection(ana, sam1); await t.tab(ana, 'Connections'); await t.see(ana, 'Sent'); await t.see(ana, 'Waiting for their confirmation'); await t.shot(ana, 'connections-sent');
 await sam1.page.reload(); await t.tab(sam1, 'Connections'); await t.see(sam1, 'Received'); await clean(sam1, 'connections-incoming'); await t.shot(sam1, 'connections-incoming');

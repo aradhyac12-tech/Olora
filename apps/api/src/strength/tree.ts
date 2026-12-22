@@ -11,7 +11,11 @@ import type { ChanceBand, StrengthBand } from './model.ts';
 
 export interface TreePerson { displayName: string; avatarUrl: string | null }
 export interface TreeIntroducer extends TreePerson { id: string; tie: { band: StrengthBand; reasons: string[] }; reachable: number; shown: number }
-export interface TreeDestination extends TreePerson { username: string; headline: string | null; introducerId: string; alsoVia: string[]; chance: { band: ChanceBand } | null; request: { state: 'pending_connector' | 'pending_target' } | null }
+export interface TreeDestination extends TreePerson { username: string; headline: string | null; introducerId: string; alsoVia: string[]; chance: { band: ChanceBand } | null; request: { state: 'pending_connector' | 'pending_target' } | null;
+  /** Every way to this person through someone shown here, best chance first, each with its own estimate. */ routes: TreeRoute[];
+  /** The viewer's OWN newest request to this person: open, or closed within the last 30 days (a cancelled one counts as none). */ latest: TreeLatest | null }
+export interface TreeRoute { introducerId: string; chance: { band: ChanceBand } }
+export interface TreeLatest { id: string; state: 'pending_connector' | 'pending_target' | 'accepted' | 'declined' | 'expired'; introducerId: string }
 /** A longer path: it names nobody, not even the person at the end. Only which introducer it continues from. */
 export interface TreePrivate { introducerId: string }
 export interface IntroTree { me: TreePerson; introducers: TreeIntroducer[]; destinations: TreeDestination[]; privatePaths: TreePrivate[]; more: boolean }
@@ -53,10 +57,19 @@ export class TreeService extends BaseService {
       const scored = items.map((it, i) => ({ it, c: ch[i]!, e: by.get(it.uid)! })).sort((x, y) => (y.c.score - x.c.score) || asStr(x.e.row.display_name).localeCompare(asStr(y.e.row.display_name)));
       const kept = new Map<string, number>(); const picked: typeof scored = [];
       for (const s of scored) { const n = kept.get(s.it.connectorId) ?? 0; if (n < per) { kept.set(s.it.connectorId, n + 1); picked.push(s); } }
+      // the other ways to the people actually shown, each with its own estimate (only for people who have more than one)
+      const alt = picked.flatMap((s) => s.e.via.slice(1).map((connectorId) => ({ connectorId, targetId: s.it.uid }))); const altChance = await this.strength.chances(userId, alt);
+      const ways = new Map<string, Array<{ id: string; score: number; band: ChanceBand }>>(picked.map((s) => [s.it.uid, [{ id: s.it.connectorId, score: s.c.score, band: s.c.band }]]));
+      alt.forEach((a, i) => ways.get(a.targetId)!.push({ id: a.connectorId, score: altChance[i]!.score, band: altChance[i]!.band }));
+      for (const w of ways.values()) w.sort((a, b) => (b.score - a.score) || (rankOf.get(a.id)! - rankOf.get(b.id)!));
+      const last = picked.length === 0 ? [] : (await this.pool.query(`SELECT DISTINCT ON (target_id) target_id, id, status, connector_id, decided_at FROM introduction_requests WHERE requester_id = $1 AND target_id = ANY($2::uuid[])
+          AND (status IN ('pending_connector','pending_target') OR decided_at > now() - interval '30 days') ORDER BY target_id, created_at DESC, id DESC`, [userId, picked.map((s) => s.it.uid)])).rows;
+      const lastOf = new Map(last.filter((r) => asStr(r.status) !== 'cancelled').map((r) => [asStr(r.target_id), { id: asStr(r.id), state: asStr(r.status) as TreeLatest['state'], introducerId: asStr(r.connector_id) }]));
       const reqs = picked.length === 0 ? [] : (await this.pool.query(`SELECT DISTINCT ON (target_id) target_id, status FROM introduction_requests WHERE requester_id = $1 AND target_id = ANY($2::uuid[]) AND status IN ('pending_connector','pending_target') ORDER BY target_id, created_at DESC`, [userId, picked.map((s) => s.it.uid)])).rows;
       const rq = new Map(reqs.map((r) => [asStr(r.target_id), asStr(r.status) as 'pending_connector' | 'pending_target']));
       const destinations: TreeDestination[] = picked.map((s) => ({ username: asStr(s.e.row.username), displayName: asStr(s.e.row.display_name), avatarUrl: optStr(s.e.row.avatar_url) ?? null, headline: optStr(s.e.row.headline) ?? null,
-        introducerId: s.it.connectorId, alsoVia: s.e.via.slice(1), chance: { band: s.c.band }, request: rq.has(s.it.uid) ? { state: rq.get(s.it.uid)! } : null }));
+        introducerId: s.it.connectorId, alsoVia: s.e.via.slice(1), chance: { band: s.c.band }, request: rq.has(s.it.uid) ? { state: rq.get(s.it.uid)! } : null,
+        routes: ways.get(s.it.uid)!.map((w) => ({ introducerId: w.id, chance: { band: w.band } })), latest: lastOf.get(s.it.uid) ?? null }));
       // private branches: a few people two introductions away, with nothing about the middle person
       const known = new Set(by.keys()); const priv = ids.length === 0 ? [] : (await this.pool.query(`SELECT m.id AS mid, u.id, u.username, u.display_name, u.avatar_url, u.headline FROM unnest($2::uuid[]) AS m(id)
           CROSS JOIN LATERAL (SELECT x.id FROM wcim_trusted_relationships t JOIN users x ON x.id = ${OTHER('t', 'm.id')} WHERE (t.source_user_id = m.id OR t.target_user_id = m.id) AND x.id <> $1 AND ${canConnectThrough('x')} AND NOT wcim_users_blocked(m.id, x.id) LIMIT 25) x
@@ -67,7 +80,7 @@ export class TreeService extends BaseService {
       for (const r of priv) { const k = asStr(r.id); const mid = asStr(r.mid); if (known.has(k) || seenP.has(k) || (pc.get(mid) ?? 0) >= 2 || privatePaths.length >= 6) continue; seenP.add(k); pc.set(mid, (pc.get(mid) ?? 0) + 1);
         privatePaths.push({ introducerId: mid }); }
       const introducers: TreeIntroducer[] = ranked.map((m) => { const id = asStr(m.id), t = ties.get(id)!; return { id, displayName: asStr(m.display_name), avatarUrl: optStr(m.avatar_url) ?? null, tie: { band: t.band, reasons: t.reasons }, reachable: Number(m.reach), shown: kept.get(id) ?? 0 }; });
-      return ok({ me: { displayName: asStr(me.rows[0]?.display_name ?? ''), avatarUrl: optStr(me.rows[0]?.avatar_url) ?? null }, introducers, destinations, privatePaths, more: introducers.some((i) => i.reachable > i.shown) });
+      return ok({ me: { displayName: asStr(me.rows[0]?.display_name ?? ''), avatarUrl: optStr(me.rows[0]?.avatar_url) ?? null }, introducers, destinations, privatePaths, more: by.size > picked.length || mids.length > ranked.length });
     });
   }
 }

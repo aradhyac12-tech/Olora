@@ -1,3 +1,10 @@
+# UPDATE 2026-12-23 (Introduction Constellation, new thread) — newest, read first
+- DONE: the Living Tree is replaced by the Introduction Constellation (`web/constellation.js`, see `docs/INTRODUCTION_CONSTELLATION.md`), on the Introduction page above the requests. `GET /v1/network/tree` gained `routes[]` and `latest` (additive; no migration). The thread (`web/thread.js`) is a dense folding ribbon with loose fibres, a little faster, and is on every signed-out screen (it was missing on Forgot password and the code screen). Home no longer scrolls sideways by 2 px on phones.
+- EXECUTED locally (Node 22, PostgreSQL 16, Chrome headless): typecheck clean; unit 308/308; PG 360/360, 0 skipped; build OK; `audit-actions` none missing. Browser journeys one by one: 28 of 36 pass, including constellation, thread and polish.
+- FAIL, and also failing on 17a3c6f before this change (same first error unless noted): quality, a11y, relationships, trust, orb, speed, ux. They look for the old orb (`.orb-canvas`, `#orbFold`), older Trust and Privacy screens, or an old cache time. engage: on 17a3c6f it stopped at the 2 px scroll; now it goes further and stops at a "Completed" filter the app hides when empty.
+- NOT RUN: GitHub Actions, real Render / Supabase / Vercel, a real Android phone (frame rate, pinch), screen reader.
+- Deploy: web (Vercel) and API (Render) both need this change. An older API still works, without estimates for the other routes.
+
 # UPDATE 2026-12-09 (Phase 1-3: TLS, cookie sessions, migrations, CI) — newest, read first
 - Migrations are current through **0053** (`docs/MIGRATIONS.md` is the authoritative inventory; `database/migration-state.sql` checks a live database).
 - DB TLS: `render.yaml` = `DATABASE_SSL=verify` (prod + staging); production refuses non-verify at boot; CA via `DATABASE_CA_CERT` or `NODE_EXTRA_CA_CERTS`. Not yet verified on a real Supabase connection.

@@ -123,8 +123,8 @@
   }
   var KEYICON = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.5 11.5 8-8M16 7l3 3M14 9l2 2"/></svg>';
 
-  // The Living Thread on the sign-in and create-account screens: decoration only (no counts, no claims), hidden from screen readers, still when motion is reduced.
-  O.authHooks.push(function () { var n = screenName(); return n === 'login' || n === 'register' ? '<div class="auth-thread home-moment" data-mood="quiet">' + O.thread(0) + '</div>' : ''; });
+  // The Living Thread on every signed-out screen: decoration only (no counts, no claims), hidden from screen readers, still when motion is reduced. Smaller where a code or an email is being typed, so the form stays in view.
+  O.authHooks.push(function () { var n = screenName(); return '<div class="auth-thread home-moment' + (n === 'login' || n === 'register' ? '' : ' slim') + '" data-mood="active">' + O.thread(0) + '</div>'; });
   O.signedOut = {
     view: function () {
       ask();

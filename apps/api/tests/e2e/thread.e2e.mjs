@@ -91,4 +91,9 @@ let q0 = await stats(rs); await rs.page.waitForTimeout(1500); let q1 = await sta
 const rb = await rs.page.locator('.thread').boundingBox(); await rs.page.mouse.move(rb.x + rb.width * 0.3, rb.y + rb.height / 2); await rs.page.mouse.move(rb.x + rb.width * 0.6, rb.y + rb.height / 2, { steps: 6 }); await rs.page.waitForTimeout(400);
 assert.ok((await stats(rs)).frames > q1.frames + 3, 'touching it wakes it'); await rs.page.mouse.move(rb.x + rb.width / 2, rb.y - 150); await rs.page.waitForTimeout(5000);
 q0 = await stats(rs); await rs.page.waitForTimeout(1000); assert.equal((await stats(rs)).frames, q0.frames, 'and it settles back to rest by itself');
+// ---- signed out: the thread is on every screen (sign in, create account, forgotten password), alive, decoration only, and never makes the page scroll sideways
+const so = await t.person('threadout'); await so.page.goto(t.base);
+const drawn = async (what) => { await so.page.waitForFunction(() => { const c = document.querySelector('.auth-thread canvas'); return c && c.width > 100 && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v) => v > 0); }, null, { timeout: 8000 }).catch(() => assert.fail(`no thread on ${what}`)); await t.noSideScroll(so, what); assert.equal((await stats(so)).live.dots, 0, 'it claims no connections'); };
+await drawn('sign in'); const sf = (await stats(so)).frames; await so.page.waitForTimeout(700); assert.ok((await stats(so)).frames > sf + 3, 'it moves');
+await so.page.setViewportSize({ width: 320, height: 640 }); await drawn('sign in at 320'); await so.page.setViewportSize(t.PHONE); await so.page.click('#swap'); await drawn('create account'); await so.page.click('#swap'); await so.page.click('[data-do=forgot]'); await drawn('forgotten password'); await t.shot(so, 'thread-forgot');
 await t.stop(); t.done('E2E thread');
