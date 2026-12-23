@@ -13,8 +13,10 @@ import { join } from 'node:path';
 export const NEEDS = ['App', 'Browser', 'CapacitorUpdater', 'Haptics'];
 /** Plugins the web code uses when present and does without otherwise (haptic() in web/app.js falls back to Haptics; web/signin.js hides passkeys without OloraPasskey). */
 export const OPTIONAL = ['OloraTouch', 'OloraTap', 'OloraPasskey', 'OloraLocation', 'OloraNotify', 'OloraInstaller', 'PushNotifications', 'Contacts', 'OloraContacts'];
+/** Pages and pictures only the website serves (invitation pages, link previews, emails). */
+const WEBSITE = new Set(['mail-thread.gif', 'link-card.jpg', 'code.html', 'code.js', 'invite.css', 'invite.js']);
 /** Not part of the app's files: the offline worker is for the website, and these two describe the build itself. */
-const OUTSIDE = (name) => name === 'sw.js' || name === 'build.js' || name.startsWith('ota/') || name.startsWith('.well-known/') || name.endsWith('.apk');
+const OUTSIDE = (name) => name === 'sw.js' || name === 'build.js' || name.startsWith('ota/') || name.startsWith('.well-known/') || WEBSITE.has(name) || name.endsWith('.apk');
 
 export function listFiles(dir, prefix = '') {
   return readdirSync(join(dir, prefix), { withFileTypes: true })

@@ -1182,7 +1182,7 @@
     if (!c.deliveryAvailable && !c.telegramAvailable) return '';
     var p = c.pendingCode, tg = state.tgLink;
     var tgHtml = !c.telegramAvailable ? '' : (tg
-      ? '<p class="meta" role="status">Open Telegram, tap <strong>Start</strong>, then <strong>Share my number</strong>. Then come back here.</p><a class="button" href="' + esc(tg.url) + '" target="_blank" rel="noopener noreferrer">Open Telegram</a>'
+      ? '<p class="meta" role="status"><span class="spin dark" aria-hidden="true"></span> In Telegram, tap <strong>Start</strong>, then <strong>Share my number</strong>. This page updates by itself.</p><a class="button" href="' + esc(tg.url) + '" target="_blank" rel="noopener noreferrer">Open Telegram</a>'
       : '<button type="button"' + (c.deliveryAvailable ? ' class="sec"' : '') + ' data-do="phoneTelegram"' + (isBusy('phoneTelegram') ? ' disabled' : '') + '>' + spin(isBusy('phoneTelegram'), 'Confirm with Telegram') + '</button>');
     var smsHtml = !c.deliveryAvailable ? '' : '<button type="button"' + (p || c.telegramAvailable ? ' class="sec"' : '') + ' data-do="phoneSend"' + (isBusy('phoneSend') ? ' disabled' : '') + '>' + spin(isBusy('phoneSend'), p ? 'Send a new code' : 'Text me a code') + '</button>';
     return '<div class="card"><h2>Confirm this number</h2><p class="meta">Prove ' + esc(c.phone) + ' is yours.</p><div class="actions">' + tgHtml + smsHtml + '</div>' +
@@ -1191,12 +1191,12 @@
   }
   /** While the Telegram link is open, look for the result every few seconds. Stops when confirmed, expired, replaced, hidden for good,
    *  the person leaves the number screen, or the account changes. At most one timer exists. */
-  var tgTimer = 0;
+  var tgTimer = 0, tgLook = function () {};
   function stopTelegram() { clearInterval(tgTimer); tgTimer = 0; state.tgLink = null; }
   function pollTelegram() {
     clearInterval(tgTimer);
     var mine = state.tgLink, owner = state.owner;
-    tgTimer = setInterval(function () {
+    tgLook = function () {
       if (state.tgLink !== mine || state.owner !== owner || Date.parse(mine.expiresAt) < Date.now() || !document.getElementById('phoneForm')) { stopTelegram(); render(); return; }
       if (document.hidden) return;
       call('GET', '/v1/contact/phone').then(function (j) {
@@ -1205,8 +1205,11 @@
         if (j.contact.verified) { stopTelegram(); stale('setupInfo'); toast('Number confirmed', true); }
         render();
       }, function () { /* try again next time */ });
-    }, 4000);
+    };
+    tgTimer = setInterval(function () { tgLook(); }, 2500);
   }
+  // Coming back from Telegram: look at once instead of waiting for the next turn.
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && tgTimer) tgLook(); });
   function phoneFail(e) {
     var m = { ALREADY_EXISTS: 'This number is already registered with another Olora account, so it cannot be confirmed here.', COOLDOWN: 'Please wait a minute before asking for another code.', QUOTA_EXCEEDED: 'Too many codes today. Try again tomorrow.', DELIVERY_UNAVAILABLE: 'Olora could not send the text right now. Try again later.', CODE_INVALID: 'That code is not right, or it expired. Ask for a new one.' };
     if (e && m[e.code]) { toast(m[e.code]); return; } throw e;
@@ -1355,7 +1358,7 @@
       run(function () { return call('POST', path, {}).then(function () { state.secSent = k; toast('Code sent'); }, secFail); }, 'secSend');
     },
     phoneTelegram: function () {
-      run(function () { return call('POST', '/v1/contact/phone/telegram', {}).then(function (j) { state.tgLink = j.telegram; pollTelegram(); }, phoneFail); }, 'phoneTelegram');
+      run(function () { return call('POST', '/v1/contact/phone/telegram', {}).then(function (j) { state.tgLink = j.telegram; pollTelegram(); try { window.open(j.telegram.url, '_blank', 'noopener'); } catch (x) { /* the button below opens it */ } }, phoneFail); }, 'phoneTelegram');
     },
     phoneSend: function () {
       run(function () { return call('POST', '/v1/contact/phone/code', {}).then(function () { toast('Code sent'); state.load.phone = 'stale'; return call('GET', '/v1/contact/phone').then(function (j) { state.data.phone = j.contact; state.load.phone = 'ok'; }); }, phoneFail); }, 'phoneSend');

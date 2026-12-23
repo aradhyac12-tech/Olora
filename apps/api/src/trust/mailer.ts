@@ -9,7 +9,9 @@ export interface MailMessage {
   idempotencyKey?: string;
 }
 export interface SendResult { id: string | null }
-export interface Mailer { readonly name: string; readonly configured: boolean; send(msg: MailMessage): Promise<SendResult | void> }
+/** Where links and pictures in emails point when nothing else is configured. */
+export const MAIL_BASE = 'https://heyolora.com';
+export interface Mailer { readonly name: string; readonly configured: boolean; /** The website's https origin (APP_BASE_URL). */ readonly base?: string; send(msg: MailMessage): Promise<SendResult | void> }
 
 /** A delivery failure. `permanent` means retrying cannot help (bad address, rejected sender, bad key); the code never contains the address or a response body. */
 export class MailError extends Error {
@@ -35,10 +37,10 @@ const noBreaks = (s: string) => !/[\r\n\u2028\u2029]/.test(s);
  * Covered by tests with a fake fetch only; it has not been exercised against the live service.
  * Failure classes: 400/401/403/404/422 are permanent (do not retry); 408/409/429/5xx and network errors are transient.
  */
-export function resendMailer(o: { apiKey: string; from: string; fetchImpl?: typeof fetch; timeoutMs?: number }): Mailer {
+export function resendMailer(o: { apiKey: string; from: string; base?: string; fetchImpl?: typeof fetch; timeoutMs?: number }): Mailer {
   const f = o.fetchImpl ?? fetch;
   return {
-    name: 'resend', configured: true,
+    name: 'resend', configured: true, base: o.base,
     async send(m) {
       if (!validRecipient(m.to) || !noBreaks(m.subject) || m.subject.length > 200) throw new MailError('mail_invalid_message', true);
       let res: Response;

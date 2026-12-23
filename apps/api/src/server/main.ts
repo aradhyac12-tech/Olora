@@ -1,4 +1,5 @@
 // Process entrypoint: config -> pool -> service -> app -> listen, with graceful shutdown. Run: npm run start
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { loadConfig } from './config.ts';
 import { buildApp } from './app.ts';
 import { IntroductionService } from '../introductions/service.ts';
@@ -28,6 +29,9 @@ import { PolicyService } from '../account/policy.ts';
 import { InboxService } from '../account/inbox.ts';
 import { errFields } from '../introductions/logger.ts';
 import { grantListedAdmins } from '../admin/grant.ts';
+
+// Node gives each address 0.25 s to connect before trying the next. From Singapore, services in Europe and America often need longer, and the call then failed as "fetch failed".
+setDefaultAutoSelectFamilyAttemptTimeout(3000);
 
 
 

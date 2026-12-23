@@ -176,7 +176,8 @@ export class FindingService extends BaseService {
     // It limits how many distinct cells one account can look from, which is what turns "nearby" into a map-scanning tool; it does not claim to stop many accounts working together
     // (see docs/PHASE4_1_CONTACT_NEARBY_HARDENING.md). Everything runs in one transaction: a refusal spends nothing and stores nothing.
     return this.tx<{ until: string }>('finding.here', async (c) => {
-      const opted = await c.query(`SELECT 1 FROM people_finding WHERE user_id = $1 AND nearby`, [userId]);
+      // Locking the account's own setting first makes its simultaneous updates queue. Without it the first-ever update (no presence row to lock yet) took the two rows below in the opposite order and deadlocked.
+      const opted = await c.query(`SELECT 1 FROM people_finding WHERE user_id = $1 AND nearby FOR UPDATE`, [userId]);
       if (!opted.rows[0]) throw new TxAbort(fail('FORBIDDEN'));
       const prev = await c.query(`SELECT cell_lat, cell_lon FROM nearby_presence WHERE user_id = $1 FOR UPDATE`, [userId]);
       const moved = !prev.rows[0] || Number(prev.rows[0].cell_lat) !== la || Number(prev.rows[0].cell_lon) !== lo;

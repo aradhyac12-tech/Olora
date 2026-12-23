@@ -9,8 +9,8 @@ import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { PgQueryable } from '../graph/pgStore.ts';
 import { errFields, noopLogger, type Logger } from '../introductions/logger.ts';
 import { asStr, withTx, type SocialPool } from '../social/db.ts';
-import type { Mailer, MailMessage } from '../trust/mailer.ts';
-import { securityNotice } from '../email/templates.ts';
+import { MAIL_BASE, type Mailer, type MailMessage } from '../trust/mailer.ts';
+import { codeEmail, existingAccount, googleAccount, securityNotice } from '../email/templates.ts';
 import { hashPassword, verifyPassword } from './password.ts';
 import { normalizeEmail, type Session } from './service.ts';
 
@@ -29,7 +29,6 @@ export const newTicket = () => randomBytes(32).toString('base64url');
 export const TICKET = /^[A-Za-z0-9_-]{43}$/;
 const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 export const goodPassword = (pw: unknown, email = ''): pw is string => typeof pw === 'string' && pw.length >= 10 && pw.length <= 128 && pw.trim().length > 0 && pw.toLowerCase() !== email;
-const ignore = 'If you did not ask for this, you can ignore this message.';
 
 export interface SessionIssuer { issueSession(userId: string): Promise<Session>; /** Does this fresh Google sign-in belong to this very person? null = could not be asked. */ confirmGoogle?(userId: string, accessToken: string): Promise<boolean | null> }
 export interface SecurityOptions { logger?: Logger; passwordSignup?: boolean; /** https origin for links in security emails (APP_BASE_URL); without it they stay plain text. */ appBaseUrl?: string }
@@ -58,16 +57,13 @@ export class AccountSecurityService {
   /** A notice about something that already happened, or a message whose failure must not show whether an account exists. */
   notify(msg: MailMessage): void {
     if (!this.mailer.configured) return;
-    const p = this.mailer.send(msg).catch((e) => this.log.error('security.mail.failed', errFields(e)));
+    const p = this.mailer.send(msg.html ? msg : { ...msg, html: securityNotice(this.site, msg.subject, msg.text.split('\n\n')).html }).catch((e) => this.log.error('security.mail.failed', errFields(e)));
     this.pending = Promise.all([this.pending, p]);
   }
-  private codeMail(purpose: CodePurpose, email: string, code: string): MailMessage {
-    return purpose === 'signup'
-      ? { to: email, subject: 'Your Olora sign-up code', text: `Your Olora code is ${code}\n\nEnter it to finish creating your account. It expires in ${AUTH_CODE.ttlMin} minutes. ${ignore}` }
-      : { to: email, subject: 'Reset your Olora password', text: `Your Olora password reset code is ${code}\n\nIt expires in ${AUTH_CODE.ttlMin} minutes. ${ignore} Your password has not changed.` };
-  }
-  private readonly existingMail = (email: string): MailMessage => ({ to: email, subject: 'You already have an Olora account', text: `Someone asked to create an Olora account with this address, which already has one.\n\nSign in as usual. If you forgot your password, choose "Forgot password?". ${ignore}` });
-  private readonly googleMail = (email: string): MailMessage => ({ to: email, subject: 'Signing in to Olora', text: `Someone asked to reset the Olora password for this address. Your account signs in with Google, so it has no password.\n\nChoose "Continue with Google". ${ignore}` });
+  private get site(): string { return this.base ?? this.mailer.base ?? MAIL_BASE; }
+  private codeMail(purpose: CodePurpose, email: string, code: string): MailMessage { return { to: email, ...codeEmail(this.site, purpose, code, AUTH_CODE.ttlMin) }; }
+  private readonly existingMail = (email: string): MailMessage => ({ to: email, ...existingAccount(this.site) });
+  private readonly googleMail = (email: string): MailMessage => ({ to: email, ...googleAccount(this.site) });
 
   /** Cooldown and daily limit for one address, shared by every browser and server instance. Call inside a transaction. */
   private async allowance(c: PgQueryable, email: string, purpose: CodePurpose): Promise<'COOLDOWN' | 'QUOTA_EXCEEDED' | null> {

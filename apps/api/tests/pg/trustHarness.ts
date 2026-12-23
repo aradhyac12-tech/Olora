@@ -64,8 +64,7 @@ export async function world(o: WorldOptions = {}) {
   const capture: Mailer = { name: 'capture', configured: true, send: async (m) => { if (mailDown) throw new Error('down'); outbox.push(m); } };
   const texts: Array<{ to: string; code: string }> = [];
   const texter: Texter = { name: 'capture', configured: o.text !== false, send: async (to, code) => { texts.push({ to, code }); } };
-  const tgCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
-  const telegram: TelegramApi = o.tg ? { configured: true, botUsername: 'olora_test_bot', secret: 'test_secret_0123456789', call: async (method, body) => { tgCalls.push({ method, body }); } } : noTelegram;
+  const telegram: TelegramApi = o.tg ? { configured: true, botUsername: 'olora_test_bot', secret: 'test_secret_0123456789' } : noTelegram;
   const cfg: TrustConfig = { idv: o.idv, idvHttp: o.idvHttp, mailer: o.mail === false ? noMailer : capture, texter, telegram, identityManualReview: o.manualReview ?? true, requireVerifiedContact: o.requireVerifiedContact ?? false, requireAccountSetup: true, evidenceKey: o.evidenceKeyring ? o.evidenceKeyring.get(o.evidenceKeyring.current) : o.evidenceKey === undefined ? Buffer.alloc(32, 7) : o.evidenceKey, evidenceKeyring: o.evidenceKeyring ?? null, contactKeys: o.contactKeys === undefined ? parseMatchKeys(undefined, false).keys : o.contactKeys };
   const intro = new IntroductionService(p), search = new SearchService(pgSearchDeps(p)), connections = new ConnectionService(p), safety = new SafetyService(p);
   const auth = new AuthService(p, { oauthVerifier: o.oauth, adminEmails: o.adminEmails });
@@ -120,6 +119,6 @@ export async function world(o: WorldOptions = {}) {
   };
   const lastCode = (to: string) => { const m = [...outbox].reverse().find((x) => x.to === to); assert.ok(m, `no mail to ${to}`); return /\b(\d{6})\b/.exec(m.text)![1]!; };
   const verifyContact = async (m: Member) => { await expect(201, m, 'POST', '/v1/contact/code', {}); await expect(200, m, 'POST', '/v1/contact/verify', { code: lastCode(m.email) }); };
-  return { accountSecurity, p, app, call, expect, refused, member, staff, connect, outbox, texts, tgCalls, lastCode, verifyContact, auth, trust, intro, idem, limiter, failMail: (v: boolean) => { mailDown = v; } };
+  return { accountSecurity, p, app, call, expect, refused, member, staff, connect, outbox, texts, lastCode, verifyContact, auth, trust, intro, idem, limiter, failMail: (v: boolean) => { mailDown = v; } };
 }
 export type World = Awaited<ReturnType<typeof world>>;

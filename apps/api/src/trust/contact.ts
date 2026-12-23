@@ -7,7 +7,8 @@ import { errFields } from '../introductions/logger.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { asStr, fail, ok, withTx, type Out, type SocialPool } from '../social/db.ts';
 import { BaseService, isContactVerified, iso, sha256, validIds, verificationEvent } from './common.ts';
-import type { Mailer } from './mailer.ts';
+import { codeEmail } from '../email/templates.ts';
+import { MAIL_BASE, type Mailer } from './mailer.ts';
 
 export const CODE_TTL_MIN = 10, CODE_COOLDOWN_S = 60, CODES_PER_DAY = 5, CODE_ATTEMPTS = 5;
 export type CodePurpose = 'contact_email' | 'institution_email' | 'contact_phone' | 'password_add';
@@ -19,9 +20,9 @@ export class OneTimeCodes {
   private readonly log: Logger;
   constructor(pool: SocialPool, mailer: Mailer, log: Logger) { this.pool = pool; this.mailer = mailer; this.log = log; }
 
-  async send(userId: string, purpose: CodePurpose, email: string, institutionId: string | null, subject: string): Promise<Out<CodeSent>> {
+  async send(userId: string, purpose: Exclude<CodePurpose, 'contact_phone'>, email: string, institutionId: string | null): Promise<Out<CodeSent>> {
     if (!this.mailer.configured) return fail('DELIVERY_UNAVAILABLE');
-    return this.issue(userId, purpose, email, institutionId, (code) => this.mailer.send({ to: email, subject, text: `Your Olora verification code is ${code}\n\nIt expires in ${CODE_TTL_MIN} minutes. If you did not ask for it, you can ignore this message.` }));
+    return this.issue(userId, purpose, email, institutionId, (code) => this.mailer.send({ to: email, ...codeEmail(this.mailer.base ?? MAIL_BASE, purpose, code, CODE_TTL_MIN) }));
   }
 
   /** Make a code for `target` (an email address or a phone number) and hand it to `deliver`. Same limits for every channel. */
@@ -111,7 +112,7 @@ export class ContactService extends BaseService {
       if (await isContactVerified(this.pool, userId)) return fail('ALREADY_EXISTS');
       const u = await this.pool.query(`SELECT email FROM users WHERE id = $1 AND account_status = 'active'`, [userId]);
       if (!u.rows[0]) return fail('NOT_FOUND');
-      return this.codes.send(userId, 'contact_email', asStr(u.rows[0].email), null, 'Verify your Olora email');
+      return this.codes.send(userId, 'contact_email', asStr(u.rows[0].email), null);
     });
   }
 

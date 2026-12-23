@@ -60,18 +60,30 @@ test('telegram: the member opens the one-time link, shares their own contact, an
   await w.refused(401, 'UNAUTHENTICATED', null, 'POST', '/v1/telegram/webhook', { message: {} }); // no secret
   await w.refused(401, 'UNAUTHENTICATED', null, 'POST', '/v1/telegram/webhook', { message: {} }, { 'x-telegram-bot-api-secret-token': 'wrong_secret_0123456789' });
   const chat = { id: 777, type: 'private' }, from = { id: 777 };
-  await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(link) } }, SECRET);
-  assert.equal(w.tgCalls.at(-1)!.method, 'sendMessage'); assert.ok(JSON.stringify(w.tgCalls.at(-1)!.body).includes('request_contact'));
+  const asked = await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(link) } }, SECRET);
+  assert.deepEqual([asked.method, asked.chat_id], ['sendMessage', 777], 'the answer is the body of the same request: no second connection'); assert.ok(JSON.stringify(asked).includes('request_contact')); assert.match(asked.text, /ending in 56/);
+  assert.ok(JSON.stringify(await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start' } }, SECRET)).includes('request_contact'), 'pressing Start again carries on');
   // someone else's contact card proves nothing
   await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, contact: { phone_number: '996555123456', user_id: 999 } } }, SECRET);
   assert.equal((await w.expect(200, dee, 'GET', '/v1/contact/phone')).contact.verified, false);
   // their own, but a different number than the one saved
-  await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, contact: { phone_number: '996555999999', user_id: 777 } } }, SECRET);
+  assert.match((await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, contact: { phone_number: '996555999999', user_id: 777 } } }, SECRET)).text, /ending in 99.*ends in 56/, 'says which number differs');
   assert.equal((await w.expect(200, dee, 'GET', '/v1/contact/phone')).contact.verified, false);
   // their own and the saved number
-  await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, contact: { phone_number: '+996555123456', user_id: 777 } } }, SECRET);
+  await w.expect(201, dee, 'POST', '/v1/contact/phone/telegram', {}); // asking Olora for a second link does not break the chat that is already open
+  assert.match((await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, contact: { phone_number: '+996555123456', user_id: 777 } } }, SECRET)).text, /verified/);
   assert.equal((await w.expect(200, dee, 'GET', '/v1/contact/phone')).contact.verified, true);
-  assert.equal(await num(`SELECT count(*)::int AS n FROM telegram_links`), 0, 'the link is single use');
+  assert.equal(await num(`SELECT count(*)::int AS n FROM telegram_links WHERE expires_at <> 'infinity'`), 0, 'the link is single use');
+  // from now on the bot knows them: a bare Start, the old link, or sharing again all say so at once
+  const tell = async (more: object) => (await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, ...more } }, SECRET)).text as string;
+  for (const more of [{ text: '/start' }, { text: '/start ' + tokenOf(link) }, { contact: { phone_number: '996555123456', user_id: 777 } }]) assert.match(await tell(more), /ending in 56 is already verified/);
+  assert.equal((await w.expect(200, dee, 'GET', '/v1/account/export')).telegramAccount.length, 1);
+  // a number verified before the bot remembered anyone is recognised once its owner shares it, and remembered after that
+  await q(`DELETE FROM telegram_links`); assert.match(await tell({ text: '/start' }), /verifies your mobile number/); assert.match(await tell({ contact: { phone_number: '996555123456', user_id: 777 } }), /already verified/); assert.match(await tell({ text: '/start' }), /already verified/);
+  // changing the number forgets the Telegram account
+  await w.expect(200, dee, 'PUT', '/v1/contact/phone', { phone: '+996555123457' }); assert.equal(await num(`SELECT count(*)::int AS n FROM telegram_links`), 0);
+  assert.match(await tell({ contact: { phone_number: '996555123457', user_id: 777 } }), /not verified on Olora yet/, 'sharing without a link never verifies anything');
+  assert.equal((await w.expect(200, dee, 'GET', '/v1/contact/phone')).contact.verified, false);
 });
 
 test('telegram: an expired or unknown link confirms nothing, and a contact without opening a link is ignored', { skip }, async () => {
@@ -80,8 +92,8 @@ test('telegram: an expired or unknown link confirms nothing, and a contact witho
   const link = (await w.expect(201, eli, 'POST', '/v1/contact/phone/telegram', {})).telegram.url as string;
   await q(`UPDATE telegram_links SET expires_at = now() - interval '1 minute' WHERE user_id = $1`, [eli.id]);
   const chat = { id: 5, type: 'private' }, from = { id: 5 };
-  await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(link) } }, SECRET);
-  assert.match(JSON.stringify(w.tgCalls.at(-1)!.body), /expired/);
+  assert.match((await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(link) } }, SECRET)).text, /run out/);
+  assert.match((await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: 'hello' } }, SECRET)).text, /verifies your mobile number/, 'never silent');
   await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, contact: { phone_number: '919876543210', user_id: 5 } } }, SECRET);
   assert.equal((await w.expect(200, eli, 'GET', '/v1/contact/phone')).contact.verified, false);
   await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat: { id: 5, type: 'group' }, from, text: '/start x' } }, SECRET); // groups are ignored
@@ -112,8 +124,8 @@ test('telegram: a link is claimed by one Telegram account only; replay, concurre
   assert.equal((await w.expect(200, gus, 'GET', '/v1/contact/phone')).contact.verified, false);
   await share(winner);
   assert.equal((await w.expect(200, gus, 'GET', '/v1/contact/phone')).contact.verified, true);
-  await start(winner); // replay after success: the link is gone
-  assert.match(JSON.stringify(w.tgCalls.at(-1)!.body), /expired/);
+  assert.match((await start(winner)).text, /already verified/); // replay after success
+  assert.match((await start(losers[0]!)).text, /already used/);
 });
 
 test('telegram: an old expired claim does not block the same Telegram account from a new link', { skip }, async () => {
@@ -124,9 +136,12 @@ test('telegram: an old expired claim does not block the same Telegram account fr
   await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(a) } }, SECRET);
   await q(`UPDATE telegram_links SET expires_at = now() - interval '1 minute' WHERE user_id = $1`, [hal.id]);
   const b = (await w.expect(201, ida, 'POST', '/v1/contact/phone/telegram', {})).telegram.url as string;
-  await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(b) } }, SECRET);
+  const again = await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(b) } }, SECRET);
   assert.equal(await num(`SELECT count(*)::int AS n FROM telegram_links WHERE user_id = '${ida.id}' AND telegram_user_id = 21`), 1);
-  assert.match(JSON.stringify(w.tgCalls.at(-1)!.body), /Share my number/);
+  assert.match(JSON.stringify(again), /Share my number/);
+  // the same Telegram account, a newer link while the earlier one is still open: the newest wins at once
+  const c = (await w.expect(201, hal, 'POST', '/v1/contact/phone/telegram', {})).telegram.url as string;
+  assert.match((await w.expect(200, null, 'POST', '/v1/telegram/webhook', { message: { chat, from, text: '/start ' + tokenOf(c) } }, SECRET)).text, /ending in 10/);
 });
 
 test('telegram_links: the database refuses a second open link for one Telegram account', { skip }, async () => {

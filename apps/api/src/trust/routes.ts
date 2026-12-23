@@ -157,9 +157,9 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
     const limited = await g.hit(`tgwebhook:${r.ip}`, 600, MIN); if (limited) return limited;
     const got = r.headers['x-telegram-bot-api-secret-token'] ?? '', want = d.capabilities.telegramSecret;
     if (got.length !== want.length || !timingSafeEqual(Buffer.from(got), Buffer.from(want))) return { status: 401, body: { error: { code: 'UNAUTHENTICATED' } } };
-    const confirmed = await d.phone.onTelegramUpdate((r.body ?? {}) as TgUpdate);
+    const { confirmed, reply } = await d.phone.onTelegramUpdate((r.body ?? {}) as TgUpdate);
     if (confirmed) await d.finding.ensureTokens([confirmed]).catch(() => undefined); // same as the SMS route: a newly confirmed number gets its matching token (only if the member opted in)
-    return { status: 200, body: { ok: true } };
+    return { status: 200, body: reply ?? { ok: true } };
   } });
   write('POST', '/v1/contact/phone/verify', S.CodeBody, 'contact', async (r, b) => { const out = await d.phone.verify(r.userId, b.code); if (out.ok) await d.finding.ensureTokens([r.userId]).catch(() => undefined); return out; }, { limit: ['phonecheck', 15, HOUR] });
   get('/v1/account/setup', 'setup', (r) => d.phone.setup(r.userId, { mail: d.capabilities.emailDelivery, enforce: d.capabilities.requireAccountSetup }));

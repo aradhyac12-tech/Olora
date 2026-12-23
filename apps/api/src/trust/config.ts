@@ -3,7 +3,7 @@ import { consoleMailer, noMailer, resendMailer, type Mailer } from './mailer.ts'
 import { fcmFromEnv, OFF, type PushSender } from '../push/fcm.ts';
 import { webPushFromEnv, WEB_OFF, type WebPushSender } from '../push/webpush.ts';
 import { parseMatchKeys, type MatchKeys } from '../discovery/matchTokens.ts';
-import { noTelegram, telegramApi, type TelegramApi } from './telegram.ts';
+import { noTelegram, type TelegramApi } from './telegram.ts';
 import { parseKey, parseKeyring } from './sealed.ts';
 import { idvConfigFrom, IDV_NONE, type IdvConfig } from './idv/config.ts';
 import { consoleTexter, noTexter, webhookTexter, whatsappTexter, type Texter } from './texter.ts';
@@ -24,7 +24,7 @@ export function loadTrustConfig(env: Record<string, string | undefined> = proces
   if (provider === 'resend') {
     const apiKey = (env.RESEND_API_KEY ?? '').trim(), from = (env.EMAIL_FROM ?? env.MAIL_FROM ?? '').trim(); // EMAIL_FROM is the documented name; MAIL_FROM keeps working
     if (apiKey.length < 10 || !/^(?:[^<>\r\n]{1,80} )?<?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(from)) problems.push('MAIL_PROVIDER=resend needs RESEND_API_KEY and EMAIL_FROM (for example: Olora <hello@heyolora.com>)');
-    else mailer = resendMailer({ apiKey, from });
+    else mailer = resendMailer({ apiKey, from, base: /^https:\/\/[^\s/]+$/.test((env.APP_BASE_URL ?? '').trim().replace(/\/+$/, '')) ? env.APP_BASE_URL!.trim().replace(/\/+$/, '') : undefined });
   } else if (provider === 'console') {
     if ((env.NODE_ENV ?? '') === 'production') problems.push('MAIL_PROVIDER=console is for local development and is refused when NODE_ENV=production');
     else mailer = consoleMailer();
@@ -50,7 +50,7 @@ export function loadTrustConfig(env: Record<string, string | undefined> = proces
   const tgToken = (env.TELEGRAM_BOT_TOKEN ?? '').trim(), tgUser = (env.TELEGRAM_BOT_USERNAME ?? '').trim().replace(/^@/, ''), tgSecret = (env.TELEGRAM_WEBHOOK_SECRET ?? '').trim();
   if (tgToken || tgUser || tgSecret) {
     if (!/^[0-9]{5,}:[A-Za-z0-9_-]{20,}$/.test(tgToken) || !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(tgUser) || !/^[A-Za-z0-9_-]{16,256}$/.test(tgSecret)) problems.push('Telegram needs TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME and a TELEGRAM_WEBHOOK_SECRET of 16+ letters, digits, _ or -');
-    else telegram = telegramApi({ token: tgToken, botUsername: tgUser, secret: tgSecret });
+    else telegram = { configured: true, botUsername: tgUser, secret: tgSecret };
   }
   const identityManualReview = bool('IDENTITY_MANUAL_REVIEW', false);
   // Without a way to send codes nobody could satisfy the requirement, so it defaults to "on exactly when mail works".
