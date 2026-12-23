@@ -14,9 +14,7 @@ const ana = await t.person('uxana', t.PHONE);
 await ana.page.goto(t.base); await t.createAccount(ana, 'Ana Lind'); await t.agree(ana);
 await ana.page.waitForSelector('#gateForm'); await ana.page.fill('#gu', 'ana.lind'); await ana.page.waitForSelector('#unGo:not([disabled])'); await ana.page.click('#unGo');
 await ana.page.waitForSelector('#aboutForm'); assert.equal(await ana.page.locator('#pp, #phoneStepForm').count(), 0, 'no phone number is asked for');
-await ana.page.click('button[data-do=aboutSkip]'); await ana.page.waitForSelector('button[data-do=netGo][data-k=skip]');
-for (const k of ['find', 'communities', 'invites', 'email', 'skip']) assert.equal(await ana.page.locator(`button[data-do=netGo][data-k=${k}]`).count(), 1, `network step offers ${k}`);
-await ana.page.click('button[data-do=netGo][data-k=skip]'); await ana.page.waitForSelector('.tabs');
+await ana.page.click('button[data-do=aboutSkip]'); await ana.page.waitForSelector('.tabs');
 await t.tab(ana, 'Discover'); await t.see(ana, 'Find people');
 // four tabs only
 assert.deepEqual(await ana.page.locator('nav.tabs button.tab').allInnerTexts().then((x) => x.map((s) => s.trim())), ['Home', 'Connections', 'Introduction', 'Profile']);
@@ -67,22 +65,22 @@ await ana.page.locator('.inset label.switch').first().waitFor();
 // ---- 5. the profile page, and one place for each thing
 await t.tab(ana, 'Profile'); assert.equal(await ana.page.locator(':text("Hidden from search")').count(), 0);
 const dest = (await ana.page.locator('button.rowlink').allInnerTexts()).map((s) => s.split('\n')[0].trim());
-assert.deepEqual(dest, ['Edit profile', 'Privacy', 'Verification', 'Blocked people', 'Communities shown on my profile', 'Nearby and contacts', 'Account & security', 'Settings', 'Download my data or delete my account', 'Help and support', 'Sign out']);
+assert.deepEqual(dest, ['Edit profile', 'Communities', 'Nearby and contacts', 'Privacy', 'Verification', 'Blocked people', 'Account & security', 'Settings', 'Download my data or delete my account', 'Help and support', 'Sign out']);
 await clean(ana, 'profile'); await t.shot(ana, 'profile');
 await privacy(ana); await t.see(ana, 'Who can find you and what they see'); await clean(ana, 'privacy'); await t.shot(ana, 'privacy');
 await t.toggle(ana, 'discoverable', true); await ana.page.reload(); await privacy(ana); assert.ok(await ana.page.locator('input[data-k=discoverable]').isChecked(), 'persists after a reload');
 await t.toggle(ana, 'discoverable', false); await ana.page.reload(); await privacy(ana); assert.ok(!(await ana.page.locator('input[data-k=discoverable]').isChecked()), 'switching off persists too');
 // settings holds no privacy switch, and no notification controls that do nothing
-await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Settings")'); await t.see(ana, 'Updates appear in the app');
+await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Settings")'); await t.see(ana, 'Olora tells you only when someone answers you');
 assert.equal(await ana.page.locator('input[data-k]').count(), 0, 'privacy settings live only in Privacy'); await clean(ana, 'settings'); await t.shot(ana, 'settings');
 // reduced motion: saved, applied, and kept after a reload
 await ana.page.locator('input[data-do=motion]').check(); assert.equal(await ana.page.evaluate(() => document.documentElement.dataset.motion), 'reduce');
 await ana.page.reload(); assert.equal(await ana.page.evaluate(() => document.documentElement.dataset.motion), 'reduce'); assert.equal(await ana.page.evaluate(() => window.Olora.calm()), true);
 await ana.page.locator('input[data-do=motion]').uncheck().catch(() => {});
 await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Settings")'); await ana.page.locator('input[data-do=motion]').uncheck(); assert.equal(await ana.page.evaluate(() => document.documentElement.dataset.motion || ''), '');
-await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Help and support")'); await t.see(ana, 'How Olora works'); await t.see(ana, 'What “verified” means'); await clean(ana, 'help'); await t.shot(ana, 'help');
-await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Settings")'); await ana.page.click('button.rowlink:has-text("Account & Security")'); await t.see(ana, 'Your account'); await clean(ana, 'account'); await t.shot(ana, 'account');
-await t.trust(ana); await t.see(ana, 'Verification'); for (const s of ['Verification', 'Help']) assert.equal(await ana.page.locator(`button.chip:has-text("${s}")`).count(), 1, s);
+await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Help and support")'); await t.see(ana, 'How Olora works'); await clean(ana, 'help'); await t.shot(ana, 'help');
+await t.tab(ana, 'Profile'); await ana.page.click('button.rowlink:has-text("Account & Security")'); await t.see(ana, 'Your account'); await clean(ana, 'account'); await t.shot(ana, 'account');
+await t.trust(ana); await t.see(ana, 'Verification'); await ana.page.waitForSelector('.v-list'); assert.equal(await ana.page.locator('button.rowlink[data-do=trustSection][data-k=help]').count(), 1);
 await t.see(ana, 'Email'); assert.ok(!/phone verification|verify your phone/i.test(await ana.page.locator('.view-shell').innerText()), 'no phone verification is claimed or offered'); assert.equal(await ana.page.locator('button[disabled]:has-text("identity")').count(), 0, 'no disabled identity action is displayed as if it could be completed');
 await clean(ana, 'trust'); await t.shot(ana, 'trust');
 
@@ -91,7 +89,7 @@ await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('bu
 await ana.page.click('#inviteMakeForm button[type=submit]'); await ana.page.waitForSelector('code.tok'); const link = (await ana.page.textContent('code.tok')).trim();
 assert.ok(!/ana|lind|example\.test/i.test(link.replace(/^https?:\/\/[^/]+/, '')), 'the link holds no personal identifiers'); await t.see(ana, 'Expires'); await t.shot(ana, 'invites');
 await ana.page.click('button[data-do=inviteRevoke]'); await t.see(ana, 'Link revoked'); await ana.page.waitForSelector('.pill:has-text("revoked")');
-await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('button.rowlink:has-text("Communities")'); await t.see(ana, 'Being in the same community does not automatically mean you know someone'); await clean(ana, 'communities'); await t.shot(ana, 'communities');
+await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('button.rowlink:has-text("Communities")'); await t.see(ana, 'Joining does not connect you to anyone by itself'); await clean(ana, 'communities'); await t.shot(ana, 'communities');
 
 // ---- 7. keyboard: the search box is the first control after the header, Enter searches, focus is visible
 const kb = await t.person('uxkb', t.PHONE); await kb.page.goto(t.base); await t.createAccount(kb, 'Kay Boyd'); await t.agree(kb); await t.chooseUsername(kb, 'kay.boyd', false);

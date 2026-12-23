@@ -3,6 +3,8 @@ export interface MailMessage {
   to: string; subject: string; text: string;
   /** Optional HTML body (rendered by email/templates.ts). `text` is always present as the plain alternative. */
   html?: string;
+  /** Extra headers our own code chose (List-Unsubscribe). Never built from what a person typed. */
+  headers?: Record<string, string>;
   /** Lets the provider drop a duplicate if a retry races a slow success. */
   idempotencyKey?: string;
 }
@@ -44,7 +46,7 @@ export function resendMailer(o: { apiKey: string; from: string; fetchImpl?: type
         res = await f('https://api.resend.com/emails', {
           method: 'POST',
           headers: { Authorization: `Bearer ${o.apiKey}`, 'Content-Type': 'application/json', ...(m.idempotencyKey ? { 'Idempotency-Key': m.idempotencyKey.slice(0, 256) } : {}) },
-          body: JSON.stringify({ from: o.from, to: [m.to], subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}) }), signal: AbortSignal.timeout(o.timeoutMs ?? 8000),
+          body: JSON.stringify({ from: o.from, to: [m.to], subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}), ...(m.headers ? { headers: m.headers } : {}) }), signal: AbortSignal.timeout(o.timeoutMs ?? 8000),
         });
       } catch { throw new MailError('mail_network', false); }
       if (!res.ok) throw new MailError(`mail_http_${res.status}`, ![408, 409, 425, 429].includes(res.status) && res.status < 500, res.status); // never include the response body: it may echo the address

@@ -196,11 +196,19 @@ test('passkeys: what is refused', { skip }, async () => {
 });
 
 test('an account without a password adds a passkey only soon after signing in; ten at most; deleted with the account', { skip }, async () => {
-  const w = await make({ oauth: async () => ({ subject: 'g-2', email: 'k@people.test', emailVerified: true, displayName: 'K', viaGoogle: true }) });
+  const w = await make({ oauth: async (tok) => { if (tok.startsWith('down')) throw new Error('unreachable'); return { subject: tok.startsWith('other') ? 'g-3' : 'g-2', email: tok.startsWith('other') ? 'z@people.test' : 'k@people.test', emailVerified: true, displayName: 'K', viaGoogle: !tok.startsWith('github') }; } });
   const s = await w.expect(200, null, 'POST', '/v1/auth/oauth/supabase', { accessToken: 'x'.repeat(40) });
   const g: Member = { id: s.userId, token: s.token, email: 'k@people.test', name: 'K', username: '' };
   await q(`UPDATE auth_sessions SET created_at = now() - interval '25 hours'`);
   await w.refused(403, 'REAUTH_REQUIRED', g, 'POST', '/v1/account/passkeys/options', {});
+  // Google can confirm it in place: only the same Google account counts, and it neither signs in, nor out, nor creates anyone
+  const G = (t: string) => ({ googleToken: t.padEnd(40, 'x') }), sessions = await num(`SELECT count(*) AS n FROM auth_sessions WHERE revoked_at IS NULL`), people = await num(`SELECT count(*) AS n FROM users`);
+  await w.refused(401, 'INVALID_CREDENTIALS', g, 'POST', '/v1/account/passkeys/options', G('other')); await w.refused(401, 'INVALID_CREDENTIALS', g, 'POST', '/v1/account/passkeys/options', G('github'));
+  await w.refused(401, 'INVALID_CREDENTIALS', g, 'POST', '/v1/account/passkeys/options', { googleToken: 'short' }); await w.refused(500, 'INTERNAL', g, 'POST', '/v1/account/passkeys/options', G('down'));
+  await w.expect(200, null, 'POST', '/v1/auth/oauth/supabase', { accessToken: 'other'.padEnd(40, 'x') }); await w.refused(401, 'INVALID_CREDENTIALS', g, 'POST', '/v1/account/passkeys/options', G('other')); // also when that Google account has its own Olora account
+  await w.expect(200, g, 'POST', '/v1/account/passkeys/options', G('mine'));
+  assert.equal(await num(`SELECT count(*) AS n FROM auth_sessions WHERE revoked_at IS NULL`), sessions + 1, 'only the other person signed in'); assert.equal(await num(`SELECT count(*) AS n FROM users`), people + 1);
+  await w.refused(403, 'REAUTH_REQUIRED', g, 'POST', '/v1/account/passkeys/options', {}); // the proof was for that one request
   await q(`UPDATE auth_sessions SET created_at = now()`);
   for (let i = 0; i < 10; i++) { const o = await w.expect(200, g, 'POST', '/v1/account/passkeys/options', {}); await w.expect(201, g, 'POST', '/v1/account/passkeys', { ticket: o.ticket, response: new SoftwareAuthenticator(RP, ORIGIN).create(o.options), name: `k${i}` }); }
   await w.refused(429, 'QUOTA_EXCEEDED', g, 'POST', '/v1/account/passkeys/options', {});

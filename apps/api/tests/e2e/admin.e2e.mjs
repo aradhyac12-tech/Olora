@@ -12,7 +12,7 @@ const boss = await t.person('boss'), mem = await t.person('mira');
 await t.register(boss, 'Aradhya Admin', 'aradhya.admin');
 await t.register(mem, 'Mira Das', 'mira.das');
 // a member changes their number; a bad one is explained
-await t.tab(mem, 'Profile'); await mem.page.click('button.rowlink:has-text("Settings")'); await mem.page.click('button.rowlink:has-text("Account & Security")'); await mem.page.waitForSelector('#phoneForm');
+await t.tab(mem, 'Profile'); await mem.page.click('button.rowlink:has-text("Account & Security")'); await mem.page.waitForSelector('#phoneForm');
 await mem.page.click('.cc button[data-k=IN]'); await mem.page.fill('#pp', '98765'); await mem.page.click('#phoneForm button[type=submit]'); await t.see(mem, 'Enter your 10-digit mobile number.');
 await mem.page.fill('#pp', '+44 20 7946 0958'); await mem.page.click('#phoneForm button[type=submit]'); await t.see(mem, 'Only Indian (+91) and Kyrgyz (+996) numbers');
 await mem.page.fill('#pp', '+91 98765 43210'); await mem.page.click('#phoneForm button[type=submit]'); await t.see(mem, 'Number saved');

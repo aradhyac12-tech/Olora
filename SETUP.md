@@ -138,11 +138,7 @@ None of these steps has been run against the live project by this build.
 2. **Email** (needed for codes and "Forgot password?"): create a Resend account, verify your domain there, then set on Render `MAIL_PROVIDER=resend`, `RESEND_API_KEY`, `MAIL_FROM` (for example `Olora <hello@heyolora.com>`). Configuring email also makes a confirmed email required for name search, invitations, off-network requests and communities (`REQUIRE_VERIFIED_CONTACT`); older accounts confirm once in the Trust Center. The Resend connection has only been tested with a stand-in, never against Resend itself: sign up once yourself and check the code arrives.
 3. **Open email sign-up** (optional, after step 2 works): `PASSWORD_SIGNUP=true` on Render and in the Vercel build.
 4. **Passkeys on the website:** `WEBAUTHN_RP_ID=heyolora.com` on Render (already in `render.yaml`; add it by hand if the service was not created from the file). If people also reach the site on `www.`, list both in `WEBAUTHN_ORIGINS`.
-5. **Passkeys in the Android app** (optional, not yet compiled or tried on a phone):
-   - add `"olora-passkey": "file:plugins/passkey"` to `dependencies` in `package.json`, run `npm install`, commit `package-lock.json`, build a new APK;
-   - take the signing certificate's SHA-256 (`keytool -list -v -keystore <your release keystore>`) and set it as `ANDROID_CERT_SHA256` on Render **and** in the Vercel build;
-   - check that `https://heyolora.com/.well-known/assetlinks.json` shows it. Without this Android refuses.
-   If the APK build fails, remove the line again; the app then simply hides passkeys.
+5. **Passkeys in the Android app:** nothing to set. The signing key's fingerprint is in `android-signing.json`; the website publishes it at `https://heyolora.com/.well-known/assetlinks.json` and the API accepts it. If the app is ever signed with another key (APKForge prints it as "V2 Signer: certificate SHA-256 digest"), add that value to the file. `ANDROID_CERT_SHA256` can add more keys without a code change, but then it must be set in both Render and Vercel.
 
 A password reset signs out every device and removes the account's passkeys, so someone who got in cannot stay in. A Google-only account has no password to reset and is told to use Google.
 

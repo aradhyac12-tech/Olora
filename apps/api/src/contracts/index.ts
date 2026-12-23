@@ -88,7 +88,7 @@ export type ReportInput = z.infer<typeof ReportBody>;
 export const DeleteAccountBody = z.object({ confirm: z.literal('delete my account'), password: z.string().min(1).max(128).optional() }).strict();
 export const ByUsernameSearchBody = z.object({ username }).strict();
 export const QuietHours = z.object({ start: z.number().int().min(0).max(1439), end: z.number().int().min(0).max(1439), offset: z.number().int().min(-840).max(840) }).strict();
-export const NotificationPrefsBody = z.object({ progressUpdates: z.boolean().optional(), quietHours: QuietHours.nullable().optional() }).strict().refine((v) => v.progressUpdates !== undefined || v.quietHours !== undefined, 'nothing to change');
+export const NotificationPrefsBody = z.object({ progressUpdates: z.boolean().optional(), quietHours: QuietHours.nullable().optional(), emailUpdates: z.boolean().optional() }).strict().refine((v) => v.progressUpdates !== undefined || v.quietHours !== undefined || v.emailUpdates !== undefined, 'nothing to change');
 export const IntroCreateBody = z.object({
   connectorId: uuidSchema, message: text(1, 1000), purpose: z.enum(['meet', 'career', 'mentorship', 'business', 'education', 'collaboration', 'advice', 'other']).optional(),
   targetId: uuidSchema.optional(), targetUsername: username.optional(),

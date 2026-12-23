@@ -24,4 +24,4 @@ APKForge signs every release APK with the keystore saved in its settings (GitHub
 - SHA-1: `88:5C:B7:FD:DA:AE:10:0A:59:52:E5:47:53:05:0B:F5:B1:18:BE:7D`
 - SHA-256: `D3:1C:F2:F4:1D:96:34:DD:BE:F7:67:16:1B:FB:4A:3C:9B:77:60:C1:5B:23:83:B9:77:A0:BC:63:A7:20:22:BA`
 
-FCM itself does not need them; Firebase uses them for Google sign-in, Dynamic Links and App Check. They are also the value for `ANDROID_CERT_SHA256` (passkeys, `assetlinks.json`), written without colons in lower case. If the keystore in APKForge ever changes, read the new values from the build log ("V2 Signer: certificate SHA-1 digest").
+FCM itself does not need them; Firebase uses them for Google sign-in, Dynamic Links and App Check. The SHA-256 is also what passkeys in the app depend on: it is kept in `android-signing.json`, which the website build (`assetlinks.json`) and the API both read. If the keystore in APKForge ever changes, read the new values from the build log ("V2 Signer: certificate SHA-1 digest").

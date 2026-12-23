@@ -31,7 +31,7 @@ const newCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 export const goodPassword = (pw: unknown, email = ''): pw is string => typeof pw === 'string' && pw.length >= 10 && pw.length <= 128 && pw.trim().length > 0 && pw.toLowerCase() !== email;
 const ignore = 'If you did not ask for this, you can ignore this message.';
 
-export interface SessionIssuer { issueSession(userId: string): Promise<Session> }
+export interface SessionIssuer { issueSession(userId: string): Promise<Session>; /** Does this fresh Google sign-in belong to this very person? null = could not be asked. */ confirmGoogle?(userId: string, accessToken: string): Promise<boolean | null> }
 export interface SecurityOptions { logger?: Logger; passwordSignup?: boolean; /** https origin for links in security emails (APP_BASE_URL); without it they stay plain text. */ appBaseUrl?: string }
 
 export class AccountSecurityService {

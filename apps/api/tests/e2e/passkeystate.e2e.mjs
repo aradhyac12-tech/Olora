@@ -44,4 +44,10 @@ await tmp.page.waitForSelector('button[data-passkey=available][data-do=passkeyIn
 const reg = await t.person('pkreg'); await reg.page.goto(base); await reg.page.waitForSelector('#authForm');
 if (await reg.page.locator('#swap').count()) { await reg.page.click('#swap'); await reg.page.waitForFunction(() => document.querySelector('.auth[data-screen]')?.getAttribute('data-screen') === 'register'); assert.deepEqual(await states(reg), []); }
 
+// ---- in the Android app: a refusal is named for what it is, also when an older app passes it on as a plain failure
+for (const [code, message, says] of [['FAILED', 'The incoming request cannot be validated', 'has not linked this app'], ['DOMAIN', 'RP ID cannot be validated.', 'has not linked this app'], ['NONE', 'No credentials available', 'There is no passkey for Olora on this phone yet'], ['FAILED', 'Something else', 'could not be used on this device']]) {
+  const app = await t.person('pkapp'); await app.ctx.addInitScript(([c, m]) => { window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: { OloraPasskey: { get: () => Promise.reject({ code: c, message: m }) } } }; }, [code, message]);
+  await app.page.goto(base); await app.page.waitForSelector('button[data-do=passkeyIn]:not([disabled])'); await app.page.click('button[data-do=passkeyIn]'); await t.see(app, says); await app.ctx.close();
+}
+
 await t.stop(); t.done('E2E passkeystate');

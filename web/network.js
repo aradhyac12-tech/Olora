@@ -4,7 +4,6 @@
   var esc = O.esc, call = O.call, state = O.state, spin = O.spin, busy = O.isBusy, val = O.val;
   var TOKEN = /^[A-Za-z0-9_-]{43}$/, INVITE = 'olora.invite';
   var COMMUNITY_TYPES = { university: 'University', college: 'College', professional_organization: 'Professional organisation', workplace: 'Workplace', alumni_network: 'Alumni network', local_community: 'Local community' };
-  var JOIN = { open: 'Anyone can join', approval: 'An administrator approves each request', code: 'Joining needs a code', affiliation: 'An administrator approves each request' };
   function checked(id) { var e = document.getElementById(id); return !!(e && e.checked); }
   function options(map, selected) { return Object.keys(map).map(function (k) { return '<option value="' + esc(k) + '"' + (k === selected ? ' selected' : '') + '>' + esc(map[k]) + '</option>'; }).join(''); }
   function button(label, doName, attrs, cls, key) {
@@ -78,7 +77,7 @@
       p.done = r.outcome === 'declined' ? 'You declined. Nothing was shared.' :
         r.connection === 'pending' ? 'Accepted. A connection request was sent; it counts only after ' + p.data.invitedBy + ' confirms it.' :
           r.connection === 'existing' ? 'Accepted. You are already connected or have a pending request.' : 'Accepted. No connection was created.';
-      O.stale('conns', 'profile'); O.staleLike('offnet', 'onboarding');
+      O.stale('conns', 'profile'); O.staleLike('offnet');
     }); }, 'invite');
   }
   Object.assign(O.DO, {
@@ -89,55 +88,20 @@
   });
   O.FORMS.inviteForm = function () { answer('accept'); };
 
-  // ================================================================ onboarding
-  var STEPS = {
-    account: ['Create your account', '', null],
-    communities: ['Join a community', 'Optional. Membership never connects you to anyone by itself.', ['communities']],
-    profile: ['Complete your basic profile', 'A headline or photo helps people check it is you.', ['editProfile']],
-    contact: ['Confirm your email', 'Shows the address is yours. It does not verify your identity.', ['trust', 'contact']],
-    people: ['Add people you know', 'Look them up on this page, or invite them. Olora reads your contacts only if you turn that on yourself.', ['focus']],
-    invites: ['Invite a connector', 'Send a private link to someone who knows the people you want to meet.', ['invites']],
-    routes: ['Explore introduction routes', 'Available once someone has confirmed a connection with you.', ['focus']],
-  };
-  function onboarding() {
-    var o = O.res('onboarding', '/v1/onboarding', 'onboarding');
-    if (!o) return state.load.onboarding && state.load.onboarding.indexOf('err:') === 0 ? '<div class="card"><p class="empty" role="alert">Your setup checklist could not be loaded.</p>' + button('Try again', 'retry', { k: 'onboarding' }, 'sec') + '</div>' : '';
-    if (o.dismissed || o.steps.every(function (s) { return s.done; })) return '';
-    var all = state.data.allSteps === true, done = o.steps.filter(function (s) { return s.done; }).length;
-    function open(s) {
-      var go = STEPS[s.id][2]; if (s.done || !go || !s.available) return '';
-      return go[0] === 'tab' ? button('Open', 'tab', { k: go[1] }, 'sec small') : go[0] === 'focus' ? button('Open', 'focusFind', { id: s.id }, 'sec small') : button('Open', 'go', go[1] ? { to: go[0], arg: go[1] } : { to: go[0] }, 'sec small');
-    }
-    var head = '<div class="next-head"><h2>Getting started</h2><span class="meta">' + done + ' of ' + o.steps.length + '</span>' + button(all ? 'Show less' : 'All steps', 'allSteps', {}, 'link') + '</div>';
-    if (!all) { // one thing to do next; the rest is a tap away
-      var todo = o.steps.filter(function (s) { return !s.done && s.available && STEPS[s.id]; });
-      var next = todo.filter(function (s) { return !s.optional; })[0] || todo[0];
-      if (!next) return '';
-      return '<section class="card next" aria-label="Getting started">' + head + '<ol class="steps"><li><div><strong>' + esc(STEPS[next.id][0]) + '</strong><p class="meta">' + esc(STEPS[next.id][1]) + '</p></div>' + open(next) + '</li></ol></section>';
-    }
-    return '<section class="card next" aria-label="Getting started">' + head + '<ol class="steps">' +
-      o.steps.map(function (s) {
-        var d = STEPS[s.id]; if (!d) return '';
-        return '<li class="' + (s.done ? 'done' : '') + '"><div><strong>' + esc(d[0]) + (s.optional ? ' <span class="meta">optional</span>' : '') + '</strong>' +
-          (s.done ? '<p class="meta">Done</p>' : '<p class="meta">' + esc(s.available ? d[1] : 'Not available on this server yet.') + '</p>') + '</div>' + open(s) + '</li>';
-      }).join('') + '</ol><div class="foot">' + button('Hide this checklist', 'onboardingHide', {}, 'link', 'onboarding') + '</div></section>';
-  }
-  O.DO.allSteps = function () { state.data.allSteps = state.data.allSteps !== true; O.render(); };
   O.DO.focusFind = function () { var e = document.getElementById('un'); if (e) { e.scrollIntoView({ block: 'center' }); e.focus(); } };
-  O.DO.onboardingHide = function () { O.act(function () { return call('PUT', '/v1/onboarding', { dismissed: true }); }, 'Checklist hidden', ['onboarding'], 'onboarding'); };
 
   // ================================================================ finding a person
-  var FMODES = [['all', 'Everyone', 'Name or @username'], ['user', '@ Username', '@username'], ['uni', 'University', 'Search a university'], ['near', 'Nearby', ''], ['contacts', 'Contacts', '']];
+  var FMODES = [['all', 'By name', 'Name or @username'], ['uni', 'By university', 'Search a university']];
   var MAGNIFY = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
   function findForm() {
-    var m = UNI.mode || 'all', cur = FMODES.filter(function (x) { return x[0] === m; })[0], off = m === 'near' || m === 'contacts', typed = (state.draft && state.draft.un) || '';
-    var ph = m === 'all' ? 'Search by name or @username' : m === 'user' ? '@username' : cur[2] || 'Search';
+    var m = UNI.mode || 'all', cur = FMODES.filter(function (x) { return x[0] === m; })[0], off = false, typed = (state.draft && state.draft.un) || '';
+    var ph = m === 'all' ? 'Search by name or @username' : cur[2];
     return '<form class="find pro" id="findForm" role="search"><div class="fbar"><span class="fico">' + MAGNIFY + '</span>' +
       '<input id="un" type="search" maxlength="80" placeholder="' + esc(ph) + '" aria-label="Search for a person" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"' + (off ? ' disabled' : ' required') + '>' +
       (typed && !off ? '<button type="button" class="fclear" data-do="findClear" aria-label="Clear search">×</button>' : '') +
       '<button type="submit" class="fgo" aria-label="' + (off ? 'Open' : 'Search') + '" data-busy-label="Searching…">' + (off ? 'Open' : '<span aria-hidden="true">→</span><span class="sr">Search</span>') + '</button></div>' +
       '<div class="fchips" role="group" aria-label="Search by">' + FMODES.map(function (x) { return '<button type="button" class="chip' + (x[0] === m ? ' on' : '') + '" data-do="findModeBtn" data-k="' + x[0] + '" aria-pressed="' + (x[0] === m) + '">' + esc(x[1]) + '</button>'; }).join('') + '</div>' +
-      (m === 'all' ? '<p class="meta fhint">Everyone on Olora can be found. Profiles stay locked until you are connected.</p>' : '') + '</form>' + uniMatches();
+      '</form>' + uniMatches();
   }
   function uniMatches() {
     if ((UNI.mode || 'all') !== 'uni') return '';
@@ -151,10 +115,10 @@
   }
   function resultsBlock() {
     var r = state.results; if (!r) return '';
-    if (r.error) return '<div class="card"><p class="empty" role="alert">' + esc(r.error) + '</p>' + (r.contact ? '' : '<p class="meta">Press Find person to try again.</p>') + (r.contact ? button('Confirm my email', 'go', { to: 'trust', arg: 'contact' }, 'sec') : '') + '</div>' + (r.none ? alternatives() : '');
+    if (r.error) return '<div class="card"><p class="empty" role="alert">' + esc(r.error) + '</p>' + (r.contact ? button('Confirm my email', 'go', { to: 'trust', arg: 'contact' }, 'sec') : '') + '</div>' + (r.none ? alternatives() : '');
     if (!r.list) return '';
-    if (!r.list.length) return '<div class="card"><h2>No one found for “' + esc(r.query) + '”</h2><p class="empty">Check the spelling, or try their @username. People who turned off “Let people find me” cannot be found.</p></div>' + alternatives();
-    return '<section class="card fres" aria-label="Search results"><h2>' + (r.list.length === 1 ? 'One match' : r.list.length + ' possible matches') + '</h2><p class="sub">Open a profile and check it is the right person. Olora never picks one for you.</p><ul class="frows">' +
+    if (!r.list.length) return '<div class="card"><h2>No one found for “' + esc(r.query) + '”</h2><p class="empty">Check the spelling, or try their @username. Some people choose not to be findable.</p></div>' + alternatives();
+    return '<section class="card fres" aria-label="Search results"><h2>' + (r.list.length === 1 ? 'One match' : r.list.length + ' possible matches') + '</h2><p class="sub">Check the username to be sure it is the right person.</p><ul class="frows">' +
       r.list.map(findRow).join('') + '</ul>' + (r.more ? '<p class="meta">There are more matches. Type more of the name or use the @username.</p>' : '') + '</section>' + alternatives();
   }
   /** One person as a compact tappable row: who they are, and what you can do about it right now (stated honestly, from the server's own route answer). */
@@ -168,6 +132,7 @@
   function alternatives() {
     return '<div class="card"><h2>Not who you were looking for?</h2>' + button('Reach someone who is not on Olora yet', 'go', { to: 'offnet' }, 'sec') + '</div>';
   }
+  function moreWays() { return '<div class="card list"><button type="button" class="rowlink stack" data-do="go" data-to="more"><span><strong>Other ways to find people</strong><small>Communities, contacts, nearby, or by what you need</small></span></button></div>'; }
   // ---- everyone who is available, A to Z. Profiles stay locked until the two people are connected.
   var dir = { list: null, next: null, err: '', q: '', started: false };
   O.resetHooks.push(function () { dir = { list: null, next: null, err: '', q: '', started: false }; });
@@ -181,17 +146,15 @@
   }
   O.DO.dirMore = function () { dirLoad(true); };
   O.DO.dirRetry = function () { dir.err = ''; dir.list = null; dirLoad(false); };
-  O.FORMS.dirFilterForm = function () { dir.q = val('dq').trim(); dir.list = null; dir.next = null; dirLoad(false); };
   function directoryBlock() {
     if (!dir.started) { dir.started = true; setTimeout(function () { dirLoad(false); }, 0); }
     var rows = (dir.list || []).map(function (p) {
-      var tag = p.existing === 'confirmed' ? 'Connected' : p.existing === 'pending' ? 'Request sent' : 'Profile locked until you connect';
-      return O.personCard({ person: p, line: p.headline || '', tags: [tag], action: button('View profile', 'openProfile', { id: p.username, from: 'list' }, 'sec pc-go', 'profileCard:' + p.username) });
+      var tag = p.existing === 'confirmed' ? 'Connected' : p.existing === 'pending' ? 'Request sent' : '';
+      return O.personCard({ person: p, line: p.headline || '', tags: tag ? [tag] : [], action: button('View profile', 'openProfile', { id: p.username, from: 'list' }, 'sec pc-go', 'profileCard:' + p.username) });
     }).join('');
-    return '<section class="card" role="region" aria-label="Everyone on Olora"><h2>Everyone on Olora</h2><p class="sub">People who chose to be findable. Their profile stays locked until you connect.</p>' +
-      '<form id="dirFilterForm" class="searchbar" role="search"><label class="sr" for="dq">Filter this list by name</label><input id="dq" type="search" maxlength="80" placeholder="Filter by name" autocomplete="off" value="' + esc(dir.q) + '">' + submit('Filter', 'directory') + '</form>' +
+    return '<section class="card" role="region" aria-label="Everyone on Olora"><h2>Everyone on Olora</h2><p class="sub">Profiles open once you are connected.</p>' +
       (dir.err ? '<p class="empty" role="alert">' + esc(dir.err) + '</p>' + (dir.errRetry ? button('Try again', 'dirRetry', {}, 'sec', 'directory') : '') : '') +
-      (dir.list === null ? '<p class="meta" role="status">Loading…</p>' : dir.list.length ? '<div class="pgrid">' + rows + '</div>' : (dir.err ? '' : '<p class="empty">' + (dir.q ? 'Nobody matches “' + esc(dir.q) + '”.' : 'Nobody else is available yet. Invite someone you know.') + '</p>')) +
+      (dir.list === null ? '<p class="meta" role="status">Loading…</p>' : dir.list.length ? '<div class="pgrid">' + rows + '</div>' : (dir.err ? '' : '<p class="empty">' + 'Nobody else is here yet.</p>' + button('Invite someone you know', 'go', { to: 'invites' }, 'sec'))) +
       (dir.next ? button('Show more', 'dirMore', {}, 'sec', 'directory') : '') + '</section>';
   }
   function profileCard() {
@@ -231,10 +194,9 @@
   // Find by university: only people who chose to show it can match. It is a filter on the same search, never a list of everyone.
   var UNI = { list: null, busy: false, mode: 'all', q: '', country: '' };
   O.addHub('search', function () { return findForm() + '<div id="findOut" aria-live="polite">' + resultsBlock() + '</div>' + profileCard() + (state.found && state.found.confirmed ? O.routeBlock() : '') +
-    (!state.results && !state.found ? onboarding() + directoryBlock() : ''); });
+    (!state.results && !state.found ? moreWays() + directoryBlock() : ''); });
   O.FORMS.findForm = function () {
     var md = UNI.mode || 'all';
-    if (md === 'near' || md === 'contacts') { O.DO.go && O.DO.go({ getAttribute: function (k) { return k === 'data-to' ? 'more' : null; } }); return; }
     var raw = val('un').trim(); if (!raw) return; clearTimeout(live.t); live.n++; // a search made by hand replaces any live one still on its way
     if (md === 'uni') { if (!UNI.country) { O.toast('Choose a country first.'); return; } UNI.q = raw; UNI.list = null; O.run(function () { return call('GET', '/v1/directory/universities?country=' + encodeURIComponent(UNI.country) + '&q=' + encodeURIComponent(raw)).then(function (j) { UNI.list = j.universities || []; }, function () { UNI.list = []; }); }, 'lookup'); return; }
     if (md === 'user' && raw.charAt(0) !== '@') raw = '@' + raw;
@@ -459,45 +421,52 @@
   O.DO.outcome = function (el) { var id = el.getAttribute('data-id'); O.act(function () { return call('PUT', '/v1/introductions/' + id + '/outcome', { outcome: el.getAttribute('data-k') }); }, 'Thank you', ['outcomes'], 'outcome:' + id); };
 
   // ================================================================ communities
-  var commFilter = { q: '', type: '' };
-  O.resetHooks.push(function () { commFilter = { q: '', type: '' }; });
+  // Mine first, then what fits. One card = what it is, whether you can join now, and the one action that makes sense for where you stand.
+  var commFilter = { q: '' };
+  O.resetHooks.push(function () { commFilter = { q: '' }; });
+  var ACCESS = { open: 'Anyone can join', approval: 'An administrator answers requests', code: 'By invitation code' };
+  function commState(c) {
+    var m = c.membership, id = esc(c.id), key = 'comm:' + c.id;
+    if (c.status === 'pending') return '<p class="meta" role="status">Olora is reviewing it. Nobody can join yet.</p>';
+    if (c.status !== 'approved') return '<p class="meta" role="status">This community is not available right now.</p>';
+    if (m && m.status === 'removed') return '<p class="meta" role="status">You are no longer a member and cannot join again.</p>';
+    if (m && m.status === 'pending') return '<p class="meta" role="status">Request sent. You will be told when they answer.</p>' + button('Withdraw request', 'commLeave', { id: c.id }, 'link', key);
+    if (m && m.status === 'active') return '<div class="actions">' + (m.role === 'admin' ? button(c.waiting ? 'Manage · ' + c.waiting + ' waiting' : 'Manage', 'go', { to: 'community', arg: c.id }, c.waiting ? '' : 'sec') : '') + '</div>' +
+      '<label class="switch"><input type="checkbox" data-do="commShow" data-id="' + id + '"' + (m.showMembership ? ' checked' : '') + '> <span><strong>Show it on my profile</strong><br><span class="meta">Members who show it can be suggested to each other.</span></span></label>' + button('Leave', 'commLeave', { id: c.id }, 'link', key);
+    if (m && m.status === 'rejected' && !m.canAskAgain) return '<p class="meta" role="status">Your request was not accepted. You can ask again later.</p>';
+    return '<form data-form="joinForm" id="join-' + id + '" data-id="' + id + '">' + (c.joinMethod === 'code' ? '<label for="jc-' + id + '">Invitation code</label><input id="jc-' + id + '" maxlength="43" autocomplete="off" required>' : '') +
+      submit(c.joinMethod === 'approval' ? 'Ask to join' : 'Join', key) + '</form>';
+  }
   function commCard(c) {
-    var m = c.membership, key = 'comm:' + c.id, a = '';
-    if (c.status !== 'approved') a = '<p class="meta">Waiting for Olora staff to approve it. Nobody can join yet.</p>';
-    else if (!m || m.status === 'left' || m.status === 'rejected') a = '<form data-form="joinForm" id="join-' + esc(c.id) + '" data-id="' + esc(c.id) + '">' +
-      (c.joinMethod === 'code' ? '<label for="jc-' + esc(c.id) + '">Joining code</label><input id="jc-' + esc(c.id) + '" maxlength="43" autocomplete="off" required>' : '') +
-      check('js-' + c.id, 'Show my membership', 'Off: nobody sees that you belong, apart from approval requests to administrators.', false) + submit(c.joinMethod === 'approval' ? 'Ask to join' : 'Join', key, 'sec') + '</form>';
-    else if (m.status === 'pending') a = '<p class="meta">Your request is waiting for an administrator.</p>' + button('Withdraw request', 'commLeave', { id: c.id }, 'sec', key);
-    else if (m.status === 'removed') a = '<p class="meta">An administrator removed you from this community.</p>';
-    else a = '<label class="switch"><input type="checkbox" data-do="commShow" data-id="' + esc(c.id) + '"' + (m.showMembership ? ' checked' : '') + '> <span>Show my membership on my profile</span></label>' +
-      (m.role === 'admin' ? button('Manage', 'go', { to: 'community', arg: c.id }, 'sec') : '') + button('Leave', 'commLeave', { id: c.id }, 'link', key);
-    return '<article class="card"><div class="row"><h3>' + esc(c.name) + '</h3><span class="pill ' + (c.verified ? 'ok' : 'mute') + '">' + (c.verified ? 'Verified by Olora' : c.status === 'approved' ? 'Not verified' : esc(c.status)) + '</span></div>' +
-      '<p class="meta">' + esc(COMMUNITY_TYPES[c.type] || c.type) + (c.location ? ' · ' + esc(c.location) : '') + (c.institutionName ? ' · ' + esc(c.institutionName) : '') + (c.approximateMembers ? ' · about ' + c.approximateMembers + ' members' : '') + '</p>' +
-      '<p class="sub">' + esc(c.description) + '</p>' + (c.membershipRules ? '<p class="meta">Rules: ' + esc(c.membershipRules) + '</p>' : '') + '<p class="meta">' + esc(JOIN[c.joinMethod]) + (m && m.status === 'active' ? (m.role === 'admin' ? ' · You are an administrator' : ' · You are a member') : '') + '</p>' + a + '</article>';
+    var m = c.membership, mine = m && m.status === 'active', facts = [COMMUNITY_TYPES[c.type] || c.type, c.location, c.approximateMembers ? 'about ' + c.approximateMembers + ' members' : '', mine || (m && m.status === 'pending') ? '' : ACCESS[c.joinMethod]].filter(Boolean);
+    return '<article class="card comm" aria-label="' + esc(c.name) + '"><div class="row"><h3>' + esc(c.name) + '</h3>' + (mine ? '<span class="pill ok">' + (m.role === 'admin' ? 'Administrator' : 'Joined') + '</span>' : m && m.status === 'pending' ? '<span class="pill mute">Pending</span>' : c.verified ? '<span class="pill ok">Verified</span>' : '') + '</div>' +
+      '<p class="sub">' + esc(c.description) + '</p><p class="meta">' + esc(facts.join(' · ')) + '</p>' + (c.because ? '<p class="meta why">' + esc(c.because) + '</p>' : '') +
+      (c.membershipRules && !mine ? '<details class="more"><summary>Rules</summary><p class="meta">' + esc(c.membershipRules) + '</p></details>' : '') + commState(c) + '</article>';
   }
   O.views.communities = function () {
-    var key = 'comm:list:' + commFilter.type + ':' + commFilter.q;
-    var url = '/v1/communities?q=' + encodeURIComponent(commFilter.q) + (commFilter.type ? '&type=' + encodeURIComponent(commFilter.type) : '');
-    return O.subHeader('', 'Communities', 'Join a community to discover people from a university, workplace or professional group. Being in the same community does not automatically mean you know someone, and there is no public member list.') +
-      '<form class="card" id="commSearchForm" role="search"><label for="cq">Name</label><input id="cq" maxlength="80" autocomplete="off"><label for="ct">Type</label><select id="ct"><option value="">Any type</option>' + options(COMMUNITY_TYPES) + '</select>' + submit('Search communities', 'commSearch', 'sec') + '</form>' +
+    var key = 'comm:list:' + commFilter.q, url = '/v1/communities?q=' + encodeURIComponent(commFilter.q);
+    return O.subHeader('', 'Communities', 'Groups you belong to. Joining does not connect you to anyone by itself.') +
+      '<form class="searchbar comm-find" id="commSearchForm" role="search"><label class="sr" for="cq">Search communities</label><input id="cq" type="search" maxlength="80" autocomplete="off" placeholder="Search communities" value="' + esc(commFilter.q) + '">' + submit('Search', 'commSearch', 'sec') + '</form>' +
       O.loaded('Communities', [[key, url, 'communities']], function (list) {
-        return list.length ? list.map(commCard).join('') : '<div class="card"><p class="empty">No communities match. You can propose one below; Olora staff review it before anyone can join.</p></div>';
-      }) + button('Propose a community', 'go', { to: 'communityNew' }, 'sec');
+        var mine = list.filter(function (c) { return c.membership && /^(active|pending)$/.test(c.membership.status); }), rest = list.filter(function (c) { return mine.indexOf(c) < 0; });
+        return (mine.length ? '<h2 class="sect">Yours</h2>' + mine.map(commCard).join('') : '') + (rest.length ? '<h2 class="sect">' + (commFilter.q ? 'Results' : 'You can join') + '</h2>' + rest.map(commCard).join('') : '') +
+          (!list.length ? '<div class="card"><p class="empty">' + (commFilter.q ? 'No community matches “' + esc(commFilter.q) + '”.' : 'There are no communities yet. You can start the first one.') + '</p></div>' : '');
+      }) + '<div class="card list"><button type="button" class="rowlink" data-do="go" data-to="communityNew">Start a community</button></div>';
   };
-  O.FORMS.commSearchForm = function () { commFilter = { q: val('cq').trim(), type: val('ct') }; O.staleLike('comm:list'); O.render(); };
+  O.FORMS.commSearchForm = function () { commFilter = { q: val('cq').trim() }; O.staleLike('comm:list'); O.render(); };
   O.FORMS.joinForm = function (form) {
-    var id = form.getAttribute('data-id'), body = { showMembership: checked('js-' + id) }, code = val('jc-' + id).trim(); if (code) body.code = code;
-    O.run(function () { return call('POST', '/v1/communities/' + id + '/join', body).then(function (j) { O.clearDraft('jc-' + id); delete state.checks['js-' + id]; O.staleLike('comm:', 'onboarding'); O.toast(j.community.membership.status === 'pending' ? 'Request sent' : 'You joined', true); }, function (e) {
-      if (e && e.code === 'NOT_ELIGIBLE') O.toast('You cannot join this community.'); else throw e; }); }, 'comm:' + id);
+    var id = form.getAttribute('data-id'), body = {}, code = val('jc-' + id).trim(); if (code) body.code = code;
+    O.run(function () { return call('POST', '/v1/communities/' + id + '/join', body).then(function (j) { O.clearDraft('jc-' + id); O.staleLike('comm:'); O.toast(j.community.membership.status === 'pending' ? 'Request sent' : 'You joined ' + j.community.name, true); }, function (e) {
+      O.staleLike('comm:'); // whatever changed (removed, closed, already answered) is shown as it is now
+      if (e && e.code === 'NOT_ELIGIBLE') O.toast('You cannot join this community.'); else if (e && e.code === 'CODE_INVALID') O.toast('That code is not right.'); else if (e && e.code === 'NOT_FOUND') O.toast('This community is no longer available.'); else if (e && e.code === 'COOLDOWN') O.toast('Your request was not accepted. You can ask again later.'); else throw e; }); }, 'comm:' + id);
   };
-  O.DO.commLeave = function (el) { var id = el.getAttribute('data-id'); O.act(function () { return call('POST', '/v1/communities/' + id + '/leave', {}).catch(function (e) { if (e && e.code === 'INVALID_STATE') throw { code: 'LAST_ADMIN' }; throw e; }).then(function () { O.staleLike('comm:', 'onboarding'); }); }, 'Done', [], 'comm:' + id); };
-  O.DO.commShow = function (el) { var id = el.getAttribute('data-id'), on = el.checked; O.act(function () { return call('PUT', '/v1/communities/' + id + '/visibility', { show: on }).then(function () { O.staleLike('comm:'); }); }, on ? 'Membership shown' : 'Membership hidden', [], 'comm:' + id); };
+  O.DO.commLeave = function (el) { var id = el.getAttribute('data-id'); O.act(function () { return call('POST', '/v1/communities/' + id + '/leave', {}).catch(function (e) { if (e && e.code === 'INVALID_STATE') throw { code: 'LAST_ADMIN' }; throw e; }).then(function () { O.staleLike('comm:'); }); }, 'Done', [], 'comm:' + id); };
+  O.DO.commShow = function (el) { var id = el.getAttribute('data-id'), on = el.checked; O.act(function () { return call('PUT', '/v1/communities/' + id + '/visibility', { show: on }).then(function () { O.staleLike('comm:'); }); }, on ? 'Shown on your profile' : 'Hidden from your profile', [], 'comm:' + id); };
   O.views.communityNew = function () {
-    return O.subHeader('COMMUNITIES', 'Propose a community', 'Olora staff review every community. Being listed does not mean verified.') + (fresh.joinCode ? '<div class="notice" role="status"><strong>Joining code, shown only now:</strong><code class="tok">' + esc(fresh.joinCode) + '</code>' + button('Copy code', 'copy', { text: fresh.joinCode }) + '</div>' : '') +
-      '<form class="card" id="commNewForm"><label for="cnN">Name</label><input id="cnN" maxlength="100" minlength="2" required><label for="cnT">Type</label><select id="cnT">' + options(COMMUNITY_TYPES) + '</select>' +
-      '<label for="cnL">Location (optional)</label><input id="cnL" maxlength="80"><label for="cnD">Description</label><textarea id="cnD" rows="3" minlength="10" maxlength="500" required></textarea><label for="cnR">Membership rules (optional)</label><textarea id="cnR" rows="2" maxlength="500"></textarea>' +
-      '<label for="cnJ">How people join</label><select id="cnJ"><option value="approval">' + JOIN.approval + '</option><option value="open">' + JOIN.open + '</option><option value="code">' + JOIN.code + '</option>' + '</select>' +
-      check('cnC', 'Show an approximate member count', 'Only once there are at least 10 members.', false) + submit('Send for review', 'commNew') + '</form>';
+    return O.subHeader('', 'Start a community', 'Olora checks every new community before people can join.') + (fresh.joinCode ? '<div class="notice" role="status"><strong>Invitation code, shown only now:</strong><code class="tok">' + esc(fresh.joinCode) + '</code>' + button('Copy code', 'copy', { text: fresh.joinCode }) + '</div>' : '') +
+      '<form class="card" id="commNewForm"><label for="cnN">Name</label><input id="cnN" maxlength="100" minlength="2" required><label for="cnD">What is it about, and who is it for?</label><textarea id="cnD" rows="3" minlength="10" maxlength="500" required></textarea>' +
+      '<label for="cnT">Kind</label><select id="cnT">' + options(COMMUNITY_TYPES) + '</select><label for="cnJ">Who can join</label><select id="cnJ"><option value="open">Anyone</option><option value="approval">People I approve</option><option value="code">People with a code</option></select>' +
+      '<details class="more"><summary>More options</summary><label for="cnL">Place</label><input id="cnL" maxlength="80"><label for="cnR">Rules</label><textarea id="cnR" rows="2" maxlength="500"></textarea>' + check('cnC', 'Show about how many members there are', 'Only from 10 members on.', false) + '</details>' + submit('Send for review', 'commNew') + '</form>';
   };
   O.FORMS.commNewForm = function () {
     var body = { name: val('cnN').trim(), type: val('cnT'), description: val('cnD').trim(), joinMethod: val('cnJ'), memberCountVisible: checked('cnC') };
@@ -505,15 +474,15 @@
     O.run(function () { return call('POST', '/v1/communities', body).then(function (j) { fresh.joinCode = j.result.joinCode; O.clearDraft('cnN', 'cnD', 'cnL', 'cnR'); O.staleLike('comm:'); O.toast('Sent for review', true); if (!j.result.joinCode) O.go('communities'); }); }, 'commNew');
   };
   O.views.community = function (id) {
-    return O.subHeader('COMMUNITIES', 'Manage community', 'You see requests to join and members who chose to be visible. You cannot see anyone’s activity or connections.') +
+    return O.subHeader('', 'Manage community') +
       O.loaded('Community', [['comm:manage:' + id, '/v1/communities/' + encodeURIComponent(id) + '/manage', 'manage']], function (m) {
         var c = m.community, person = function (p, actions) { return '<div class="route"><div><strong>' + esc(p.displayName) + '</strong> ' + O.handleOf(p) + '</div><div class="inline">' + actions + '</div></div>'; };
         return '<div class="card"><h2>' + esc(c.name) + '</h2><h3 class="sect">Waiting to join</h3>' + (m.pending.length ? m.pending.map(function (p) { return person(p, button('Approve', 'commMember', { id: id, k: p.memberRef, arg: 'approve' }, 'small') + button('Decline', 'commMember', { id: id, k: p.memberRef, arg: 'reject' }, 'sec small')); }).join('') : '<p class="empty">No requests.</p>') +
-          '<h3 class="sect">Visible members</h3>' + (m.visibleMembers.length ? m.visibleMembers.map(function (p) { return person(p, p.role === 'admin' ? '<span class="pill mute">Admin</span>' : button('Make admin', 'commMember', { id: id, k: p.memberRef, arg: 'make_admin' }, 'sec small') + button('Remove', 'commMember', { id: id, k: p.memberRef, arg: 'remove' }, 'danger small')); }).join('') : '<p class="empty">No one has chosen to be listed.</p>') +
+          '<h3 class="sect">Visible members</h3>' + (m.visibleMembers.length ? m.visibleMembers.map(function (p) { return person(p, p.role === 'admin' ? '<span class="pill mute">Admin</span>' : button('Make admin', 'commMember', { id: id, k: p.memberRef, arg: 'make_admin' }, 'sec small') + button('Remove', 'commMember', { id: id, k: p.memberRef, arg: 'remove' }, 'danger small')); }).join('') : '<p class="empty">Only members who show their membership are listed.</p>') +
           (m.visibleMembers.filter(function (p) { return p.role === 'admin'; }).length > 1 ? button('Step down as administrator', 'commStepDown', { id: id }, 'link', 'commMember') : '') + '</div>' +
-          (fresh.joinCode ? '<div class="notice" role="status"><strong>New joining code, shown only now:</strong><code class="tok">' + esc(fresh.joinCode) + '</code>' + button('Copy code', 'copy', { text: fresh.joinCode }) + '</div>' : '') +
+          (fresh.joinCode ? '<div class="notice" role="status"><strong>New invitation code, shown only now:</strong><code class="tok">' + esc(fresh.joinCode) + '</code>' + button('Copy code', 'copy', { text: fresh.joinCode }) + '</div>' : '') +
           '<form class="card" id="commEditForm" data-id="' + esc(id) + '"><h2>Settings</h2><label for="ceD">Description</label><textarea id="ceD" rows="3" minlength="10" maxlength="500" required>' + esc(c.description) + '</textarea>' +
-          check('ceC', 'Show an approximate member count', 'Only once there are at least 10 members.', m.memberCountVisible) + submit('Save', 'commEdit') + (c.joinMethod === 'code' ? button('Replace the joining code', 'commRotate', { id: id }, 'sec', 'commEdit') : '') + '</form>';
+          check('ceC', 'Show an approximate member count', 'Only once there are at least 10 members.', m.memberCountVisible) + submit('Save', 'commEdit') + (c.joinMethod === 'code' ? button('Replace the invitation code', 'commRotate', { id: id }, 'sec', 'commEdit') : '') + '</form>';
       });
   };
   O.DO.commStepDown = function (el) { var id = el.getAttribute('data-id'); O.sure('Step down? You stay a member. Another administrator would have to appoint you again.', 'Step down', function () { O.run(function () { return call('POST', '/v1/communities/' + id + '/step-down', {}).catch(function (e) { if (e && e.code === 'INVALID_STATE') throw { code: 'LAST_ADMIN' }; throw e; }).then(function () { O.staleLike('comm:'); O.toast('You are now a member', true); O.go('communities'); }); }, 'commMember'); }); };

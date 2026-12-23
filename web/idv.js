@@ -50,11 +50,17 @@
   };
   function summary() { var d = data(); return d ? d.status : null; }
   // ------------------------------------------------------------ the card shown in Verification
+  /** A provider that can truly confirm an identity is connected (or this person already has a result from one). Without one there is nothing to offer: checking how a passport number is written proves nobody. */
+  O.idvReal = function () {
+    var d = data(); if (!d) return null; var st = d.status.status;
+    if (st !== 'identity_verified' && !d.methods.some(function (m) { return m.available && m.mode === 'provider'; })) return null;
+    return { st: st === 'identity_verified' ? ['Verified', 'ok'] : st === 'provider_pending' ? ['Under review', ''] : /mismatch|review|re_verification/.test(st) ? ['Action needed', 'warn'] : /failed|ineligible/.test(st) ? ['Unable to verify', 'bad'] : ['Not verified', 'mute'] };
+  };
   O.idvCard = function () {
     var d = data(), st = d ? d.status.status : 'not_started', s = STATUS[st] || [st, 'mute'];
     var btn = st === 'identity_verified' ? '<button type="button" class="sec" data-do="idvAgain">Verify again</button><button type="button" class="link" data-do="idvRemove">Remove</button>' :
       st === 'provider_pending' ? '<button type="button" data-do="idvOpen">Continue</button>' : '<button type="button" data-do="idvOpen">' + (st === 'not_started' ? 'Verify your identity' : 'Try again') + '</button>';
-    return '<div class="card" id="idvCard"><div class="row"><h2>Verify your identity</h2><span class="pill ' + s[1] + '">' + esc(s[0]) + '</span></div><p class="sub">' + esc(st === 'not_started' ? 'Confirm your legal name and that you are 18 or older. No document is uploaded.' : TEXT[st] || '') + '</p><div class="actions">' + btn + '</div></div>';
+    return '<div id="idvCard"><p class="sub">' + esc(st === 'not_started' ? 'You photograph your passport and take a selfie on the provider’s secure page. Olora receives only the result.' : TEXT[st] || '') + '</p><div class="actions">' + btn + '</div></div>';
   };
   // ------------------------------------------------------------ the flow
   function steps() { return '<p class="meta" role="status">Step ' + V.step + ' of 4</p>'; }

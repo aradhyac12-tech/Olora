@@ -92,6 +92,16 @@ export class AuthService {
    * - an unknown identity creates a NEW user only if no local account uses that email. We never auto-link to an existing
    *   email/password account (it may have been pre-registered by someone else, since this app has no email verification): EMAIL_TAKEN.
    */
+  /** Is this fresh Google sign-in the very Google account that belongs to this person? Creates nothing and signs nobody in. null = Google could not be asked. */
+  async confirmGoogle(userId: string, accessToken: string): Promise<boolean | null> {
+    if (!this.oauth || accessToken.length < 20 || accessToken.length > 8192) return false;
+    let id: ExternalIdentity | null;
+    try { id = await this.oauth(accessToken); } catch (e) { this.log.error('auth.oauth.verify_failed', errFields(e)); return null; }
+    if (!id || !id.viaGoogle || !id.emailVerified || !id.subject) return false;
+    const { rows } = await this.pool.query(`SELECT 1 FROM oauth_identities o JOIN users u ON u.id = o.user_id WHERE o.provider = 'supabase' AND o.subject = $1 AND o.user_id = $2 AND u.account_status = 'active'`, [id.subject, userId]);
+    return rows.length === 1;
+  }
+
   async loginWithOAuth(accessToken: string): Promise<AuthResult<Session>> {
     if (!this.oauth) return fail('OAUTH_DISABLED');
     if (typeof accessToken !== 'string' || accessToken.length < 20 || accessToken.length > 8192) return fail('INVALID_CREDENTIALS');

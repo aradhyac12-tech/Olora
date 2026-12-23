@@ -19,7 +19,7 @@ const Ticket = z.object({ ticket: text(64) }).strict();
 const Email = z.object({ email: text(254) }).strict();
 const Reset = z.object({ ticket: text(64), code: text(12), password: text(128) }).strict();
 const Change = z.object({ currentPassword: text(128), newPassword: text(128) }).strict();
-const Reauth = z.object({ password: text(128).optional() }).strict();
+const Reauth = z.object({ password: text(128).optional(), googleToken: text(8192).optional() }).strict();
 // The browser's answer is checked field by field by the WebAuthn library; here only its size and shape are bounded.
 const Answer = z.record(z.unknown());
 const Add = z.object({ ticket: text(64), response: Answer, name: text(60).optional() }).strict();
@@ -64,7 +64,7 @@ export function registerSecurityRoutes(r: FastifyInstance, d: SecurityDeps & { l
     return out.ok ? reply.send({ security: out.value }) : err(reply, out.code);
   });
   post('/v1/account/password', Change, { by: 'user', max: 10, windowMs: HOUR }, (b, req) => security.changePassword(req.userId!, req.token!, b.currentPassword, b.newPassword));
-  post('/v1/account/passkeys/options', Reauth, { by: 'user', max: 20, windowMs: HOUR }, (b, req) => passkeys.addOptions(req.userId!, req.token!, b.password));
+  post('/v1/account/passkeys/options', Reauth, { by: 'user', max: 20, windowMs: HOUR }, (b, req) => passkeys.addOptions(req.userId!, req.token!, b.password, b.googleToken));
   post('/v1/account/passkeys', Add, { by: 'user', max: 20, windowMs: HOUR, status: 201 }, (b, req) => passkeys.add(req.userId!, b.ticket, b.response, b.name ?? ''));
   r.delete('/v1/account/passkeys/:id', async (req, reply) => {
     if (limiter && !(await limiter.hit(`passkey.remove:${req.userId}`, 30, HOUR)).ok) return err(reply, 'RATE_LIMITED');

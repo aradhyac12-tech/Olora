@@ -1,3 +1,20 @@
+# UPDATE 2026-12-23 (simpler, and notices that arrive) — newest, read first
+- **Goal: easier, not bigger.** Sign-up 4 to 3 steps (the last one skippable). Home shows one first step to a person with no connections. Find people has one search box. Verification is one list with one state and one action per line. Communities: join in one press. University is profile information only. The Introduction page, the Home Thread and the Connections Orb are untouched.
+- **Identity:** the form that only checks how a passport number is written is no longer offered when no provider is connected (it could never verify anyone). The manual check is the one identity line.
+- **Notices:** one list of events (`account/events.ts`) for push and email. See `docs/NOTIFICATIONS.md`, `docs/EMAIL.md`.
+- **Suggestions:** nobody already connected or asked; same university is a reason; reasons are short; the list no longer reshuffles every 20 seconds.
+- **Admin > Pilot analytics:** Weekly meaningful connections, new-member funnel, discovery totals. Nothing per person.
+- **MIGRATION 0057 must be applied by hand** in the Supabase SQL editor (`database/migrations/0057_notification_channels.sql`). The API runs without it, but then: no community notices, no unsubscribe link, no email switch, no bounce list.
+- **Found in production, needs the owner:** `MAIL_PROVIDER` is `none` on Render (no email at all); no FCM or VAPID settings (no push at all); `ADMIN_EMAILS` not set.
+- NOT RUN: real email, real push, a real Android phone, a screen reader.
+- EXECUTED: locally in one final pass (Node 22, PostgreSQL 16, Chrome headless): typecheck; unit 309/309; database constraint tests; PG 377/377, 0 skipped; TLS group; all 37 browser journeys; web build; action audit. Mail and push services were stand-ins.
+
+# UPDATE 2026-12-23 (passkeys in the Android app)
+- FOUND: the phone asked for passkey options and never came back (Render log, 2026-12-22 23:25Z sign-in, 2026-12-18 11:50Z add). `ANDROID_CERT_SHA256` was set neither in Vercel nor Render, so `/.well-known/assetlinks.json` did not exist (Android refuses) and the API would have refused the app's origin as well.
+- FIXED: the fingerprint is in `android-signing.json`, read by `scripts/assetlinks.mjs` (web build) and `auth/config.ts` (API). It equals the certificate printed by the APKForge build of 2026-12-22 23:22Z. Signing in never fails silently any more.
+- FIXED: "sign in again to add a passkey". An account without a password (Google) needs a sign-in from the last 24 hours, but sessions last 30 days, so it nearly always meant signing out. The card now offers "Confirm with Google": `POST /v1/account/passkeys/options` accepts `googleToken`, checked by `AuthService.confirmGoogle` against the same account's Google identity. No session is made, ended or switched.
+- EXECUTED: see the commit's CI run. NOT RUN: a passkey on a real phone. Android may keep the earlier refusal for a while.
+
 # UPDATE 2026-12-23 (Introduction Constellation kept, fixes underneath) — newest, read first
 - **OWNER DECISION: the Introduction page is the Introduction Constellation (`web/constellation.js`, `docs/INTRODUCTION_CONSTELLATION.md`). Do not redesign or replace it.** A different design ("two rings", commit 0406b82) was tried and rejected the same day; the page is back to exactly how it looked in dc27cfa.
 - FIXED underneath, none visible as a design change (each has a test): headlines were sent by the network API; a request stayed on screen and in the badge count after a block; people barred from introductions were offered although the request was always refused; nothing in the server ever ran `expireDue()`, so unanswered requests stayed open past 7 days and blocked a new one (now every 10 minutes, soon after start, and at once for the same request); answering a request that is already over says so plainly; "Allow introductions through me" in Privacy could not be switched off (sent to an address that refuses it); an admin could never approve an identity check (the form has five checks, Save insisted on exactly three); the outcome buttons said `aria-pressed="undefined"`.

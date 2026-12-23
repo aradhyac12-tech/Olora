@@ -1,5 +1,6 @@
 // Dependency-free web build: copies ./web to ./dist and writes dist/config.js from env.
 // API_BASE_URL (optional) is the default server address baked into the app; users can still change it in the UI.
+import { assetlinks } from './assetlinks.mjs';
 import { cpSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,14 +85,9 @@ for (const f of ['privacy.html', 'terms.html', 'data-deletion.html']) {
   const fp = resolve(out, f);
   writeFileSync(fp, readFileSync(fp, 'utf8').replace('<div data-grievance></div>', () => grievance).replace('<p data-contact></p>', contact ? `<p>Questions or requests: <a href="mailto:${contact}">${contact}</a></p>` : ''));
 }
-// Android passkeys: the phone allows them only if this domain names the app's signing certificate. Same setting as on the API.
-const prints = (process.env.ANDROID_CERT_SHA256 ?? '').split(',').map((x) => x.replace(/[:\s]/g, '').toUpperCase()).filter(Boolean);
-if (prints.some((x) => !/^[0-9A-F]{64}$/.test(x))) { console.error('ANDROID_CERT_SHA256 must be the 64 hex digits of the app signing certificate'); process.exit(1); }
-if (prints.length) {
-  const { appId } = JSON.parse(readFileSync(resolve(root, 'capacitor.config.json'), 'utf8'));
-  mkdirSync(resolve(out, '.well-known'), { recursive: true });
-  writeFileSync(resolve(out, '.well-known', 'assetlinks.json'), `${JSON.stringify([{ relation: ['delegate_permission/common.get_login_creds'], target: { namespace: 'android_app', package_name: appId, sha256_cert_fingerprints: prints.map((x) => x.match(/../g).join(':')) } }], null, 2)}\n`);
-}
+// Android passkeys: the phone allows them only if this domain names the app's signing certificate.
+mkdirSync(resolve(out, '.well-known'), { recursive: true });
+writeFileSync(resolve(out, '.well-known', 'assetlinks.json'), `${JSON.stringify(assetlinks(root), null, 2)}\n`);
 // Last, from the finished files: which build this is, then the offline copy, then (for the website) the update the apps download.
 const build = writeBuildInfo(out);
 if (offline) offlineShell(out);

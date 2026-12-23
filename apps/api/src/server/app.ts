@@ -1,4 +1,5 @@
 // Fastify app factory. No globals, no listening: tests call `app.inject()`, main.ts calls `listen()`.
+import { Readable } from 'node:stream';
 import { clearCookie, csrfOf, csrfOk, isWebOrigin, readCookie, SAFE_METHODS, setCookie, type CookieMode } from './sessionCookie.ts';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyRequest, FastifyServerOptions } from 'fastify';
@@ -90,7 +91,7 @@ const routePath = (req: FastifyRequest): string => req.routeOptions.url ?? req.u
 /** Fastify serves HEAD with the GET handler. */
 const routeMethod = (req: FastifyRequest): string => (req.method === 'HEAD' ? 'GET' : req.method);
 const AVATAR_ROUTE = '/v1/avatars/:key';
-const PUBLIC = new Set(['/v1/telegram/webhook', '/v1/idv/callback', '/v1/idv/didit', '/v1/app/release', '/v1/app/download', '/v1/auth/register', '/v1/auth/login', '/v1/auth/oauth/supabase', IG_CALLBACK, AVATAR_ROUTE]);
+const PUBLIC = new Set(['/v1/telegram/webhook', '/v1/idv/callback', '/v1/idv/didit', '/v1/email/events', '/v1/email/unsubscribe/:key', '/v1/app/release', '/v1/app/download', '/v1/auth/register', '/v1/auth/login', '/v1/auth/oauth/supabase', IG_CALLBACK, AVATAR_ROUTE]);
 /** One address may be tried this often per quarter hour, from anywhere. */
 const LOGIN_PER_ADDRESS = 20;
 /** Open to anonymous callers, but a valid session is still recognised. */
@@ -209,6 +210,16 @@ export function buildApp(o: AppOptions): FastifyInstance {
     r.ok ? reply.code(r.replayed ? 200 : okStatus).header('Idempotent-Replayed', String(r.replayed)).send({ introduction: r.value })
          : reply.code(STATUS[r.code]).send(err(r.code));
 
+  // Two mail routes need the body as it was sent: a delivery report is signed over its exact bytes, and a mail app's one-click unsubscribe is a small form post (its content is not used).
+  app.addHook('preParsing', async (req, _reply, payload) => {
+    const path = req.routeOptions.url;
+    if (path === '/v1/email/unsubscribe/:key') { req.headers['content-type'] = 'application/json'; req.headers['content-length'] = '2'; payload.resume(); return Readable.from([Buffer.from('{}')]); }
+    if (path !== '/v1/email/events') return payload;
+    const parts: Buffer[] = []; let n = 0;
+    for await (const c of payload as AsyncIterable<Buffer>) { n += c.length; if (n > 64 * 1024) throw Object.assign(new Error('too large'), { statusCode: 413 }); parts.push(Buffer.from(c)); }
+    const raw = Buffer.concat(parts); (req as { rawBody?: string }).rawBody = raw.toString('utf8'); return Readable.from([raw]);
+  });
+
   // Routes live in a child plugin so they are defined AFTER @fastify/rate-limit has loaded (its per-route config is read by an onRoute hook).
   app.register(async (r) => {
     r.get('/healthz', async () => ({ status: 'ok' })); // liveness only: deliberately never touches the database
@@ -281,7 +292,7 @@ export function buildApp(o: AppOptions): FastifyInstance {
         r.route({ method: route.method, url: route.path, ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}), handler: async (req, reply) => {
           const q: Record<string, string> = {};
           for (const [k, v] of Object.entries((req.query ?? {}) as Record<string, unknown>)) if (typeof v === 'string') q[k] = v;
-          const out = await route.handle({ userId: req.userId ?? '', ip: req.ip, headers: { 'x-telegram-bot-api-secret-token': String(req.headers['x-telegram-bot-api-secret-token'] ?? ''), 'x-timestamp': String(req.headers['x-timestamp'] ?? ''), 'x-signature-v2': String(req.headers['x-signature-v2'] ?? ''), 'x-signature-v2-previous': String(req.headers['x-signature-v2-previous'] ?? '') }, params: (req.params ?? {}) as Record<string, string>, query: q, body: req.body, idempotencyKey: idemKey(req) });
+          const out = await route.handle({ userId: req.userId ?? '', ip: req.ip, headers: { 'x-telegram-bot-api-secret-token': String(req.headers['x-telegram-bot-api-secret-token'] ?? ''), 'x-timestamp': String(req.headers['x-timestamp'] ?? ''), 'x-signature-v2': String(req.headers['x-signature-v2'] ?? ''), 'x-signature-v2-previous': String(req.headers['x-signature-v2-previous'] ?? ''), 'svix-id': String(req.headers['svix-id'] ?? ''), 'svix-timestamp': String(req.headers['svix-timestamp'] ?? ''), 'svix-signature': String(req.headers['svix-signature'] ?? '') }, rawBody: (req as { rawBody?: string }).rawBody, params: (req.params ?? {}) as Record<string, string>, query: q, body: req.body, idempotencyKey: idemKey(req) });
           for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v);
           return reply.code(out.status).send(out.body === undefined ? undefined : out.body);
         } });

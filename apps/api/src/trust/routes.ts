@@ -91,6 +91,18 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
     return out.ok ? { status: 200, body: { ok: true } } : { status: out.code === 'NOT_FOUND' ? 404 : 400, body: { error: { code: out.code === 'NOT_FOUND' ? 'NOT_FOUND' : 'INVALID_INPUT' } } };
   } });
 
+  // The unsubscribe link in an email, and the one-click button mail apps show. No session: the key in the address is the permission, and all it can do is switch optional email off.
+  if (d.email) routes.push({ method: 'POST', path: '/v1/email/unsubscribe/:key', public: true, async handle(r) {
+    const limited = await g.hit(`unsub:${r.ip}`, 60, MIN); if (limited) return limited;
+    await d.email!.unsubscribe(String(r.params.key ?? '')); return { status: 200, body: { ok: true } };
+  } });
+  // Resend posts delivery reports here (Resend > Webhooks: delivered, bounced, complained).
+  if (d.email?.webhookReady) routes.push({ method: 'POST', path: '/v1/email/events', public: true, async handle(r) {
+    const limited = await g.hit(`mailev:${r.ip}`, 600, MIN); if (limited) return limited;
+    const good = await d.email!.report({ id: r.headers['svix-id'] ?? '', timestamp: r.headers['svix-timestamp'] ?? '', signature: r.headers['svix-signature'] ?? '' }, r.rawBody ?? '');
+    return good ? { status: 200, body: { ok: true } } : { status: 400, body: { error: { code: 'INVALID_INPUT' } } };
+  } });
+
   // Didit posts here (Console > Webhooks). Authenticated by X-Signature-V2; the decision itself is then fetched from Didit.
   routes.push({ method: 'POST', path: '/v1/idv/didit', public: true, async handle(r) {
     const limited = await g.hit(`idvdd:${r.ip}`, 120, MIN); if (limited) return limited;

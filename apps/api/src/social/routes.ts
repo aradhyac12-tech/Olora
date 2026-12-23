@@ -20,7 +20,7 @@ import { STATUS, type ApiCode } from '../server/status.ts';
 import type { IntroService, SearchPort } from '../server/app.ts';
 import type { Out } from './db.ts';
 
-export interface RouteRequest { userId: string; ip: string; headers: Record<string, string>; params: Record<string, string>; query: Record<string, string>; body: unknown; idempotencyKey: string }
+export interface RouteRequest { userId: string; ip: string; headers: Record<string, string>; params: Record<string, string>; query: Record<string, string>; body: unknown; idempotencyKey: string; /** The exact bytes received; only on routes that check a signature over them. */ rawBody?: string }
 export interface RouteResponse { status: number; body?: unknown; headers?: Record<string, string> }
 export interface Route {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; handle(r: RouteRequest): Promise<RouteResponse>;

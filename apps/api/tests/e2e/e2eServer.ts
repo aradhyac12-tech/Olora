@@ -43,7 +43,7 @@ const limiter = { hit: (key: string, max: number, windowMs: number) => real.hit(
 const limits = { mutateUser: 10_000, lookupUser: 10_000, lookupIp: 10_000, lookupFailUser: 10_000, lookupFailIp: 10_000, requestUser: 10_000, instagramStart: 10_000, safetyUser: 10_000 };
 const texter = { name: 'e2e-capture', configured: true, send: async (to: string, code: string) => { outbox.push({ to, subject: 'text', text: `Your Olora verification code is ${code}` }); } };
 const trust = buildTrust(pool, { contactKeys: parseMatchKeys(undefined, false).keys, mailer, texter, telegram: noTelegram, evidenceKey: Buffer.alloc(32, 5), identityManualReview: true, requireVerifiedContact: true, requireAccountSetup: process.env.E2E_REQUIRE_SETUP === '1', webPusher: webPushFromEnv(process.env) }, { connections, safety, intro, search });
-const auth = new AuthService(pool), accountSecurity = new AccountSecurityService(pool, mailer, auth);
+const auth = new AuthService(pool, { oauthVerifier: async (tok: string) => { const who = /^google-([a-z]+)-/.exec(tok)?.[1]; return who ? { subject: `e2e-${who}`, email: `${who}@google.test`, emailVerified: true, displayName: `${who[0]!.toUpperCase()}${who.slice(1)} Google`, viaGoogle: true } : null; } /* stand-in for Google */ }), accountSecurity = new AccountSecurityService(pool, mailer, auth);
 // "localhost" is the one host browsers allow passkeys on without https.
 const security = { security: accountSecurity, passkeys: new PasskeyService(accountSecurity, auth, { rpId: 'localhost', origins: [`http://localhost:${port}`] }) };
 const strengthSvc = new StrengthService(pool);

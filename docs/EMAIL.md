@@ -4,7 +4,7 @@
 - **Existing pieces reused.** The `Mailer` interface (`apps/api/src/trust/mailer.ts`) and the `notification_outbox` table already existed. There is still one outbox: email is a new delivery channel next to the in-app list and phone push, tracked in its own columns (migration 0052).
 - **Resend client.** Kept as one small HTTPS call (no new npm package: the official package would add a dependency for the same single request). `MailError` says whether a failure is permanent. A new `html` field and an `Idempotency-Key` are sent.
 - **Dispatcher.** `apps/api/src/email/service.ts` runs every 20 s from `main.ts`. It claims rows with a lease (`SKIP LOCKED`), so two API instances cannot send the same email.
-- **Templates.** `apps/api/src/email/templates.ts`: Graphite & Porcelain, one accent button (#647CFF), HTML plus plain text, everything escaped, buttons only to our own https origin.
+- **Templates.** `apps/api/src/email/templates.ts`: Graphite & Porcelain, one ink button (#1F2328, with its own dark-mode colours), a plain link under it for apps that hide buttons, HTML plus plain text, everything escaped, buttons only to our own https origin.
 - **Security notices.** The two "password changed" notices now carry the HTML version too.
 
 ## Which events send email
@@ -14,7 +14,9 @@
 | Introduction invitation | the connector | `introduction_requested` |
 | Introduction waiting for answer | the target, only after the connector agreed | `introduction_consent_needed` |
 | Introduction accepted | requester and connector | `introduction_accepted` |
+| Connection request | the person asked | `connection_requested` |
 | Connection confirmed | the person who confirmed first, when the other confirms | `connection_confirmed` |
+| Community request accepted | the new member | `community_approved` |
 | Password changed | the account owner | `AccountSecurityService` (existing) |
 Sign-up codes, reset codes and contact verification continue through the existing Olora flows (same Mailer). Declined, cancelled and expired introductions are not mailed.
 
@@ -25,12 +27,18 @@ Sign-up codes, reset codes and contact verification continue through the existin
 - Introduction emails are generic: no names, no message text, no addresses of anyone else.
 - Logs hold the outbox id, event and outcome only.
 
+## Stopping emails, bounces and complaints (migration 0057)
+- **Stop.** Every email except security notices and codes ends with "Stop these emails" (`/?unsubscribe=<key>`): the page asks once, then `POST /v1/email/unsubscribe/:key`, signed in or not. Opening the link alone changes nothing, because mail scanners open links. Mail apps get the standard one-click headers (`List-Unsubscribe`, `List-Unsubscribe-Post`) when the API knows its own https address (`RENDER_EXTERNAL_URL`, set by Render). The same choice is one switch in Settings, "Email me too".
+- **Bounces and complaints.** Resend > Webhooks > add `https://<api>/v1/email/events` with `email.delivered`, `email.bounced`, `email.complained`; put its signing secret in `RESEND_WEBHOOK_SECRET`. A hard bounce or a complaint stops non-security mail to that address (kept only as a hash). A temporary bounce does not. Unsigned or older than 5 minutes = refused. Without the secret the address does not exist.
+- Without migration 0057 emails still go out; the stop link then opens Settings, and there is no suppression list.
+
 ## Environment
 | Variable | Where | Value |
 |---|---|---|
 | `MAIL_PROVIDER` | Render API | `resend` |
 | `RESEND_API_KEY` | Render API (secret) | the key from resend.com/api-keys (sending access, domain heyolora.com) |
 | `EMAIL_FROM` | Render API | `Olora <hello@heyolora.com>` |
+| `RESEND_WEBHOOK_SECRET` | Render API (secret, optional) | `whsec_…` from Resend > Webhooks |
 | `APP_BASE_URL` | Render API | `https://heyolora.com` (already in render.yaml; unset falls back to this; a malformed value stops startup) |
 Vercel: nothing. The web app never sends email and must never receive the key (no `VITE_` or `NEXT_PUBLIC_` prefix).
 Also set `PASSWORD_SIGNUP=true` only after step 4 of the checklist passes.

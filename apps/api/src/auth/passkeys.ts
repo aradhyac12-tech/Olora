@@ -1,5 +1,5 @@
 // Passkeys (WebAuthn). The checking of signatures, origins and challenges is done by @simplewebauthn/server; this file keeps the state.
-// - Adding one needs fresh proof: the password, or (for accounts without one) a sign-in in the last 24 hours (the device also asks for your fingerprint or screen lock).
+// - Adding one needs fresh proof: the password, or (for accounts without one) a sign-in in the last 24 hours or Google confirming the same account again, without signing out (the device also asks for your fingerprint or screen lock).
 // - Signing in needs no username: the device offers the passkey. User verification (fingerprint, face or screen lock) is required.
 // - Every challenge is single use and lasts five minutes.
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from '@simplewebauthn/server';
@@ -54,14 +54,18 @@ export class PasskeyService {
     return rows[0] ? asStr(rows[0].challenge) : null;
   }
 
-  addOptions(userId: string, token: string, password: string | undefined): Promise<Pk<{ ticket: string; options: PublicKeyCredentialCreationOptionsJSON }>> {
+  addOptions(userId: string, token: string, password: string | undefined, googleToken?: string): Promise<Pk<{ ticket: string; options: PublicKeyCredentialCreationOptionsJSON }>> {
     return this.guard<{ ticket: string; options: PublicKeyCredentialCreationOptionsJSON }>('add_options', async () => {
       const cfg = this.config; if (!cfg) return fail('PASSKEYS_OFF');
       const u = await this.pool.query(`SELECT u.email, u.display_name, c.password_hash,
           EXISTS (SELECT 1 FROM auth_sessions s WHERE s.user_id = u.id AND s.token_hash = $2 AND s.created_at > now() - make_interval(mins => $3::int)) AS fresh
         FROM users u LEFT JOIN user_credentials c ON c.user_id = u.id WHERE u.id = $1`, [userId, sha(token), PASSKEY.freshSignInMin]);
       const r = u.rows[0]; if (!r) return fail('NOT_FOUND');
-      if (r.password_hash !== null) {
+      if (googleToken !== undefined) {
+        const same = this.sessions.confirmGoogle ? await this.sessions.confirmGoogle(userId, googleToken) : false;
+        if (same === null) return fail('INTERNAL');
+        if (!same) return fail('INVALID_CREDENTIALS');
+      } else if (r.password_hash !== null) {
         if (!password) return fail('REAUTH_REQUIRED');
         if (!(await verifyPassword(password, asStr(r.password_hash)))) return fail('INVALID_CREDENTIALS');
       } else if (r.fresh !== true) return fail('REAUTH_REQUIRED');

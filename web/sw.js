@@ -32,15 +32,16 @@ self.addEventListener('fetch', function (event) {
   event.respondWith(caches.open(NAME).then(function (cache) { return cache.match(path); }).then(function (hit) { return hit || fetch(request); }));
 });
 
-/* Notifications from the server: generic text only. Tapping one opens the app on the introductions screen. */
+/* Notifications from the server: generic text only. Tapping one opens the screen it is about. */
+var PLACES = ['introductions', 'connections', 'communities'];
 self.addEventListener('push', function (event) {
   var d = {}; try { d = event.data ? event.data.json() : {}; } catch (e) { d = {}; }
   var body = typeof d.body === 'string' ? d.body.slice(0, 120) : 'You have a new update.';
-  event.waitUntil(self.registration.showNotification('Olora', { body: body, tag: typeof d.tag === 'string' ? d.tag.slice(0, 40) : 'olora', icon: 'icon-192.png', badge: 'icon-192.png', data: { open: d.open === 'introductions' ? 'introductions' : '' } }));
+  event.waitUntil(self.registration.showNotification('Olora', { body: body, tag: typeof d.tag === 'string' ? d.tag.slice(0, 40) : 'olora', icon: 'icon-192.png', badge: 'icon-192.png', data: { open: PLACES.indexOf(d.open) >= 0 ? d.open : '' } }));
 });
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
-  var open = event.notification.data && event.notification.data.open === 'introductions', target = new URL(open ? './?open=introductions' : './', self.location.href).href;
+  var open = event.notification.data && event.notification.data.open || '', target = new URL(open ? './?open=' + open : './', self.location.href).href;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) { var c = list[i]; if (new URL(c.url).origin === self.location.origin && 'focus' in c) return c.focus().then(function (w) { if (open && w && w.navigate) return w.navigate(target); }); }
     return self.clients.openWindow(target);

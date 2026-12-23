@@ -1,6 +1,7 @@
 // Communities: places to say "I belong here". Membership creates NO relationship, NO introduction path and NO member directory.
 // This file never reads or writes the relationships table.
 import type { PgQueryable } from '../graph/pgStore.ts';
+import { notify } from '../account/events.ts';
 import type { Logger } from '../introductions/logger.ts';
 import { asStr, fail, ok, type Out, type SocialPool } from '../social/db.ts';
 import { BaseService, HIDDEN_KINDS, hasRestriction, hasRole, isContactVerified, metric, newToken, optStr, sha256, trustAudit, validIds } from '../trust/common.ts';
@@ -12,12 +13,16 @@ export type JoinMethod = (typeof JOIN_METHODS)[number];
 /** A member count is shown only when the community opted in AND it has at least this many members, rounded to the nearest 5. */
 export const COUNT_THRESHOLD = 10;
 export const MAX_COMMUNITY_ADMINS = 10;
+/** After a declined request the same person can ask again once this has passed, so administrators are not asked over and over. */
+export const ASK_AGAIN_DAYS = 30;
 export const approximateCount = (n: number, visible: boolean): number | null => (visible && n >= COUNT_THRESHOLD ? Math.round(n / 5) * 5 : null);
 
 export interface CommunityView {
   id: string; name: string; type: CommunityType; location: string | null; description: string; membershipRules: string | null; status: string; verified: boolean;
   joinMethod: JoinMethod; institutionName: string | null; approximateMembers: number | null;
-  membership: { status: 'pending' | 'active' | 'rejected' | 'removed' | 'left'; role: 'member' | 'admin'; showMembership: boolean } | null;
+  membership: { status: 'pending' | 'active' | 'rejected' | 'removed' | 'left'; role: 'member' | 'admin'; showMembership: boolean; /** After a declined request: whether it may be asked again now. */ canAskAgain: boolean } | null;
+  /** Why it is near the top, in a few words, from the viewer's own profile. Never says who else is in it. */ because: string | null;
+  /** For its administrators only: how many people are waiting. */ waiting: number;
 }
 export interface ProposeInput { name: string; type: CommunityType; location?: string; description: string; membershipRules?: string; joinMethod: JoinMethod; institutionId?: string; memberCountVisible?: boolean }
 export interface ManageView { community: CommunityView; pending: Array<{ memberRef: string; displayName: string; username: string | null }>; visibleMembers: Array<{ memberRef: string; displayName: string; username: string | null; role: string }>; memberCountVisible: boolean }
@@ -25,13 +30,17 @@ export interface ManageView { community: CommunityView; pending: Array<{ memberR
 const REF = `encode(sha256(convert_to(m.community_id::text || ':' || m.user_id::text, 'UTF8')), 'hex')`;
 
 const SELECT = `SELECT c.id, c.name, c.type, c.location, c.description, c.membership_rules, c.status, c.is_verified, c.join_method, c.member_count_visible, i.name AS institution,
-    (SELECT count(*)::int FROM community_members x WHERE x.community_id = c.id AND x.status = 'active') AS n, me.status AS my_status, me.role AS my_role, me.show_membership
+    (SELECT count(*)::int FROM community_members x WHERE x.community_id = c.id AND x.status = 'active') AS n, me.status AS my_status, me.role AS my_role, me.show_membership, (me.updated_at < now() - interval '${ASK_AGAIN_DAYS} days') AS ask_again,
+    CASE WHEN me.role = 'admin' AND me.status = 'active' THEN (SELECT count(*)::int FROM community_members w WHERE w.community_id = c.id AND w.status = 'pending') ELSE 0 END AS waiting,
+    (SELECT ui.name FROM profile_universities pu JOIN institutions ui ON ui.id = pu.institution_id WHERE pu.user_id = $1 AND position(lower(ui.name) in lower(c.name || ' ' || c.description)) > 0 LIMIT 1) AS my_university,
+    (SELECT v.location_text FROM users v WHERE v.id = $1 AND c.location IS NOT NULL AND length(btrim(v.location_text)) > 2 AND (position(lower(btrim(split_part(v.location_text, ',', 1))) in lower(c.location)) > 0)) AS my_place
   FROM communities c LEFT JOIN institutions i ON i.id = c.institution_id LEFT JOIN community_members me ON me.community_id = c.id AND me.user_id = $1`;
 const view = (r: Record<string, unknown>): CommunityView => ({
   id: asStr(r.id), name: asStr(r.name), type: asStr(r.type) as CommunityType, location: optStr(r.location), description: asStr(r.description), membershipRules: optStr(r.membership_rules),
   status: asStr(r.status), verified: r.is_verified === true, joinMethod: asStr(r.join_method) as JoinMethod, institutionName: optStr(r.institution),
   approximateMembers: approximateCount(Number(r.n), r.member_count_visible === true),
-  membership: r.my_status === null ? null : { status: asStr(r.my_status) as 'active', role: asStr(r.my_role) as 'member', showMembership: r.show_membership === true },
+  membership: r.my_status === null ? null : { status: asStr(r.my_status) as 'active', role: asStr(r.my_role) as 'member', showMembership: r.show_membership === true, canAskAgain: r.my_status !== 'rejected' || r.ask_again === true },
+  because: r.my_status === 'active' || r.my_status === 'pending' ? null : optStr(r.my_university) ? 'About your university' : optStr(r.my_place) ? 'In your area' : null, waiting: Number(r.waiting ?? 0),
 });
 
 export class CommunityService extends BaseService {
@@ -44,9 +53,10 @@ export class CommunityService extends BaseService {
     return this.guard('community.discover', async () => {
       const { rows } = await this.pool.query(`${SELECT}
         WHERE (c.status = 'approved' OR (me.role = 'admin' AND c.created_by = $1))
-          AND ($2 = '' OR position(lower($2) in lower(c.name)) > 0) AND ($3::text IS NULL OR c.type = $3)
+          AND ($2 = '' OR position(lower($2) in lower(c.name || ' ' || c.description || ' ' || coalesce(c.location, ''))) > 0) AND ($3::text IS NULL OR c.type = $3)
           AND (NOT $4::boolean OR me.status IN ('active','pending'))
-        ORDER BY c.is_verified DESC, lower(c.name) LIMIT 50`, [userId, o.q ?? '', o.type ?? null, o.mine === true]); // ordered by name, never by size
+        ORDER BY (me.status IN ('active','pending')) IS TRUE DESC, ((SELECT 1 FROM profile_universities pu JOIN institutions ui ON ui.id = pu.institution_id WHERE pu.user_id = $1 AND position(lower(ui.name) in lower(c.name || ' ' || c.description)) > 0 LIMIT 1) IS NOT NULL) DESC,
+          (c.location IS NOT NULL AND EXISTS (SELECT 1 FROM users v WHERE v.id = $1 AND length(btrim(v.location_text)) > 2 AND position(lower(btrim(split_part(v.location_text, ',', 1))) in lower(c.location)) > 0)) DESC, c.is_verified DESC, lower(c.name) LIMIT 50`, [userId, o.q ?? '', o.type ?? null, o.mine === true]); // yours first, then what fits your own profile, then by name: never by size
       return ok(rows.map(view));
     });
   }
@@ -80,9 +90,10 @@ export class CommunityService extends BaseService {
       const r = await c.query(`SELECT join_method, join_code_hash, institution_id FROM communities WHERE id = $1 AND status = 'approved' FOR SHARE`, [id]);
       const k = r.rows[0];
       if (!k) return fail('NOT_FOUND');
-      const cur = await c.query(`SELECT status FROM community_members WHERE community_id = $1 AND user_id = $2 FOR UPDATE`, [id, userId]);
+      const cur = await c.query(`SELECT status, updated_at > now() - interval '${ASK_AGAIN_DAYS} days' AS recent FROM community_members WHERE community_id = $1 AND user_id = $2 FOR UPDATE`, [id, userId]);
       const was = cur.rows[0] ? asStr(cur.rows[0].status) : null;
       if (was === 'removed') return fail('FORBIDDEN');
+      if (was === 'rejected' && cur.rows[0]!.recent === true) return fail('COOLDOWN');
       if (was === 'active' || was === 'pending') return ok((await this.one(c, userId, id))!);
       if (k.join_method === 'code' && (!o.code || sha256(o.code) !== k.join_code_hash)) return fail('CODE_INVALID');
       const status = k.join_method === 'approval' || k.join_method === 'affiliation' ? 'pending' : 'active';
@@ -90,6 +101,7 @@ export class CommunityService extends BaseService {
         ON CONFLICT (community_id, user_id) DO UPDATE SET status = EXCLUDED.status, role = 'member', show_membership = EXCLUDED.show_membership, joined_at = EXCLUDED.joined_at, updated_at = now()`,
         [id, userId, status, o.showMembership ?? false]);
       if (status === 'active') await metric(c, 'community_joined');
+      else for (const a of (await c.query(`SELECT user_id FROM community_members WHERE community_id = $1 AND role = 'admin' AND status = 'active'`, [id])).rows) await notify(c, 'community_request', asStr(a.user_id), id); // someone has to know, or the request waits for ever
       return ok((await this.one(c, userId, id))!);
     });
   }
@@ -151,6 +163,7 @@ export class CommunityService extends BaseService {
       const to = decision === 'approve' ? 'active' : decision === 'reject' ? 'rejected' : 'removed';
       await c.query(`UPDATE community_members SET status = $3, joined_at = CASE WHEN $3 = 'active' THEN now() ELSE joined_at END, updated_at = now() WHERE community_id = $1 AND user_id = $2`, [id, m.user_id, to]);
       if (to === 'active') await metric(c, 'community_joined');
+      if (to !== 'removed') await notify(c, to === 'active' ? 'community_approved' : 'community_declined', asStr(m.user_id), id);
       await trustAudit(c, `community_member_${decision}`, userId, 'community', id);
       return ok({ status: to });
     });

@@ -91,6 +91,7 @@ export class DiscoveryService extends BaseService {
            FROM users u LEFT JOIN identity_checks i ON i.user_id = u.id AND i.status = 'verified' AND i.expires_at > now() AND i.verified_name = u.display_name
           WHERE u.id = $1`, [id, ESTABLISHED_DAYS, viewerId]);
       const u = rows[0]!;
+      if (id !== viewerId) await metric(this.pool, 'profile_viewed').catch(() => undefined); // a daily total only: never who looked at whom
       const [affs, comms, mutuals, rel] = await Promise.all([
         this.pool.query(VISIBLE_AFFILIATIONS, [[id]]),
         this.pool.query(`SELECT k.name FROM community_members m JOIN communities k ON k.id = m.community_id AND k.status = 'approved' WHERE m.user_id = $1 AND m.status = 'active' AND m.show_membership ORDER BY lower(k.name) LIMIT 5`, [id]),

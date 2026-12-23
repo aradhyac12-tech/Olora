@@ -241,11 +241,13 @@
   function cap() { return window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; }
   function redirectUri() { return cap() ? (cfg.appScheme || 'olora') + '://auth/callback' : location.origin + location.pathname; }
   function oauthEnabled() { return !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.crypto && crypto.subtle); }
-  function startGoogle() {
+  /** Returns the access token of a Google sign-in made only to prove who is here (see google.confirm): nobody is signed in, out or switched by it. */
+  var googleConfirmed = null;
+  function startGoogle(purpose) {
     var verifier = randomVerifier(), stateVal = randomVerifier().slice(0, 24);
     try { if (apiBase()) fetchT(apiBase() + '/healthz', { method: 'GET' }, 60000).catch(function () {}); } catch (e) { /* the API wakes while Google asks */ }
     return crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (d) {
-      localStorage.setItem(PKCE, JSON.stringify({ v: verifier, s: stateVal, t: Date.now() }));
+      localStorage.setItem(PKCE, JSON.stringify({ v: verifier, s: stateVal, t: Date.now(), p: purpose || '', u: purpose ? (load(KEY) || {}).userId : '' }));
       var u = cfg.supabaseUrl.replace(/\/+$/, '') + '/auth/v1/authorize?provider=google&flow_type=pkce&code_challenge=' + b64url(d) +
         '&code_challenge_method=s256&redirect_to=' + encodeURIComponent(redirectUri() + '?wcim_state=' + encodeURIComponent(stateVal));
       var c = cap();
@@ -263,8 +265,10 @@
       body: JSON.stringify({ auth_code: code, code_verifier: saved.v }) }, 20000)
       .catch(function () { throw { code: 'OAUTH_NETWORK' }; })
       .then(function (r) { if (!r.ok) { throw { code: 'OAUTH_EXCHANGE', status: r.status }; } return r.json(); })
-      .then(function (j) { var go = function () { return call('POST', '/v1/auth/oauth/supabase', { accessToken: j.access_token }, { anon: true }); }; var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); }; var again = function (e) { return e && (e.code === 'NETWORK' || e.code === 'TIMEOUT'); }; return go().catch(function (e) { if (!again(e)) throw e; return wait(1500).then(go).catch(function (e2) { if (!again(e2)) throw e2; return wait(4000).then(go); }); }); })
-      .then(signedIn);
+      .then(function (j) {
+        if (saved.p) { if (!googleConfirmed || (load(KEY) || {}).userId !== saved.u) throw { code: 'OAUTH_STATE' }; googleConfirmed(saved.p, j.access_token); return null; }
+        var go = function () { return call('POST', '/v1/auth/oauth/supabase', { accessToken: j.access_token }, { anon: true }); }; var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); }; var again = function (e) { return e && (e.code === 'NETWORK' || e.code === 'TIMEOUT'); }; return go().catch(function (e) { if (!again(e)) throw e; return wait(1500).then(go).catch(function (e2) { if (!again(e2)) throw e2; return wait(4000).then(go); }); }); })
+      .then(function (j) { if (j) signedIn(j); });
   }
   // Deep links: olora://introduction/<id> (also ?intro=<id> on the web) opens that introduction once signed in.
   function ss(fn) { try { return fn(window.sessionStorage); } catch (e) { return null; } }
@@ -619,7 +623,7 @@
     var f = threadFacts();
     return '<header class="page"><h1 tabindex="-1" data-heading>' + esc(greeting()) + '</h1></header>' +
       '<section class="card home-moment" data-mood="' + f.mood + '" aria-label="Your network">' + thread(f.known) + '<p class="lead" role="status">' + esc(f.text) + '</p></section>' +
-      attention(f) + O_aboutPrompt() + (window.Olora.peoplePreview ? window.Olora.peoplePreview() : '') + (window.Olora.tapEntry ? window.Olora.tapEntry() : '') + (window.Olora.recentActivity ? window.Olora.recentActivity() : '');
+      attention(f) + (f.mood === 'empty' ? '<section class="card home-start" aria-labelledby="hsTitle"><h2 id="hsTitle">Add someone you already know</h2><p class="sub">Once they confirm, they can introduce you to people they know.</p><div class="actions"><button type="button" data-do="tab" data-k="search">Find someone</button><button type="button" class="sec" data-do="go" data-to="invites">Invite someone</button></div></section>' : '') + (window.Olora.peoplePreview ? window.Olora.peoplePreview() : '') + (window.Olora.tapEntry ? window.Olora.tapEntry() : '') + (window.Olora.recentActivity ? window.Olora.recentActivity() : '');
   }
   /** The Connections hub: one quiet row that moves between its sections, so finding people is part of Connections and not a tab of its own. */
   function connNav(on) {
@@ -738,7 +742,7 @@
   }
 
   // ================================================================ getting started: age and terms, username, phone number
-  var STEPS = ['terms', 'username', 'about', 'network'], arriving = false; // arriving: signed in a moment ago, nothing shown yet
+  var STEPS = ['terms', 'username', 'about'], arriving = false; // arriving: signed in a moment ago, nothing shown yet
   /** One frame for every step: the same header and progress line, so that only the content moves. */
   function step(name, title, tag, body, back) {
     var n = STEPS.indexOf(name) + 1;
@@ -965,7 +969,9 @@
       pushWired = true;
       P.addListener('registration', function (t) { if (!t || !t.value || state.owner === null) return; pushSave(t.value); call('PUT', '/v1/devices/push', { token: t.value }).catch(function () { pushSave(''); }); });
       P.addListener('registrationError', function () { /* push is optional: the app still shows updates when it is open */ });
-      P.addListener('pushNotificationActionPerformed', function () { state.tab = 'introductions'; state.sub = null; render(); });
+      P.addListener('pushNotificationActionPerformed', function (e) { openPlace(e && e.notification && e.notification.data && e.notification.data.open || 'introductions'); });
+      // The channel must exist before a notice arrives while the app is closed, or Android files it under "Miscellaneous".
+      if (P.createChannel) { try { Promise.resolve(P.createChannel({ id: 'olora_updates', name: 'Requests and answers', description: 'When someone needs your answer, or answers you', importance: 4, visibility: 0 })).catch(function () { /* the default channel is used */ }); } catch (x) { /* ignore */ } }
     }
     try { P.register(); } catch (e) { /* ignore */ }
   }
@@ -995,21 +1001,27 @@
   function pushLive() { return fcmReady && !!pushPlug(); }
   function devCard() {
     var P = devPlug(), p = dev.perm;
-    if (!P) return '<p class="meta">Phone notifications work in the Olora Android app.</p>';
+    if (!P) return '';
     var on = devOn() && p === 'granted';
     var what = pushLive() ? 'A short notice when something needs your answer, even when Olora is closed. Notices never include names or messages.'
       : 'A short notice when Olora checks for updates while the app is open. Delivery while the app is closed is not switched on in this version.';
     return '<label class="switch"><input type="checkbox" data-do="devToggle"' + (on ? ' checked' : '') + '> <span><strong>Phone notifications</strong><br><span class="meta">' + what + '</span></span></label>' +
       (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
   }
+  /** Where a notice, an email button or a link leads. Unknown places open Home. */
+  function openPlace(k) { state.sub = null; if (k === 'introductions' || k === 'connections' || k === 'search') { state.tab = k; if (k !== 'search') stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
+  /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
+  function awaiting() { return (state.list || []).length > 0 || (state.conns || []).some(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }); }
   /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
   function devAsked() { try { return localStorage.getItem('olora.devAsked') === '1'; } catch (e) { return false; } }
   function devMarkAsked() { try { localStorage.setItem('olora.devAsked', '1'); } catch (e) { /* ask again next visit */ } }
   /** The one place the phone-notification question appears: the Introduction tab, and only once the person actually has an introduction that could change. Asked once; "Not now" is remembered. */
   function devAskCard() {
-    if (!devPlug() || devAsked() || dev.perm !== 'prompt') return '';
-    var what = pushLive() ? 'Know when someone answers an introduction, even when Olora is closed. Android will ask you next.' : 'See a notice on your phone when Olora checks for updates while the app is open. Android will ask you next.';
-    return '<section class="card" role="region" aria-label="Phone notifications"><h2>Get notified on your phone</h2><p class="sub">' + what + '</p>' +
+    if (!awaiting() || devAsked()) return '';
+    if (!devPlug()) return window.Olora.pushAsk ? window.Olora.pushAsk() : '';
+    if (dev.perm !== 'prompt') return '';
+    var what = pushLive() ? 'Olora can tell you when your request is answered, even when it is closed. Android will ask you next.' : 'See a notice on your phone when Olora checks for updates while the app is open. Android will ask you next.';
+    return '<section class="card" role="region" aria-label="Phone notifications"><h2>Know when they answer?</h2><p class="sub">' + what + '</p>' +
       '<div class="actions"><button type="button" data-do="devAllow">Allow</button><button type="button" class="sec" data-do="devLater">Not now</button></div></section>';
   }
   /** Quiet check for something new: the screen is redrawn only when the answer differs. */
@@ -1068,7 +1080,7 @@
       '<label for="gn">Name</label><input id="gn" maxlength="100" autocomplete="name" value="' + esc(p.displayName || '') + '" required>' +
       '<label for="gu">Username</label><input id="gu" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. ann.lee" required value="' + esc(p.username || '') + '"><div id="unHint">' + unameHint() + '</div>' +
       (state.profileRequired ? '<label for="gh">Headline</label><input id="gh" maxlength="120" value="' + esc(p.headline || '') + '" placeholder="e.g. Medical student at Osh State University" required><label for="gl">Place</label><input id="gl" maxlength="80" value="' + esc(p.location || '') + '" placeholder="e.g. Osh" required>' : '') +
-      '<p class="meta">People who know your username can find you if you allow it next. Your email stays private.</p>' +
+      '<p class="meta">People find you by your name or username. Your email is never shown.</p>' +
       '<button type="submit" id="unGo"' + (isBusy('username') || !(unameReady() || (p.username && cleanUsername(state.draft.gu === undefined ? p.username : state.draft.gu) === p.username)) ? ' disabled' : '') + '>' + spin(isBusy('username'), 'Continue') + '</button></form>');
   }
   // ---- the steps after the profile: who may find you, and a first look at the network. Progress is kept on this device so a refresh resumes here.
@@ -1115,28 +1127,16 @@
   }
   /** Sign-up step: optional. Pick the university you study at, in your own words; nothing is checked. */
   function aboutStep() {
-    return step('about', 'Where do you study?', 'Helps people who know you recognise you. Optional, and you choose who sees it.',
-      '<div id="aboutForm">' + (window.Olora.universityBlock ? window.Olora.universityBlock() : '') + '</div><button type="button" data-do="aboutSkip">Continue</button>', 'username');
+    return step('about', 'Where did you study?', 'Optional. It helps Olora suggest people from the same place.',
+      '<div id="aboutForm">' + (window.Olora.universityBlock ? window.Olora.universityBlock() : '') + '</div><button type="button" data-do="aboutSkip">' + ((state.data.uniMine || []).length ? 'Continue' : 'Skip for now') + '</button>', 'username');
   }
-  function O_aboutPrompt() { return ''; }
   function setupStep() {
     var v = setup(), p = state.profile; if (!v || !p) return null;
-    var at = state.setupView || (!v.about && !v.net ? 'about' : !v.net ? 'network' : null);
+    var at = state.setupView || (!v.about && !v.net ? 'about' : null);
     if (!at) return null;
     if (at === 'username') return usernameGate();
-    if (at === 'visibility') {
-      var on = state.draft.vis !== undefined ? state.draft.vis === 'yes' : true; // findable unless the person says otherwise
-      return step('visibility', 'Would you like people to find you on Olora?', 'You decide. You can change this at any time in Profile → Privacy.',
-        '<form class="card" id="visForm"><fieldset class="choice"><legend class="sr">Who can find you</legend>' +
-        '<label class="opt"><input type="radio" name="vis" value="no"' + (on ? '' : ' checked') + '><span><strong>No, keep my profile private.</strong><br><span class="meta">Nobody can look you up. You can still find people and connect with them.</span></span></label>' +
-        '<label class="opt"><input type="radio" name="vis" value="yes"' + (on ? ' checked' : '') + '><span><strong>Yes, people can find me.</strong><br><span class="meta">People who know your username can look you up, ask to connect, and see whether someone could introduce you. Your email and phone number stay hidden.</span></span></label></fieldset>' +
-        '<button type="submit"' + (isBusy('vis') ? ' disabled' : '') + '>' + spin(isBusy('vis'), 'Continue') + '</button></form>', 'username');
-    }
     if (at === 'about') return aboutStep();
-    return step('network', 'Start with someone you know', 'Olora works through people you already know. Add one, or skip and look around first.',
-      '<div class="card"><button type="button" data-do="netGo" data-k="find">Find someone</button><button type="button" class="sec" data-do="netGo" data-k="communities">Join a community</button><button type="button" class="sec" data-do="netGo" data-k="invites">Invite someone I know</button><button type="button" class="sec" data-do="netGo" data-k="email">Confirm my email</button></div>' +
-      '<div class="card"><h2>How it works</h2><p class="meta"><strong>Connections → Find people</strong> is where you search for a person. If someone you both know can help, you can ask for an introduction. <strong>Connections</strong> are people you know, and both of you must confirm. <strong>Introductions</strong> is where every request waits for an answer, and nobody is introduced until each person agrees.</p></div>' +
-      '<button type="button" class="link" data-do="netGo" data-k="skip">Skip for now</button>', 'about');
+    return null;
   }
 
   // ================================================================ profile & privacy
@@ -1151,8 +1151,8 @@
       (p.discoverable ? '' : '<p class="meta"><span class="pill mute">Hidden from search</span> Change this under Privacy.</p>') + '</div></header>' +
       (p.discoveryNotice ? '<div class="card" role="region" aria-label="Discovery"><h2>People can now find you by default</h2><p class="sub">Olora now lets people find each other by name, username and shared connections unless a profile is private. Your profile is currently private and stays that way until you choose.</p><div class="actions"><button type="button" data-do="discOn">Make me findable</button><button type="button" class="sec" data-do="discKeep">Keep private</button></div></div>' : '') +
       hub('profile') +
-      group('pgYou', 'Your profile', [row('Edit profile', 'editProfile')]) +
-      group('pgPriv', 'Privacy and trust', [row('Privacy', 'privacy'), row('Verification', 'trust'), row('Blocked people', 'blocked'), row('Communities shown on my profile', 'communities'), row('Nearby and contacts', 'finding')]) +
+      group('pgYou', 'Your profile', [row('Edit profile', 'editProfile'), row('Communities', 'communities'), row('Nearby and contacts', 'finding')]) +
+      group('pgPriv', 'Privacy and trust', [row('Privacy', 'privacy'), row('Verification', 'trust'), row('Blocked people', 'blocked')]) +
       group('pgAcct', 'Account and settings', [row('Account & security', 'security'), row('Settings', 'settings'), row('Download my data or delete my account', 'account')]) +
       group('pgHelp', 'Help and support', [row('Help and support', 'help'), '<a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>']) +
       '<div class="card list"><button type="button" class="rowlink signout" data-do="out">Sign out</button></div>';
@@ -1215,7 +1215,7 @@
       call('GET', '/v1/contact/phone').then(function (j) {
         if (state.tgLink !== mine || state.owner !== owner) return; // a late answer for an earlier link or person
         state.data.phone = j.contact;
-        if (j.contact.verified) { stopTelegram(); stale('onboarding', 'setupInfo'); toast('Number confirmed', true); }
+        if (j.contact.verified) { stopTelegram(); stale('setupInfo'); toast('Number confirmed', true); }
         render();
       }, function () { /* try again next time */ });
     }, 4000);
@@ -1238,15 +1238,13 @@
     return subHeader('', 'Settings') +
       '<div class="card"><h2>Appearance</h2><label for="themeSelect">Theme</label><select id="themeSelect"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select><p class="meta">This device only.</p>' +
       '<label class="switch"><input type="checkbox" data-do="motion"' + (calmOn ? ' checked' : '') + '> <span><strong>Reduce motion</strong><br><span class="meta">Turns off animation. Your phone’s setting is followed too.</span></span></label></div>' +
-      '<div class="card"><h2>Notifications</h2><p class="sub">Updates appear in the app, with a badge when something waits for you.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
-      '<div class="card list"><h2>Account</h2>' + row('Account & security', 'security') + row('Download my data or delete my account', 'account') + '</div>' +
+      '<div class="card"><h2>Notifications</h2><p class="sub">Olora tells you only when someone answers you or needs your answer.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.mailOn && window.Olora.mailOn() ? '<label class="switch"><input type="checkbox" data-do="emailPref"' + (pr.emailUpdates !== false ? ' checked' : '') + '> <span><strong>Email me too</strong><br><span class="meta">For requests and good news. Security messages are always sent.</span></span></label>' : '') + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
       hub('settings');
   };
   views.help = function () {
     var mail = cfg.contactEmail ? '<a href="mailto:' + esc(cfg.contactEmail) + '">' + esc(cfg.contactEmail) + '</a>' : '';
     return subHeader('', 'Help and support') +
-      '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>Connections → Find people</strong>: search for a person. If someone you both know can help, ask for an introduction.</p><p class="sub"><strong>Connections</strong>: people you know. A connection exists only when both of you confirm it.</p><p class="sub"><strong>Introduction</strong>: every request to meet someone, in one inbox. The connector decides whether to help, and the person you want to reach decides separately.</p><p class="sub"><strong>Connections → More ways to connect</strong>: communities, nearby and contacts (only when you choose them), invitations and search by need.</p><p class="sub"><strong>Profile</strong>: your details, Privacy, Trust &amp; verification, your account and blocked people.</p></div>' +
-      '<div class="card"><h2>What “verified” means</h2><p class="sub">Each check is shown on its own. Nothing is combined into a score.</p></div>' +
+      '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>1. Connect with people you know.</strong> You are connected once you both confirm.</p><p class="sub"><strong>2. Find someone you would like to meet.</strong> Search by name, or look at who Olora suggests.</p><p class="sub"><strong>3. Ask for an introduction.</strong> Someone you both know decides whether to pass it on, and then the other person decides. Nobody is introduced until everyone agrees.</p></div>' +
       '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="help">Report impersonation or a problem account</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
   };
   views.account = function () {
@@ -1334,7 +1332,7 @@
       state.introNew = false; state.tab = el.getAttribute('data-k'); state.sub = null; state.draft = {}; state.checks = Object.create(null); state.unameCheck = null;
       state.fresh = Object.create(null); state.allUpdates = false; marking = null; stale('inbox');
       stale.apply(null, { home: ['conns'], search: ['conns'], connections: ['conns', 'netIns'], introductions: ['intros'], profile: ['profile', 'blocks'] }[state.tab]);
-      staleLike.apply(null, { home: [], search: ['onboarding'], connections: [], introductions: ['offnet', 'outcomes'], profile: ['trust'] }[state.tab]);
+      staleLike.apply(null, { home: [], search: [], connections: [], introductions: ['offnet', 'outcomes'], profile: ['trust'] }[state.tab]);
       render(); enter(way * 0.5); // the new tab comes in from the side it sits on
     },
     retry: function (el) { var k = el.getAttribute('data-k'); stale(k); if (k === 'profile') { state.policy = null; stale('policy'); } render(); },
@@ -1348,13 +1346,9 @@
     },
     introStart: function () { state.introNew = true; state.search = state.compose = state.found = state.results = null; render(); window.scrollTo(0, 0); },
     introCancel: function () { state.introNew = false; state.search = state.compose = state.found = state.results = null; render(); },
-    aboutSkip: function () { setSetup({ about: true }); state.setupView = null; render(); },
+    aboutSkip: function () { setSetup({ about: true, net: true }); state.setupView = null; state.tab = 'home'; state.sub = null; render(); },
     aboutOff: function () { try { localStorage.setItem('olora.aboutOff.' + state.owner, '1'); } catch (e) { /* hidden for this visit */ } render(); },
     stepBack: function (el) { state.setupView = el.getAttribute('data-k'); if (state.setupView === 'visibility') setSetup({ net: false, about: false }); if (state.setupView === 'about') setSetup({ net: false, about: false }); render(); },
-    netGo: function (el) {
-      var k = el.getAttribute('data-k'); setSetup({ net: true }); state.setupView = null; state.tab = 'home'; state.sub = null;
-      if (k === 'communities' || k === 'invites') go(k); else if (k === 'email') go('trust', 'verification'); else { render(); if (k === 'find') { var e = document.getElementById('un'); if (e) e.focus(); } }
-    },
     motion: function (el) { try { if (el.checked) localStorage.setItem('olora.motion', 'reduce'); else localStorage.removeItem('olora.motion'); } catch (e) { /* storage unavailable */ } toast(el.checked ? 'Motion reduced' : 'Motion on', true, true); render(); },
     rmPhone: function () { sure('Remove your contact number?', 'Remove number', function () { savePhone(null, 'Number removed'); }); },
     checkAccount: function () { state.checkAccount = false; state.moderation = null; Object.keys(state.load).forEach(function (k) { stale(k); }); render(); },
@@ -1391,6 +1385,7 @@
     },
     devLater: function () { devMarkAsked(); render(); },
     devSettings: function () { var P = devPlug(); if (P) P.openSettings().catch(function () {}); },
+    emailPref: function (el) { var on = el.checked; act(function () { return call('PUT', '/v1/notifications/preferences', { emailUpdates: on }).then(function () { stale('notifprefs'); }); }, on ? 'Emails on' : 'Emails off', ['notifprefs'], 'prefs'); },
     progressPref: function (el) { var on = el.checked; act(function () { return call('PUT', '/v1/notifications/preferences', { progressUpdates: on }).then(function () { stale('notifprefs'); state.changed.inbox = true; }); }, 'Saved', ['notifprefs', 'inbox'], 'prefs'); },
     orbFind: function (el) {
       var q = String(el.value || '').trim().toLowerCase(), items = document.querySelectorAll('.orblist .orb-item'), first = null, shown = 0;
@@ -1448,7 +1443,7 @@
   }
   // ---------------------------------------------------------------- profile photo: open, move and zoom, upload
   var MAX_PHOTO_FILE = 30 * 1024 * 1024, OUT_SIDE = 480, closeCrop = null;
-  function photoSaved(message) { return function (j) { state.profile = j.profile; staleLike('trust', 'onboarding'); toast(message, true); }; }
+  function photoSaved(message) { return function (j) { state.profile = j.profile; staleLike('trust'); toast(message, true); }; }
   /** Decodes whatever this browser can display. The file's declared type is not trusted: some phone pickers leave it empty. */
   function openPicture(file) {
     var heic = /hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name || '');
@@ -1565,7 +1560,7 @@
     },
     profForm: function () {
       var body = { displayName: val('pn').trim(), headline: val('ph').trim() || null, location: val('pl').trim() || null, distinguishingNote: val('pd').trim() || null };
-      run(function () { return call('PATCH', '/v1/profile', body).then(function (j) { state.profile = j.profile; clearDraft('pn', 'ph', 'pl', 'pd'); staleLike('trust', 'onboarding'); toast('Profile saved', true); }, function (e) {
+      run(function () { return call('PATCH', '/v1/profile', body).then(function (j) { state.profile = j.profile; clearDraft('pn', 'ph', 'pl', 'pd'); staleLike('trust'); toast('Profile saved', true); }, function (e) {
         if (e && e.code === 'INVALID_INPUT') toast('Check the fields. Contact details are not allowed.'); else throw e;
       }); }, 'profile');
     },
@@ -1574,7 +1569,7 @@
     },
     secEmailForm: function () {
       var code = val('sc').trim(); if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
-      run(function () { return call('POST', '/v1/contact/verify', { code: code }).then(function () { state.secSent = null; stale('setupInfo', 'onboarding'); toast('Email confirmed', true); }, secFail); }, 'secEmail');
+      run(function () { return call('POST', '/v1/contact/verify', { code: code }).then(function () { state.secSent = null; stale('setupInfo'); toast('Email confirmed', true); }, secFail); }, 'secEmail');
     },
     secPwForm: function () {
       var code = val('sc').trim(), a = val('np1'), b = val('np2');
@@ -1585,7 +1580,7 @@
     },
     phoneCodeForm: function () {
       var code = val('pc').trim(); if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
-      run(function () { return call('POST', '/v1/contact/phone/verify', { code: code }).then(function (j) { clearDraft('pc'); state.data.phone = j.contact; state.load.phone = 'ok'; stale('onboarding', 'setupInfo'); toast('Number confirmed', true); }, phoneFail); }, 'phoneCode');
+      run(function () { return call('POST', '/v1/contact/phone/verify', { code: code }).then(function (j) { clearDraft('pc'); state.data.phone = j.contact; state.load.phone = 'ok'; stale('setupInfo'); toast('Number confirmed', true); }, phoneFail); }, 'phoneCode');
     },
     phoneForm: function () { var n = typedPhone(); if (n) savePhone(n, 'Number saved'); },
     consentForm: function () {
@@ -1699,7 +1694,7 @@
   if (c0) document.body.classList.add('native');
   // The Google tab was closed and no callback arrived. Say so, instead of leaving a login screen that seems to ignore the person.
   if (c0 && c0.Browser && c0.Browser.addListener) c0.Browser.addListener('browserFinished', function () {
-    setTimeout(function () { if (!load(KEY) && localStorage.getItem(PKCE) && !isBusy('auth')) toast('Google sign-in did not return to the app. Try again.'); }, 1500);
+    setTimeout(function () { var g = load(PKCE); if (g && (!load(KEY) || g.p) && !isBusy('auth')) { if (g.p) localStorage.removeItem(PKCE); toast('Google sign-in did not return to the app. Try again.'); } }, 1500);
   });
   // A sleeping free-tier server is woken by wakeApi below, as soon as this script runs (also on the login screen).
   // Website download button: show the newest app file an administrator uploaded (the installed app has its own update card instead).
@@ -1719,11 +1714,12 @@
     state: state, cfg: cfg, call: call, explain: explain, esc: esc, uuid: uuid, load: load, save: save, run: run, act: act, toast: toast, render: render, spin: spin, isBusy: isBusy, val: val, clearDraft: clearDraft,
     haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
     refresh: refresh, calm: calm, phoneBlock: phoneBlock, root: root, setView: setView, signedIn: signedIn, signOutHere: function () { pushLocalClear(); localStorage.removeItem(KEY); wipe(); },
-    google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); } },
+    google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); },
+      /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },
     subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, KEY: KEY,
     views: views, hubs: hubs, accessHint: accessHint, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
    
-    notifyAsk: function () { var P = devPlug(); if (!P) return Promise.resolve(); devMarkAsked(); return P.check().then(function (r) { return r.notifications === 'granted' ? r : P.request(); }).then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); } }).catch(function () { /* refused or unavailable: fine */ }); },
+    openPlace: openPlace, notifyLater: function () { devMarkAsked(); render(); }, notifyAsk: function () { var P = devPlug(); if (!P) return Promise.resolve(); devMarkAsked(); return P.check().then(function (r) { return r.notifications === 'granted' ? r : P.request(); }).then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); } }).catch(function () { /* refused or unavailable: fine */ }); },
     addHub: function (tab, f) { (hubs[tab] = hubs[tab] || []).push(f); },
   };
   (hubs.home = hubs.home || []).unshift(devAskCard);
@@ -1735,7 +1731,10 @@
     // App was killed while the Custom Tab was open: the callback arrives as the launch URL instead of appUrlOpen.
     if (c0 && c0.App && c0.App.getLaunchUrl) c0.App.getLaunchUrl().then(function (r) { if (r && r.url) { if (localStorage.getItem(PKCE)) handleCallbackUrl(r.url); else handleDeepLink(r.url); } }).catch(function () {});
     if (!cap() && location.search.indexOf('intro=') !== -1) handleDeepLink(location.href);
-    if (!cap() && /[?&]open=introductions(&|$)/.test(location.search)) { state.tab = 'introductions'; state.sub = null; history.replaceState(null, '', location.pathname + location.hash); render(); }
+    var q = !cap() && location.search ? new URLSearchParams(location.search) : null;
+    if (q && q.get('open')) { history.replaceState(null, '', location.pathname + location.hash); openPlace(q.get('open')); }
+    if (q && /^[0-9a-f-]{36}$/i.test(q.get('unsubscribe') || '')) { var key = q.get('unsubscribe'); history.replaceState(null, '', location.pathname + location.hash);
+      sure('Stop these emails? Security messages are still sent. You can turn emails back on in Settings.', 'Stop emails', function () { call('POST', '/v1/email/unsubscribe/' + key, {}, { anon: true }).then(function () { toast('You will not get these emails any more', true); stale('notifprefs'); }, function () { toast('That did not work. Try the link again in a minute.'); }); }); }
     if (!cap() && location.search.indexOf('code=') !== -1) { var had = handleCallbackUrl(location.href); if (had) history.replaceState(null, '', location.pathname + location.hash); }
   }
   (function (go) { if (window.__oloraLoader) { if (window.__oloraReady) go(); else document.addEventListener('olora:ready', go, { once: true }); } else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }(function () { appRan = true; render(); readLinks(); if (awake && awake.ok) { retryOld(); } })); // starts once the loader has run every script (or at DOMContentLoaded where there is no loader)

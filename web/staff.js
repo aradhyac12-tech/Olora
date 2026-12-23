@@ -215,7 +215,11 @@
     return O.loaded('Pilot analytics', [['analytics', '/v1/analytics', 'analytics']], function (d) {
       function pct(v) { return v === null ? 'Not enough data' : v + '%'; }
       function rows(list) { return '<dl class="stats">' + list.map(function (r) { return '<div><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>'; }).join('') + '</dl>'; }
-      return '<div class="card hl"><h2>Successful introductions between the correct people</h2><p class="big">' + esc(d.successfulIntroductions) + '</p><p class="meta">Accepted, and both ends confirmed they connected. Reported as the wrong person: ' + esc(d.wrongPersonReports) + '.</p></div>' +
+      var list = function (h, sub, r) { return '<div class="card"><h2>' + h + '</h2><p class="meta">' + sub + '</p>' + rows(r) + '</div>'; }, f = d.funnel, s = d.discovery;
+      return (f ? '<div class="card hl"><h2>Weekly meaningful connections</h2><p class="big">' + esc(d.weeklyMeaningfulConnections) + '</p><p class="meta">New connections both people confirmed, plus introductions everyone agreed to, in the last 7 days. The week before: ' + esc(d.previousWeek) + '.</p></div>' +
+        list('New members', 'Joined in the last ' + esc(d.windowDays) + ' days, and how far they have come.', [['Joined', f.joined], ['Asked someone', f.asked], ['Connected', f.connected], ['Introduced', f.introduced]]) +
+        list('Finding people', 'Daily totals only. Nobody’s views are recorded.', [['Suggestions shown', s.suggestionsShown], ['Nothing to suggest', s.nothingToSuggest], ['Profiles opened', s.profilesOpened], ['Connection requests', s.connectionRequests]]) : '') +
+        '<div class="card hl"><h2>Successful introductions between the correct people</h2><p class="big">' + esc(d.successfulIntroductions) + '</p><p class="meta">Accepted, and both ends confirmed they connected. Reported as the wrong person: ' + esc(d.wrongPersonReports) + '.</p></div>' +
         '<div class="card"><h2>Totals</h2>' + rows(Object.keys(COUNTS).map(function (k) { return [COUNTS[k], d.counts[k]]; })) + '<h2>Rates</h2>' + rows([['Invitation links that brought a new member', pct(d.rates.inviteConversionPercent)], ['Introduction acceptance', pct(d.rates.acceptancePercent)], ['Profile completion', pct(d.rates.profileCompletionPercent)]]) +
         '<p class="meta">Whole-service totals only. Small numbers are shown as “&lt;5”. Activity and discovery cover ' + d.windowDays + ' days. Updated ' + esc(O.when(d.generatedAt)) + '.</p>' + button('Refresh', 'retry', { k: 'analytics' }, 'sec') + '</div>';
     });

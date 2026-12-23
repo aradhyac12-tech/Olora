@@ -43,7 +43,7 @@ test('templates: every kind renders HTML and plain text, on-brand, with an https
   const base = 'https://heyolora.com';
   for (const r of [T.welcome(base, 'Ana'), T.introductionRequested(base, 'Ana'), T.introductionConsentNeeded(base, null), T.introductionAccepted(base, 'Ana'), T.connectionConfirmed(base, 'Ana'), T.securityNotice(base, 'Your Olora password was changed', ['It changed.'])]) {
     assert.ok(r.subject.length > 5 && !/[\r\n]/.test(r.subject)); assert.ok(r.html.startsWith('<!doctype html>') && r.html.includes('lang="en"') && r.html.includes('viewport') && r.html.includes('max-width:560px'));
-    assert.ok(r.html.includes('#647CFF') || r.subject.includes('password'), 'accent colour on the button'); assert.ok(r.text.includes('Olora') && !r.text.includes('<'));
+    assert.ok(r.html.includes('background:#1F2328') || r.subject.includes('password'), 'the ink button used everywhere else in Olora'); assert.ok(r.text.includes('Olora') && !r.text.includes('<'));
     assert.ok(!/#e91e63|#ff69b4|#ffc0cb|♥|❤|gradient/i.test(r.html), 'no pink, hearts or gradients');
     for (const href of [...r.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]!)) assert.ok(href.startsWith('https://heyolora.com'), href);
   }

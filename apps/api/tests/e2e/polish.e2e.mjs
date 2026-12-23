@@ -48,8 +48,7 @@ for (const [i, label] of rows.slice(0, -1).entries()) { // the last row is Sign 
   await t.tab(una, 'Profile'); await una.page.locator('button.rowlink').nth(i).click(); await una.page.waitForSelector('button.back'); await una.page.waitForTimeout(500);
   await check(una, `profile-${label.split('\n')[0].replace(/\W+/g, '-')}`);
 }
-await t.trust(una); const sections = await una.page.locator('button.chip').allInnerTexts();
-for (const s of sections) { await una.page.click(`button.chip:text-is("${s}")`); await una.page.waitForTimeout(500); await check(una, `trust-${s}`); }
+await t.trust(una); for (const s of ['Verification', 'Identity', 'Help']) { await t.chip(una, s); await una.page.waitForTimeout(500); await check(una, `trust-${s}`); }
 
 // ---- the confirmation sheet
 await t.tab(una, 'Connections'); await una.page.click('button[data-do=connMore]'); await check(una, 'connection-open');
@@ -73,7 +72,7 @@ await back(una); await una.page.waitForSelector('button.rowlink:has-text("Settin
 await back(una); await una.page.waitForSelector('.home-moment');
 await profileRow(una, 'Settings'); await una.page.click('button.back'); await una.page.waitForSelector('button.rowlink:has-text("Settings")'); // the in-app button keeps history in step
 await back(una); await una.page.waitForSelector('.home-moment');
-await t.trust(una); await una.page.waitForSelector('button.chip'); await back(una); await una.page.waitForSelector('button.rowlink:has-text("Settings")'); await t.tab(una, 'Connections'); await t.tab(una, 'Introduction'); await back(una); await una.page.waitForSelector('.home-moment');
+await t.trust(una); await una.page.waitForSelector('.v-list'); await back(una); await una.page.waitForSelector('button.rowlink:has-text("Settings")'); await t.tab(una, 'Connections'); await t.tab(una, 'Introduction'); await back(una); await una.page.waitForSelector('.home-moment');
 await profileRow(una, 'Settings'); await una.page.reload(); await una.page.waitForSelector('.home-moment'); await una.page.waitForTimeout(300);
 await profileRow(una, 'Settings'); await back(una); await una.page.waitForSelector('button.rowlink:has-text("Settings")'); await back(una); await una.page.waitForSelector('.home-moment');
 // from a fresh visit, Back on the first screen leaves Olora at the first press
@@ -95,7 +94,7 @@ await t.tab(app, 'Connections'); await app.page.click('button[data-do=connMore]'
 assert.equal(await app.page.evaluate(() => history.state), null, 'the app does not use browser history');
 
 // ---- deleting an account asks first
-await profileRow(vik, 'Settings'); await vik.page.click('button.rowlink:has-text("Download my data or delete")'); await vik.page.fill('#dc', 'delete my account'); await vik.page.fill('#dp', t.PASSWORD); await vik.page.click('#delForm button[type=submit]');
+await profileRow(vik, 'Download my data or delete'); await vik.page.fill('#dc', 'delete my account'); await vik.page.fill('#dp', t.PASSWORD); await vik.page.click('#delForm button[type=submit]');
 await vik.page.locator('dialog.sheet [data-sheet=no]').click(); await vik.page.waitForSelector('#delForm');
 await vik.page.click('#delForm button[type=submit]'); await t.yes(vik); await vik.page.waitForSelector('#authForm'); await t.see(vik, 'Account deleted');
 

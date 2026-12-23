@@ -90,7 +90,7 @@ test('search and suggestions never expose private contact information or hidden 
     for (const m of [t, mid, far]) { assert.ok(!b.includes(m.email), 'no email address'); assert.ok(!b.includes(m.id), 'no internal id of someone else'); }
     assert.ok(!/"(phone|telephone|contactNumber|instagram)"\s*:\s*"[^"]+/i.test(b), 'no phone or social handle');
   }
-  for (const x of JSON.parse(bodies[0]!).result.people) for (const r of x.reasons) assert.ok(r.kind !== 'path' || r.text === 'Connected to you through two confirmed relationships', 'a path reason never names the people in between');
+  for (const x of JSON.parse(bodies[0]!).result.people) for (const r of x.reasons) assert.ok(r.kind !== 'path' || r.text === 'You both know someone in common', 'a path reason never names the people in between');
   // hidden connections: with the owner's switch off, a shared connection is not named; with it on, it is (and only then)
   await w.connect(me, mid);
   const seen = async () => (await w.expect(200, me, 'POST', '/v1/discovery/search', { query: 'Faye' })).search.results[0] as { mutuals: number; reasons: string[] };
