@@ -258,9 +258,6 @@ button.chip.on{color:var(--on-ink);background:var(--ink)}
 @media(min-width:720px){.chips.segmented{display:flex;flex-wrap:nowrap}.segmented button.chip{flex:1 1 0}}
 @media(max-width:340px){.segmented button.chip{padding:6px;font-size:.75rem}}
 /* Connections: two sections, side by side at every width (no wrapping at 200% text: the labels may break onto two lines) */
-.connnav{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2);margin:0 0 var(--s4)}
-.connnav button.chip,.connnav button.chip:not(.on){width:100%;min-height:44px;justify-content:center;white-space:normal;line-height:1.25;background:var(--fill)}
-.connnav button.chip.on{background:var(--ink)}
 /* Trust Center sections: four labels, two columns on phones, four from 720px */
 nav.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 nav.chips button.chip{width:100%;min-height:44px;padding:4px 6px;white-space:normal;line-height:1.25;border-radius:var(--r-m);background:var(--fill)}
@@ -897,3 +894,6 @@ canvas.orb3d{display:block;width:100%;height:min(92vw,420px);touch-action:none;c
 .v-body{padding:4px 0 16px}.v-body .card{margin:0;padding:0;border:0;box-shadow:none;background:transparent}
 .v-steps{margin:0 0 12px;padding-left:20px;color:var(--text-2)}.v-steps li{margin:6px 0}
 .comm h3{margin:0}.comm .actions:empty{display:none}.comm-find{margin:0 0 16px}
+
+/* The inviter on an invitation */
+.inviter .meta{margin:0}.inviter{display:flex;align-items:center;gap:14px;margin:0 0 14px}.inviter>div{min-width:0}.inviter strong,.inviter span:not(.av){display:block;overflow-wrap:anywhere}.inviter strong{font-size:1.0625rem}

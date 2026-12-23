@@ -9,11 +9,20 @@ import { asStr, fail, ok, TxAbort, type Out, type SocialPool } from '../social/d
 import { BaseService, iso, isContactVerified, metric, newToken, optStr, sha256, trustAudit, validIds, TOKEN_RE } from '../trust/common.ts';
 
 export const MAX_ACTIVE_LINKS = 10, MAX_LINKS_PER_DAY = 20, DEFAULT_LINK_DAYS = 7;
-export const invitePaths = (token: string) => ({ web: `#/join/${token}`, app: `olora://join/${token}` }); // fragment: the token never reaches server logs
+/** The public half of a personal link: the link's id, 22 characters. It shows who invites and nothing else; answering needs the token, which stays after the #. */
+export const inviteRef = (id: string): string => Buffer.from(id.replace(/-/g, ''), 'hex').toString('base64url');
+export const refToId = (ref: string): string | null => {
+  if (!/^[A-Za-z0-9_-]{22}$/.test(ref)) return null; const h = Buffer.from(ref, 'base64url').toString('hex');
+  return h.length === 32 ? `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}` : null;
+};
+/** `page` is the inviter's own page on the website: /@name/ref#token. The part after # never reaches a server or its logs. Null without a username. */
+export const invitePaths = (token: string, from?: { id: string; username: string | null }) => ({ web: `#/join/${token}`, app: `olora://join/${token}`, page: from?.username ? `@${from.username}/${inviteRef(from.id)}#${token}` : null });
 
-export interface CreatedLink { id: string; token: string; paths: { web: string; app: string }; expiresAt: string; maxUses: number }
+export interface CreatedLink { id: string; token: string; paths: { web: string; app: string; page: string | null }; expiresAt: string; maxUses: number }
 export interface LinkView { id: string; kind: 'personal' | 'offnet'; maxUses: number; useCount: number; joinedAsNewMember: number; createdAt: string; expiresAt: string; status: 'active' | 'expired' | 'revoked' | 'used' }
-export interface LinkPreview { kind: 'personal' | 'offnet'; invitedBy: string; requestedBy: string | null; expiresAt: string; yourResponse: 'accepted' | 'declined' | null; ownLink: boolean }
+/** What an inviter shows through their own link. They are told so when they create it. */
+export interface InviteCard { displayName: string; username: string | null; headline: string | null; avatarUrl: string | null }
+export interface LinkPreview { kind: 'personal' | 'offnet'; invitedBy: string; inviter: InviteCard | null; requestedBy: string | null; expiresAt: string; yourResponse: 'accepted' | 'declined' | null; ownLink: boolean }
 export interface RedeemInput { token: string; decision: 'accept' | 'decline'; relationshipType?: RelationshipTypeName; knowsInviter?: boolean; makeDiscoverable?: boolean }
 export interface Redeemed { outcome: 'accepted' | 'declined'; connection: 'pending' | 'existing' | 'none' }
 
@@ -24,8 +33,11 @@ export async function insertLink(c: PgQueryable, ownerId: string, kind: 'persona
     [ownerId, kind, offnetId, sha256(token), maxUses, days]);
   await metric(c, 'invite_created');
   await trustAudit(c, 'invite_created', ownerId, 'invite', asStr(r.rows[0]!.id), { kind });
-  return { id: asStr(r.rows[0]!.id), token, paths: invitePaths(token), expiresAt: iso(r.rows[0]!.expires_at)!, maxUses };
+  const id = asStr(r.rows[0]!.id), me = kind === 'personal' ? (await c.query('SELECT username FROM users WHERE id = $1', [ownerId])).rows[0] : undefined;
+  return { id, token, paths: invitePaths(token, { id, username: optStr(me?.username) }), expiresAt: iso(r.rows[0]!.expires_at)!, maxUses };
 }
+
+const cardOf = (r: Record<string, unknown>): InviteCard => ({ displayName: asStr(r.owner_name), username: optStr(r.owner_username), headline: optStr(r.owner_headline), avatarUrl: optStr(r.owner_avatar) });
 
 export class InviteService extends BaseService {
   private readonly connections: ConnectionService;
@@ -73,7 +85,7 @@ export class InviteService extends BaseService {
   private async find(c: PgQueryable, token: string, viewerId: string | null, lock: boolean): Promise<Record<string, unknown> | null> {
     if (!TOKEN_RE.test(token)) return null;
     const { rows } = await c.query(
-      `SELECT l.id, l.owner_id, l.kind, l.offnet_id, l.created_at, l.expires_at, l.max_uses, l.use_count, o.display_name AS owner_name,
+      `SELECT l.id, l.owner_id, l.kind, l.offnet_id, l.created_at, l.expires_at, l.max_uses, l.use_count, o.display_name AS owner_name, o.username AS owner_username, o.headline AS owner_headline, o.avatar_url AS owner_avatar,
               mine.outcome AS my_outcome,
               (l.revoked_at IS NULL AND l.expires_at > now() AND l.use_count < l.max_uses
                AND o.account_status = 'active' AND NOT wcim_has_restriction(o.id, ARRAY['suspend_temporary','suspend_permanent','suspend_introductions','restrict_profile'])
@@ -98,8 +110,21 @@ export class InviteService extends BaseService {
         if (!q.rows[0]) return fail('NOT_FOUND');
         requestedBy = asStr(q.rows[0].display_name);
       }
-      return ok({ kind: asStr(l.kind) as LinkPreview['kind'], invitedBy: asStr(l.owner_name), requestedBy, expiresAt: iso(l.expires_at)!,
+      return ok({ kind: asStr(l.kind) as LinkPreview['kind'], invitedBy: asStr(l.owner_name), inviter: l.kind === 'personal' ? cardOf(l) : null, requestedBy, expiresAt: iso(l.expires_at)!,
         yourResponse: optStr(l.my_outcome) as LinkPreview['yourResponse'], ownLink: viewerId !== null && l.owner_id === viewerId });
+    });
+  }
+
+  /** The inviter's card for the website page and the preview in a chat: by the public half only. Live personal links only; anything else looks the same as unknown. */
+  async card(ref: string): Promise<Out<InviteCard>> {
+    const id = refToId(ref); if (!id) return fail('NOT_FOUND');
+    return this.guard('invite.card', async () => {
+      const { rows } = await this.pool.query(
+        `SELECT o.display_name AS owner_name, o.username AS owner_username, o.headline AS owner_headline, o.avatar_url AS owner_avatar
+           FROM invite_links l JOIN users o ON o.id = l.owner_id
+          WHERE l.id = $1 AND l.kind = 'personal' AND l.revoked_at IS NULL AND l.expires_at > now() AND l.use_count < l.max_uses AND o.account_status = 'active'
+            AND NOT wcim_has_restriction(o.id, ARRAY['suspend_temporary','suspend_permanent','suspend_introductions','restrict_profile'])`, [id]);
+      return rows[0] ? ok(cardOf(rows[0])) : fail('NOT_FOUND');
     });
   }
 

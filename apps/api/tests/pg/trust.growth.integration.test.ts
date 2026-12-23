@@ -21,13 +21,18 @@ test('invites: the token is random and stored only as a hash; anonymous preview 
   assert.ok(!JSON.stringify(rows).includes(l.token)); assert.equal(rows[0]!.token_hash, createHash('sha256').update(l.token).digest('hex'));
   assert.ok(!(await w.call(ina, 'GET', '/v1/invites')).text.includes(l.token), 'shown once');
   const p = (await w.expect(200, null, 'POST', '/v1/invites/preview', { token: l.token })).invite;
-  assert.deepEqual(Object.keys(p).sort(), ['expiresAt', 'invitedBy', 'kind', 'ownLink', 'requestedBy', 'yourResponse']);
+  assert.deepEqual(Object.keys(p).sort(), ['expiresAt', 'invitedBy', 'inviter', 'kind', 'ownLink', 'requestedBy', 'yourResponse']);
+  // the inviter's page: by the public half of the link, without the token; only what they show on purpose
+  const [who, ref] = l.paths.page.split('#')[0].split('/'); assert.equal(who, `@${ina.username}`); assert.ok(!ref.includes(l.token));
+  const card = (await w.expect(200, null, 'GET', `/v1/invites/card/${ref}`)).card; assert.deepEqual(Object.keys(card).sort(), ['avatarUrl', 'displayName', 'headline', 'username']); assert.deepEqual(p.inviter, card);
+  assert.equal((await w.call(null, 'POST', '/v1/invites/preview', { token: ref })).status, 404, 'the public half answers nothing'); assert.equal((await w.call(null, 'GET', '/v1/invites/card/nonsense')).status, 404);
   assert.ok(!JSON.stringify(p).includes(ina.id) && !JSON.stringify(p).includes(ina.email));
   const nia = await w.member('Nia');
   const r = await redeem(w, nia, l.token); assert.equal(r.status, 200, r.text); assert.deepEqual(r.json.result, { outcome: 'accepted', connection: 'pending' });
   assert.deepEqual([await edges(), await trusted()], [1, 0], 'opening a link never creates trust on its own');
   const [mine] = (await w.expect(200, ina, 'GET', '/v1/invites')).invites;
   assert.deepEqual([mine.status, mine.useCount, mine.joinedAsNewMember], ['used', 1, 1]);
+  assert.equal((await w.call(null, 'GET', `/v1/invites/card/${ref}`)).status, 404, 'a used link shows nobody');
   // replay by the same person is idempotent; the opposite answer is refused; nobody else can use a spent link
   assert.equal((await redeem(w, nia, l.token)).status, 200);
   assert.equal((await redeem(w, nia, l.token, { decision: 'decline' })).status, 409);

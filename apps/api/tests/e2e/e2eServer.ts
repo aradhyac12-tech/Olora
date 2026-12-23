@@ -27,6 +27,8 @@ import { InboxService } from '../../src/account/inbox.ts';
 import { AccountSecurityService } from '../../src/auth/security.ts';
 import { PasskeyService } from '../../src/auth/passkeys.ts';
 import type { Mailer, MailMessage } from '../../src/trust/mailer.ts';
+// @ts-expect-error plain JavaScript: the function that Vercel serves
+import { handle as handleInvite } from '../../../../api/invite.js';
 
 
 
@@ -75,6 +77,10 @@ http.createServer((req, res) => {
       for (const h of ['authorization', 'content-type', 'idempotency-key', 'origin', 'cookie', 'x-csrf']) { const v = req.headers[h]; if (typeof v === 'string') headers[h] = v; }
       const r = await app.inject({ method: req.method as 'GET', url: req.url!, headers, payload: chunks.length ? Buffer.concat(chunks) : undefined });
       res.writeHead(r.statusCode, r.headers as http.OutgoingHttpHeaders); return res.end(r.rawPayload);
+    }
+    if (u.pathname.startsWith('/@')) { // the website's own function (api/invite.js), as Vercel runs it
+      const out = await handleInvite(new Request(`http://localhost:${port}${req.url}`), `http://localhost:${port}`);
+      res.writeHead(out.status, Object.fromEntries(out.headers)); return res.end(await out.text());
     }
     const p = u.pathname === '/' ? '/index.html' : normalize(u.pathname).replace(/^(\.\.[/\\])+/, ''); const f = join(webDir, p);
     if (!f.startsWith(webDir) || !existsSync(f) || !statSync(f).isFile()) { res.writeHead(404); return res.end(); }

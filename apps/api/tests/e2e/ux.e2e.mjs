@@ -15,7 +15,7 @@ await ana.page.goto(t.base); await t.createAccount(ana, 'Ana Lind'); await t.agr
 await ana.page.waitForSelector('#gateForm'); await ana.page.fill('#gu', 'ana.lind'); await ana.page.waitForSelector('#unGo:not([disabled])'); await ana.page.click('#unGo');
 await ana.page.waitForSelector('#aboutForm'); assert.equal(await ana.page.locator('#pp, #phoneStepForm').count(), 0, 'no phone number is asked for');
 await ana.page.click('button[data-do=aboutSkip]'); await ana.page.waitForSelector('.tabs');
-await t.tab(ana, 'Discover'); await t.see(ana, 'Find people');
+await t.tab(ana, 'Discover'); await ana.page.waitForSelector('#findForm');
 // four tabs only
 assert.deepEqual(await ana.page.locator('nav.tabs button.tab').allInnerTexts().then((x) => x.map((s) => s.trim())), ['Home', 'Connections', 'Introduction', 'Profile']);
 
@@ -53,7 +53,7 @@ await clean(ana, 'chosen'); await t.shot(ana, 'chosen');
 
 // ---- 4. connections and the introductions inbox start useful and empty
 await t.tab(ana, 'Connections'); await t.see(ana, 'Your network starts with people you know.'); await t.see(ana, 'A connection exists only when both of you confirm it.'); await clean(ana, 'connections-empty'); await t.shot(ana, 'connections-empty');
-await t.tab(ana, 'Introduction'); await t.see(ana, 'No requests yet'); await clean(ana, 'inbox-empty'); await t.shot(ana, 'inbox-empty');
+await t.tab(ana, 'Introduction'); await ana.page.waitForSelector('.constel'); assert.equal(await ana.page.locator('h2:has-text("Your requests")').count(), 0, 'no empty boxes'); await clean(ana, 'inbox-empty'); await t.shot(ana, 'inbox-empty');
 // a request goes out and appears as "Waiting for their confirmation"
 await t.requestConnection(ana, sam1); await t.tab(ana, 'Connections'); await t.see(ana, 'Sent'); await t.see(ana, 'Waiting for their confirmation'); await t.shot(ana, 'connections-sent');
 await sam1.page.reload(); await t.tab(sam1, 'Connections'); await t.see(sam1, 'Received'); await clean(sam1, 'connections-incoming'); await t.shot(sam1, 'connections-incoming');
@@ -87,7 +87,7 @@ await clean(ana, 'trust'); await t.shot(ana, 'trust');
 // ---- 6. invitations and communities
 await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('button.rowlink:has-text("Invitations")'); await t.see(ana, 'Invite someone you know to Olora.');
 await ana.page.click('#inviteMakeForm button[type=submit]'); await ana.page.waitForSelector('code.tok'); const link = (await ana.page.textContent('code.tok')).trim();
-assert.ok(!/ana|lind|example\.test/i.test(link.replace(/^https?:\/\/[^/]+/, '')), 'the link holds no personal identifiers'); await t.see(ana, 'Expires'); await t.shot(ana, 'invites');
+assert.match(link, /\/@ana\.lind\/[\w-]{22}#[\w-]{43}$/, 'the inviter’s own page on the website'); assert.ok(!/example\.test/.test(link), 'never the email'); await t.see(ana, 'Expires'); await t.shot(ana, 'invites');
 await ana.page.click('button[data-do=inviteRevoke]'); await t.see(ana, 'Link revoked'); await ana.page.waitForSelector('.pill:has-text("revoked")');
 await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('button.rowlink:has-text("Communities")'); await t.see(ana, 'Joining does not connect you to anyone by itself'); await clean(ana, 'communities'); await t.shot(ana, 'communities');
 

@@ -10,7 +10,7 @@
 
   // ------------------------------------------------------------ helpers
   function plug() { var c = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; return c && c.OloraTap || null; }
-  function linkFor(token) { var base = O.cfg.publicUrl || (O.cap() ? 'https://olora.app/' : location.origin + location.pathname); return base.replace(/#.*$/, '') + '#/tap/' + token; }
+  function linkFor(token) { return O.siteUrl() + '#/tap/' + token; }
   function tokenFrom(text) {
     var s = String(text || '').trim(), m = /(?:#\/tap\/|olora:\/\/tap\/|[?&]tap=)([A-Za-z0-9_-]{32})(?![A-Za-z0-9_-])/.exec(s);
     if (m) return m[1];
@@ -37,7 +37,7 @@
     var s = T.session; reset(true); if (message) T.notice = message;
     if (s && s.status !== 'completed' && s.status !== 'rejected' && s.status !== 'cancelled' && s.status !== 'expired') call('POST', '/v1/tap/sessions/' + s.id + '/cancel', {}).catch(function () { /* already ended */ });
   }
-  function open() { reset(); state.sub = null; O.go('tap'); }
+  function open() { reset(); O.go('tap'); } // from Settings; Back returns there
   function failMsg(e) {
     var c = e && e.code;
     if (c === 'EXPIRED') return 'That code has expired. Ask for a new one.';
@@ -180,9 +180,6 @@
   O.DO.tapReject = function () { var s = T.session; if (s && s.youConfirmed) decide('cancel'); else decide('reject'); };
 
   // ------------------------------------------------------------ entry points and safety
-  O.tapEntry = function () {
-    return '<section class="card home-sec" role="region" aria-label="Tap to meet"><h2>Tap to meet</h2><p class="meta">Meeting someone now? Share your card in person.</p><div class="actions">' + button('Open', 'tapOpen', 'sec') + '</div></section>';
-  };
   O.linkHooks.push(function (u) { // a Tap link (QR scanned with the phone camera, or tapped): open the screen and show who it is from. Nothing is connected.
     var m = /^#\/tap\/([A-Za-z0-9_-]{32})$/.exec(u.hash || ''), t = m ? m[1] : u.hostname === 'tap' ? u.pathname.replace(/^\/+/, '') : '';
     if (!t || !TOKEN.test(t)) return false;

@@ -36,7 +36,7 @@
   var FIELD = { profile: 'profile', conns: 'conns', intros: 'list', inbox: 'inbox', blocks: 'blocks', policy: 'policy' };
   var KEPT = ['profile', 'conns']; // only these two are written to the device; introduction messages and updates are never stored here
   // More saved answers for the same person (people on Home, insights), so a cold server never leaves the Home empty. Same rules as above: this person only, two weeks, wiped on sign-out.
-  var appRan = false, awake = { ok: false, at: 0, busy: false, waiters: [] }, WARM = 'olora.warm', WARM_KEYS = ['netIns', 'week'];
+  var appRan = false, awake = { ok: false, at: 0, busy: false, waiters: [] }, WARM = 'olora.warm', WARM_KEYS = ['week'];
   function warmGet(name) { var c = load(WARM), s = load(KEY); if (!c || !s || c.userId !== s.userId || !c.data || !(Date.now() - c.at < CACHE_MS)) return null; if (s.expiresAt && new Date(s.expiresAt).getTime() <= Date.now()) return null; return c.data[name] || null; }
   function warmSet(name, v) { var s = load(KEY); if (!s || !s.userId || v === undefined || v === null) return; var c = load(WARM); if (!c || c.userId !== s.userId) c = { userId: s.userId, at: Date.now(), data: {} }; c.data[name] = v; c.at = Date.now(); save(WARM, c); }
   function forget() { try { localStorage.removeItem(WARM); localStorage.removeItem(CACHE); } catch (e) { /* storage unavailable */ } }
@@ -110,17 +110,20 @@
     if (state.consentManage) return n + 1;
     if (!root.querySelector('.tabs')) return n;
     for (var s = state.sub; s; s = s.from) n++;
-    if (!state.sub && state.tab === 'search' && state.compose) n++;
-    return n + (state.tab !== 'home' ? 1 : 0) + (state.tab === 'search' ? 1 : 0);
+    if (!state.sub && state.tab === 'introductions') n += (state.compose ? 1 : 0) + (looking() ? 1 : 0);
+    return n + (state.tab !== 'home' ? 1 : 0);
   }
+  /** A person or a search result is open on the Introduction page, in place of the network and the requests. */
+  function looking() { return !!(state.found || state.results || state.search); }
+  function clearFind() { state.search = state.compose = state.found = state.results = null; delete state.draft.un; }
   function goBack() {
     if (closeSheet) closeSheet();
     else if (closeCrop) closeCrop(true);
     else if (state.owner === null) return window.Olora.signedOut.back();
     else if (state.consentManage || (state.sub && root.querySelector('.tabs'))) DO.back();
     else if (!root.querySelector('.tabs')) return false;
-    else if (state.tab === 'search' && state.compose) DO.cancelCompose();
-    else if (state.tab === 'search') { state.tab = 'connections'; render(); enter(-0.5); focusHeading(); }
+    else if (state.tab === 'introductions' && state.compose) DO.cancelCompose();
+    else if (state.tab === 'introductions' && looking()) { clearFind(); render(); focusHeading(); }
     else if (state.tab !== 'home') { state.tab = 'home'; render(); enter(); focusHeading(); }
     else return false;
     return true;
@@ -623,23 +626,7 @@
     var f = threadFacts();
     return '<header class="page"><h1 tabindex="-1" data-heading>' + esc(greeting()) + '</h1></header>' +
       '<section class="card home-moment" data-mood="' + f.mood + '" aria-label="Your network">' + thread(f.known) + '<p class="lead" role="status">' + esc(f.text) + '</p></section>' +
-      attention(f) + (f.mood === 'empty' ? '<section class="card home-start" aria-labelledby="hsTitle"><h2 id="hsTitle">Add someone you already know</h2><p class="sub">Once they confirm, they can introduce you to people they know.</p><div class="actions"><button type="button" data-do="tab" data-k="search">Find someone</button><button type="button" class="sec" data-do="go" data-to="invites">Invite someone</button></div></section>' : '') + (window.Olora.peoplePreview ? window.Olora.peoplePreview() : '') + (window.Olora.tapEntry ? window.Olora.tapEntry() : '') + (window.Olora.recentActivity ? window.Olora.recentActivity() : '');
-  }
-  /** The Connections hub: one quiet row that moves between its sections, so finding people is part of Connections and not a tab of its own. */
-  function connNav(on) {
-    var items = [['connections', 'My connections'], ['search', 'Find people']];
-    return '<nav class="seg connnav" aria-label="Connections sections">' + items.map(function (i) {
-      var cur = i[0] === on;
-      return '<button type="button" class="chip' + (cur ? ' on' : '') + '"' + (cur ? ' aria-current="page"' : '') + ' data-do="tab" data-k="' + i[0] + '">' + i[1] + '</button>';
-    }).join('') + '</nav>';
-  }
-  /** The one way into everything that is not a plain search or your own list. */
-  function moreRow() { return '<div class="card list"><button type="button" class="rowlink stack" data-do="go" data-to="more"><span><strong>Find people</strong><small>Search, university, nearby and contacts</small></span></button></div>'; }
-  function searchTab() {
-    need('conns');
-    var looking = state.compose || state.found || state.results;
-    return pageHead('Find people', '') + connNav('search') +
-      composeBlock() + hub('search');
+      attention(f) + (f.mood === 'empty' ? '<section class="card home-start" aria-labelledby="hsTitle"><h2 id="hsTitle">Add someone you already know</h2><p class="sub">Once they confirm, they can introduce you to people they know.</p><div class="actions"><button type="button" data-do="tab" data-k="search">Find someone</button><button type="button" class="sec" data-do="go" data-to="invites">Invite someone</button></div></section>' : '') + (window.Olora.peoplePreview ? window.Olora.peoplePreview() : '') + (window.Olora.recentActivity ? window.Olora.recentActivity() : '');
   }
   var INBOX = [['needs', 'Needs your response'], ['waiting', 'In progress'], ['completed', 'Completed'], ['ended', 'Declined or expired']];
   /** One inbox for every introduction: between members, and requests about people who are not on Olora yet. */
@@ -656,13 +643,13 @@
     var chips = INBOX.filter(function (g) { return counts[g[0]] || f === g[0] || g[0] === 'needs'; }).map(function (g) { return '<button type="button" class="chip' + (f === g[0] ? ' on' : '') + '" data-do="inboxFilter" data-k="' + g[0] + '" aria-pressed="' + (f === g[0]) + '">' + esc(g[1]) + (counts[g[0]] ? ' <span class="count">' + counts[g[0]] + '</span>' : '') + '</button>'; }).join('');
     var loadingIntros = !state.list && String(state.load.intros).indexOf('err:') !== 0, shown = items.filter(function (x) { return x.cat === f; });
     var empty = { needs: 'Nothing needs your response.', waiting: 'Nothing in progress.', completed: 'Nothing completed yet.', ended: 'Nothing declined, cancelled or expired.' }[f];
-    var none = !items.length && !loadingIntros && off !== null;
-    if (state.introNew) return pageHead('Start an introduction', '') + '<div class="actions"><button type="button" class="ghost back" data-do="introCancel">← Back</button></div>' + composeBlock() + (window.Olora.hubHtml ? window.Olora.hubHtml('search') : hub('search'));
-    return pageHead('Introduction', 'Nobody is introduced until each person agrees.') + '<div class="constel-slot"></div>' + devAskCard() + updatesBlock() +
-      (none ? '<div class="card empty-state"><h2>No requests yet</h2><p class="sub">Requests you send, and requests that need your answer, appear here.</p></div>'
-        : '<div class="chips segmented" role="group" aria-label="Filter introductions">' + chips + '</div>' +
+    var none = !!state.list && !items.length && off !== null && !(off && off.error);
+    // One page: search on top; under it your network, your requests, and everyone else. While a search or a person is open, only that is shown.
+    return pageHead('Introduction', 'Nobody is introduced until each person agrees.') + window.Olora.findBar() + composeBlock() + window.Olora.findOut() +
+      '<div id="introRest"' + (looking() || state.compose ? ' hidden' : '') + '><div class="constel-slot"></div>' + devAskCard() + updatesBlock() +
+      (none ? '' : '<h2 class="sect">Your requests</h2><div class="chips segmented" role="group" aria-label="Filter introductions">' + chips + '</div>' +
           panel('intros', 'Introductions', shown.map(function (x) { return x.html; }).join('') || '<div class="card"><p class="empty">' + esc(empty) + '</p></div>', '', false)) +
-      '<div class="card list"><button type="button" class="rowlink" data-do="go" data-to="offnet">Reach someone who is not on Olora yet</button></div>' + hub('introductions');
+      (looking() || state.compose ? '' : window.Olora.findMore()) + hub('introductions') + '</div>'; // the list of everyone is not kept in the page behind a person
   }
 
   // ================================================================ connections
@@ -704,8 +691,8 @@
     var body = group('Received', incoming, '') + group('Your connections', known, '') + group('Sent', sent, '') +
       (ended.length ? '<details class="fold"><summary>Past connections (' + ended.length + ')</summary><div class="card people">' + ended.map(connCard).join('') + '</div></details>' : '');
     var empty = '<div class="card empty-state"><h2>Your network starts with people you know.</h2><p class="sub">A connection exists only when both of you confirm it.</p><div class="actions"><button type="button" data-do="tab" data-k="search">Find someone</button></div></div>';
-    return pageHead('Connections', 'People you know. Both of you confirm.') + connNav('connections') + (window.Olora.orb3d ? orb3 : orb) + (confirmed && window.Olora.networkInsights ? window.Olora.networkInsights() : '') + (confirmed && window.Olora.exploreNetwork ? window.Olora.exploreNetwork() : '') +
-      panel('conns', 'Connections', body, '', false).replace(/^$/, '') + (state.conns && !all.length ? empty : '') + (all.length ? moreRow() : '');
+    return pageHead('Connections', 'People you know. Both of you confirm.') + (window.Olora.orb3d ? orb3 : orb) +
+      panel('conns', 'Connections', body, '', false).replace(/^$/, '') + (state.conns && !all.length ? empty : '');
   }
 
   // ================================================================ terms and age confirmation
@@ -923,7 +910,7 @@
   /** Seeing the list is reading it. They stay labelled "New" until the person leaves the tab. */
   function markSeen() {
     var n = state.inbox;
-    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('.updates')) return;
+    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('.updates') || root.querySelector('#introRest[hidden]')) return; // behind an open person or a search it was not seen
     var upTo = n.items[0].id, owner = state.owner; if (marking === upTo) return;
     marking = upTo;
     call('POST', '/v1/notifications/read', { upTo: upTo }).then(function () {
@@ -1009,7 +996,7 @@
       (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
   }
   /** Where a notice, an email button or a link leads. Unknown places open Home. */
-  function openPlace(k) { state.sub = null; if (k === 'introductions' || k === 'connections' || k === 'search') { state.tab = k; if (k !== 'search') stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
+  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
   /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
   function awaiting() { return (state.list || []).length > 0 || (state.conns || []).some(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }); }
   /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
@@ -1239,12 +1226,12 @@
       '<div class="card"><h2>Appearance</h2><label for="themeSelect">Theme</label><select id="themeSelect"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select><p class="meta">This device only.</p>' +
       '<label class="switch"><input type="checkbox" data-do="motion"' + (calmOn ? ' checked' : '') + '> <span><strong>Reduce motion</strong><br><span class="meta">Turns off animation. Your phone’s setting is followed too.</span></span></label></div>' +
       '<div class="card"><h2>Notifications</h2><p class="sub">Olora tells you only when someone answers you or needs your answer.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.mailOn && window.Olora.mailOn() ? '<label class="switch"><input type="checkbox" data-do="emailPref"' + (pr.emailUpdates !== false ? ' checked' : '') + '> <span><strong>Email me too</strong><br><span class="meta">For requests and good news. Security messages are always sent.</span></span></label>' : '') + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
-      hub('settings');
+      '<div class="card list"><button type="button" class="rowlink stack" data-do="tapOpen"><span><strong>Tap to meet</strong><small>Share your card with someone in front of you</small></span></button></div>' + hub('settings');
   };
   views.help = function () {
     var mail = cfg.contactEmail ? '<a href="mailto:' + esc(cfg.contactEmail) + '">' + esc(cfg.contactEmail) + '</a>' : '';
     return subHeader('', 'Help and support') +
-      '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>1. Connect with people you know.</strong> You are connected once you both confirm.</p><p class="sub"><strong>2. Find someone you would like to meet.</strong> Search by name, or look at who Olora suggests.</p><p class="sub"><strong>3. Ask for an introduction.</strong> Someone you both know decides whether to pass it on, and then the other person decides. Nobody is introduced until everyone agrees.</p></div>' +
+      '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>1. Connect with people you know.</strong> You are connected once you both confirm.</p><p class="sub"><strong>2. Find someone you would like to meet.</strong> Open Introduction and search by name, or look at who Olora suggests.</p><p class="sub"><strong>3. Ask for an introduction.</strong> Someone you both know decides whether to pass it on, and then the other person decides. Nobody is introduced until everyone agrees.</p></div>' +
       '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="help">Report impersonation or a problem account</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
   };
   views.account = function () {
@@ -1254,9 +1241,9 @@
   };
 
   // ================================================================ shell + events
-  // Exactly four primary destinations. Finding people is a section of Connections (internal id 'search'), so it never needs a fifth tab.
+  // Exactly four primary destinations. Finding people is part of Introduction: search is at the top of that page.
   var TABS = [['home', 'Home'], ['connections', 'Connections'], ['introductions', 'Introduction'], ['profile', 'Profile']];
-  var onTab = function (k) { return state.tab === k || (k === 'connections' && state.tab === 'search'); };
+  var onTab = function (k) { return state.tab === k; };
   var ICONS = { home: '<path d="M4 11 12 4l8 7M6 10v10h12V10"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/>', connections: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 5a3.5 3.5 0 0 1 0 6.5M18 14.8c2 .8 3.2 2.6 3.5 5.2"/>',
     introductions: '<path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4"/>', profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>' };
   var overrides = []; // a screen that takes precedence over the tabs (an invitation waiting for an answer)
@@ -1295,7 +1282,7 @@
     for (var oi = 0; oi < overrides.length && screen === null; oi++) screen = overrides[oi](me);
     try {
       body = screen !== null ? screen : state.sub && views[state.sub.name] ? views[state.sub.name](state.sub.arg, me)
-      : state.tab === 'connections' ? connectionsTab() : state.tab === 'introductions' ? introductionsTab(me) : state.tab === 'profile' ? profileTab() : state.tab === 'search' ? searchTab() : homeTab();
+      : state.tab === 'connections' ? connectionsTab() : state.tab === 'introductions' ? introductionsTab(me) : state.tab === 'profile' ? profileTab() : homeTab();
     } catch (err) { // a screen that fails to draw must never look like a dead button
       if (window.console) console.warn('screen failed', state.sub && state.sub.name || state.tab, err);
       body = '<section class="card" role="alert"><h2>This screen could not open</h2><p class="sub">Something went wrong in the app, not with your account or data. Go back and try again. If it keeps happening, update the app.</p><div class="actions"><button type="button" data-do="tab" data-k="home">Go to Home</button></div></section>';
@@ -1326,14 +1313,16 @@
     orbMode: function (el) { haptic('select'); var k = el.getAttribute('data-k'); state.orbMode = k === 'new' || k === 'history' ? k : 'all'; render(); },
     home: function () { state.tab = 'home'; state.sub = null; render(); },
     tab: function (el) {
-      // Tapping Find people while already there goes back to the start: an empty search.
-      if (el.getAttribute('data-k') === 'search' && !state.sub) { state.search = state.compose = state.found = state.results = null; window.scrollTo(0, 0); }
-      var order = ['home', 'connections', 'search', 'introductions', 'profile'], way = Math.sign(order.indexOf(el.getAttribute('data-k')) - order.indexOf(state.tab));
-      state.introNew = false; state.tab = el.getAttribute('data-k'); state.sub = null; state.draft = {}; state.checks = Object.create(null); state.unameCheck = null;
+      // "Find someone" buttons (data-k="search") lead to the Introduction page with the search field ready. Opening the page always starts with an empty search.
+      var find = el.getAttribute('data-k') === 'search', to = find ? 'introductions' : el.getAttribute('data-k');
+      if (to === 'introductions') { clearFind(); if (window.Olora.findReset) window.Olora.findReset(); window.scrollTo(0, 0); }
+      var order = ['home', 'connections', 'introductions', 'profile'], way = Math.sign(order.indexOf(to) - order.indexOf(state.tab));
+      state.tab = to; state.sub = null; state.draft = {}; state.checks = Object.create(null); state.unameCheck = null;
       state.fresh = Object.create(null); state.allUpdates = false; marking = null; stale('inbox');
-      stale.apply(null, { home: ['conns'], search: ['conns'], connections: ['conns', 'netIns'], introductions: ['intros'], profile: ['profile', 'blocks'] }[state.tab]);
-      staleLike.apply(null, { home: [], search: [], connections: [], introductions: ['offnet', 'outcomes'], profile: ['trust'] }[state.tab]);
+      stale.apply(null, { home: ['conns'], connections: ['conns'], introductions: ['intros', 'conns'], profile: ['profile', 'blocks'] }[state.tab]);
+      staleLike.apply(null, { home: [], connections: [], introductions: ['offnet', 'outcomes'], profile: ['trust'] }[state.tab]);
       render(); enter(way * 0.5); // the new tab comes in from the side it sits on
+      if (find) focusFind();
     },
     retry: function (el) { var k = el.getAttribute('data-k'); stale(k); if (k === 'profile') { state.policy = null; stale('policy'); } render(); },
     refresh: retryOld,
@@ -1344,8 +1333,7 @@
       var k = el.getAttribute('data-k'), input = document.getElementById('pp'); if (!input || state.country === k) return;
       state.country = k; var p = readPhone(input.value, k); state.country = p.country; input.value = layout(p.digits, p.country); state.draft.pp = input.value; haptic('tick'); paintPhone(p);
     },
-    introStart: function () { state.introNew = true; state.search = state.compose = state.found = state.results = null; render(); window.scrollTo(0, 0); },
-    introCancel: function () { state.introNew = false; state.search = state.compose = state.found = state.results = null; render(); },
+    introStart: function () { focusFind(); },
     aboutSkip: function () { setSetup({ about: true, net: true }); state.setupView = null; state.tab = 'home'; state.sub = null; render(); },
     aboutOff: function () { try { localStorage.setItem('olora.aboutOff.' + state.owner, '1'); } catch (e) { /* hidden for this visit */ } render(); },
     stepBack: function (el) { state.setupView = el.getAttribute('data-k'); if (state.setupView === 'visibility') setSetup({ net: false, about: false }); if (state.setupView === 'about') setSetup({ net: false, about: false }); render(); },
@@ -1408,7 +1396,7 @@
     },
     inboxFilter: function (el) { state.inboxFilter = el.getAttribute('data-k'); render(); },
     filter: function (el) { state.connFilter = el.getAttribute('data-k'); render(); },
-    ask: function (el) { state.sub = null; state.tab = state.introNew ? 'introductions' : 'search'; state.compose = { connectorId: el.getAttribute('data-c'), name: el.getAttribute('data-name'), username: state.search.username, target: state.search.result.target.displayName }; render(); var m = document.getElementById('ms'); if (m) { m.focus(); } },
+    ask: function (el) { state.sub = null; state.tab = 'introductions'; state.compose = { connectorId: el.getAttribute('data-c'), name: el.getAttribute('data-name'), username: state.search.username, target: state.search.result.target.displayName }; render(); var m = document.getElementById('ms'); if (m) { m.focus(); } },
     cancelCompose: function () { state.compose = null; render(); },
     intro: function (el) { var id = el.getAttribute('data-id'); act(function () { return call('POST', '/v1/introductions/' + encodeURIComponent(id) + '/transitions', { action: el.getAttribute('data-act') }, { idem: uuid() }).then(function (j) { if (state.intro && state.intro.id === id) state.intro = j.introduction; }, function (e) { stale('intros', 'inbox'); if (e && /^(NOT_ELIGIBLE|INVALID_STATE|EXPIRED|NOT_FOUND)$/.test(e.code)) { toast({ NOT_ELIGIBLE: 'This introduction isn’t possible any more.', EXPIRED: 'This request has closed.' }[e.code] || 'This request has already been settled.'); return Promise.reject({ said: true }); } throw e; }); }, INTRO_DONE[el.getAttribute('data-act')] || 'Saved', ['intros'], 'intro:' + id); },
     confirm: function (el) { act(function () { return call('POST', '/v1/connections/' + encodeURIComponent(el.getAttribute('data-id')) + '/confirm'); }, 'Connected', ['conns'], 'connection:' + el.getAttribute('data-id')); },
@@ -1427,6 +1415,7 @@
     unblock: function (el) { act(function () { return call('DELETE', '/v1/blocks/' + encodeURIComponent(el.getAttribute('data-id'))); }, 'Unblocked', ['blocks'], 'unblock:' + el.getAttribute('data-id')); },
     routeSearch: function () { if (state.found) doRouteSearch(state.found.username); },
   };
+  function focusFind() { window.scrollTo(0, 0); var i = document.getElementById('un'); if (i) i.focus({ preventScroll: true }); }
   function doRouteSearch(username) {
     state.search = { username: username, result: null }; state.compose = null;
     run(function () {
@@ -1565,7 +1554,7 @@
       }); }, 'profile');
     },
     composeForm: function () {
-      var c = state.compose; run(function () { return call('POST', '/v1/introductions', { connectorId: c.connectorId, targetUsername: c.username, message: val('ms'), purpose: val('pu') || undefined }, { idem: uuid() }).then(function () { state.compose = null; state.search = null; clearDraft('ms'); toast('Request sent', true); state.introNew = false; stale('intros'); }); }, 'compose');
+      var c = state.compose; run(function () { return call('POST', '/v1/introductions', { connectorId: c.connectorId, targetUsername: c.username, message: val('ms'), purpose: val('pu') || undefined }, { idem: uuid() }).then(function () { clearFind(); clearDraft('ms'); state.inboxFilter = 'waiting'; toast('Request sent', true); stale('intros'); }); }, 'compose');
     },
     secEmailForm: function () {
       var code = val('sc').trim(); if (!/^[0-9]{6}$/.test(code)) { toast('Enter the 6-digit code.'); return; }
@@ -1717,6 +1706,7 @@
     google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); },
       /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },
     subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, KEY: KEY,
+    siteUrl: function () { return cfg.publicUrl ? cfg.publicUrl.replace(/#.*$/, '') : cap() ? 'https://heyolora.com/' : location.origin + '/'; }, // links made in the Android app must lead to the website, not to the app's own inner address
     views: views, hubs: hubs, accessHint: accessHint, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
    
     openPlace: openPlace, notifyLater: function () { devMarkAsked(); render(); }, notifyAsk: function () { var P = devPlug(); if (!P) return Promise.resolve(); devMarkAsked(); return P.check().then(function (r) { return r.notifications === 'granted' ? r : P.request(); }).then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); } }).catch(function () { /* refused or unavailable: fine */ }); },

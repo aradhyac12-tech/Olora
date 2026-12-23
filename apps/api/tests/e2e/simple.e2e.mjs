@@ -33,7 +33,7 @@ await card('Osh Doctors').locator('button:has-text("Withdraw request")').click()
 await P.fill('#cq', 'nothing like this'); await P.press('#cq', 'Enter'); await t.see(zara, 'No community matches');
 
 // links in emails and notices
-for (const [k, sel] of [['connections', '.connnav'], ['introductions', 'nav.tabs button.tab.on:has-text("Introduction")'], ['communities', '#commSearchForm'], ['nonsense', '.home-moment']]) { await P.goto(t.base + '/?open=' + k); await P.waitForSelector(sel); assert.ok(!P.url().includes('open='), 'the address is cleaned'); }
+for (const [k, sel] of [['connections', 'nav.tabs button.tab.on:has-text("Connections")'], ['introductions', 'nav.tabs button.tab.on:has-text("Introduction")'], ['communities', '#commSearchForm'], ['nonsense', '.home-moment']]) { await P.goto(t.base + '/?open=' + k); await P.waitForSelector(sel); assert.ok(!P.url().includes('open='), 'the address is cleaned'); }
 const key = sql(`insert into notification_prefs (user_id) select id from users where username='zara.simple' on conflict (user_id) do update set updated_at = now() returning email_key`);
 await P.goto(t.base + '/?unsubscribe=' + key); await t.see(zara, 'Stop these emails?'); assert.equal(sql(`select email_updates from notification_prefs where email_key='${key}'`), 't', 'opening the link alone changes nothing: mail scanners open links'); await t.yes(zara); await t.see(zara, 'You will not get these emails any more');
 assert.equal(sql(`select email_updates from notification_prefs where email_key='${key}'`), 'f');

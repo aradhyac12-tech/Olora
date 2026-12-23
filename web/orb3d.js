@@ -24,7 +24,7 @@
       : waiting ? (waiting === 1 ? '1 person is' : waiting + ' people are') + ' waiting for your answer.' : 'People who confirm you will appear here.';
     return '<section class="orb-hero orb3d-wrap" aria-label="Your connection orb"><h2 class="orb3d-title">Your connections</h2><p class="orb3d-sub" aria-live="polite">' + O.esc(line) + '</p>' +
       '<canvas class="orb3d" role="img" aria-label="' + O.esc((ps.length ? line.split('.')[0] + ' you are connected to,' : 'Your connections,') + ' on a sphere around you') + '"></canvas>' + (extra || '') +
-      '<div class="orb3d-acts">' + (ps.length || waiting ? '' : '<button type="button" class="orb3d-pill" data-do="tab" data-k="search">Find people</button>') + '<button type="button" class="orb3d-pill" data-do="tapOpen">Meet someone in person</button></div></section>';
+      (ps.length || waiting ? '' : '<div class="orb3d-acts"><button type="button" class="orb3d-pill" data-do="tab" data-k="search">Find people</button></div>') + '</section>';
   };
   O.afterRender.push(function (root) {
     var cv = (root || document).querySelector('canvas.orb3d'); if (!cv || cv._on || !last) return; cv._on = true;

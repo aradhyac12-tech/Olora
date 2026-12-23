@@ -66,59 +66,6 @@
       '<div class="actions"><button type="button" class="sec" data-do="discoverMore"' + (dd.busy || dd.done ? ' disabled' : '') + '>' + (dd.done ? 'That is everyone for now' : dd.busy ? 'Loading…' : 'Show more people') + '</button></div></section>';
   };
 
-  var TYPE_LABEL = { acquaintance: 'Acquaintances', colleague: 'Colleagues', classmate: 'Classmates', family: 'Family', community_member: 'Community members' };
-  /** Connections: counts from the person's own confirmed relationships. Nothing here is a score; it is collapsed until opened. */
-  O.networkInsights = function () {
-    var n = O.res('netIns', '/v1/insights/network', 'network'); if (!n) return '';
-    var max = Math.max.apply(null, [1].concat(n.byMonth.map(function (m) { return m.count; })));
-    return '<details class="card fold" id="netInsights"><summary>Network insights</summary>' +
-      '<ul class="stats"><li><strong>' + n.total + '</strong> <span class="meta">confirmed</span></li><li><strong>' + n.last30 + '</strong> <span class="meta">last 30 days</span></li><li><strong>' + n.last90 + '</strong> <span class="meta">last 90 days</span></li><li><strong>' + n.introReady + '</strong> <span class="meta">can introduce</span></li></ul>' +
-      (n.byMonth.length ? '<h3 class="sect">New connections by month</h3><ul class="bars">' + n.byMonth.map(function (m) { return '<li><span class="meta">' + esc(m.month) + '</span><meter min="0" max="' + max + '" value="' + m.count + '" aria-label="' + esc(m.month) + ': ' + m.count + '"></meter><span>' + m.count + '</span></li>'; }).join('') + '</ul>' : '') +
-      (n.byType.length ? '<h3 class="sect">How you know them</h3><ul class="plain">' + n.byType.map(function (t) { return '<li>' + esc(TYPE_LABEL[t.type] || t.type) + ' · ' + t.count + '</li>'; }).join('') + '</ul>' : '') +
-      (n.communities.length ? '<h3 class="sect">Shared communities</h3><ul class="plain">' + n.communities.map(function (c) { return '<li>' + esc(c.name) + ' · ' + c.connections + '</li>'; }).join('') + '</ul><p class="meta">Counts only people who chose to show their membership.</p>' : '') + '</details>';
-  };
-  /** Explore: people one and two steps beyond the member's own connections. Opened on request; a list, so it works with any screen reader. */
-  var ex = { open: false, list: null, via: null, trail: [], err: '', total: 0, more: false, cursor: null, req: 0, retry: null };
-  /** One page of the current list. `append` continues after ex.cursor (the server's position marker); otherwise the list starts again. A late answer to an older request is ignored. */
-  function exLoad(via, append) {
-    var mine = ++ex.req, cursor = append ? ex.cursor : null;
-    ex.err = ''; ex.retry = function () { return exLoad(via, append); };
-    return O.run(function () {
-      return call('GET', '/v1/network/explore?limit=20' + (via ? '&via=' + encodeURIComponent(via) : '') + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')).then(function (j) {
-        if (mine !== ex.req) return;
-        var r = j.explore, have = {}, base = append && ex.list ? ex.list : [];
-        base.forEach(function (p) { have[p.username] = true; });
-        ex.via = r.via; ex.total = r.total; ex.more = Boolean(r.hasMore && r.nextCursor); ex.cursor = r.nextCursor || null;
-        ex.list = base.concat(r.people.filter(function (p) { return !have[p.username]; })); // a person is never listed twice
-      }, function (e) {
-        if (mine !== ex.req) return;
-        ex.err = e && e.code === 'NOT_FOUND' ? 'This person is no longer in your reach.' : 'Could not load this. Try again.';
-        if (e && e.code === 'NOT_FOUND') { ex.retry = null; ex.more = false; }
-        if (!append) ex.list = ex.list || []; // an earlier page stays on screen when a later one fails
-      });
-    }, 'explore').then(function () { O.render(); });
-  }
-  function exSnap() { return { via: ex.via, list: ex.list, total: ex.total, more: ex.more, cursor: ex.cursor }; }
-  O.DO.exploreOpen = function () { ex.open = true; ex.trail = []; ex.list = null; ex.cursor = null; exLoad(null, false); O.render(); };
-  O.DO.exploreClose = function () { ex.open = false; ex.req++; O.render(); };
-  O.DO.exploreInto = function (el) { var u = el.getAttribute('data-id'); ex.trail.push(exSnap()); ex.list = null; ex.cursor = null; ex.more = false; exLoad(u, false); O.render(); };
-  O.DO.exploreBack = function () { var prev = ex.trail.pop(); if (!prev) return; ex.req++; ex.err = ''; ex.retry = null; ex.via = prev.via; ex.list = prev.list; ex.total = prev.total; ex.more = prev.more; ex.cursor = prev.cursor; O.render(); }; // the earlier list comes back as it was, with its pages
-  O.DO.exploreMore = function () { if (ex.more && !(busy && busy('explore'))) exLoad(ex.via ? ex.via.username : null, true); };
-  O.DO.exploreRetry = function () { if (ex.retry) ex.retry(); };
-  O.exploreNetwork = function () {
-    if (!ex.open) return '<section class="card"><h2>Explore your network</h2><p class="sub">See who your connections know. You can only reach people through someone who accepts introductions.</p><button type="button" class="sec" data-do="exploreOpen">Explore</button></section>';
-    var isBusy = busy('explore');
-    var head = ex.via ? 'Connections of ' + esc(ex.via.displayName) : 'People your connections know';
-    var rows = (ex.list || []).map(function (p) {
-      var tag = (p.degree === 2 ? '2nd degree' : '3rd degree') + (p.through.length ? ' · through ' + p.through.join(', ') : '') + (p.mutuals > 1 ? ' · ' + p.mutuals + ' shared connections' : '');
-      return O.personCard({ person: p, line: p.headline || '', tags: [tag], action: '<button type="button" class="sec pc-go" data-do="openProfile" data-id="' + esc(p.username) + '">View profile</button>' + (p.degree === 2 ? ' <button type="button" class="link" data-do="exploreInto" data-id="' + esc(p.username) + '">Who they know</button>' : '') });
-    }).join('');
-    var body = ex.list === null ? '<p class="meta" role="status">Loading…</p>' : rows + (ex.list.length || ex.err ? '' : '<p class="empty">Nobody more to show here.</p>') +
-      (ex.err ? '<p class="empty" role="alert">' + esc(ex.err) + (ex.retry ? ' <button type="button" class="link" data-do="exploreRetry">Try again</button>' : '') + '</p>' : '');
-    return '<section class="card" aria-labelledby="exTitle"><h2 id="exTitle" tabindex="-1">' + head + '</h2>' + body +
-      (ex.more && !ex.err ? '<button type="button" class="sec" data-do="exploreMore"' + (isBusy ? ' disabled' : '') + '>' + (isBusy ? 'Loading…' : 'Show more') + '</button>' : '') +
-      '<p class="acts">' + (ex.via ? '<button type="button" class="link" data-do="exploreBack">Back</button> ' : '') + '<button type="button" class="link" data-do="exploreClose">Close</button></p></section>';
-  };
   /** Home: what actually happened in the last seven days, in a few lines, only when something did. Anything waiting for an answer is shown above, not here. */
   O.recentActivity = function () {
     var w = O.res('week', '/v1/insights/week', 'week'); if (!w) return '';

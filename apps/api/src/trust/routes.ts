@@ -279,6 +279,11 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
     return respond(await run(r, b.data.token), 'invite');
   } });
   publicInvite('/v1/invites/preview', (r, t) => d.invites.preview(t, r.userId && isUuid(r.userId) ? r.userId : null));
+  // Asked by the website while it draws the inviter's page, so many visitors share one address: the ceiling is high and an unknown reference costs one indexed read.
+  routes.push({ method: 'GET', path: '/v1/invites/card/:ref', public: true, async handle(r) {
+    const limited = await g.hit(`invcard:${r.ip}`, 600, 10 * MIN); if (limited) return limited;
+    return respond(await d.invites.card(r.params.ref ?? ''), 'card');
+  } });
   publicInvite('/v1/invites/decline', (_r, t) => d.invites.declineAnonymous(t));
 
   // ---------------------------------------------------------------- off-network introductions

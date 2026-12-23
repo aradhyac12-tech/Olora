@@ -7,7 +7,7 @@ import { audit } from './audit.mjs';
 await t.start();
 const ana = await t.person('tapana'); await t.register(ana, 'Ana Tap', 'ana.tap');
 const bek = await t.person('tapbek'); await t.register(bek, 'Bek Tap', 'bek.tap');
-const open = async (p) => { await t.tab(p, 'Home'); await p.page.click('button[data-do=tapOpen]'); await p.page.waitForSelector('button[data-do=tapStart]'); };
+const open = async (p) => { await t.tab(p, 'Profile'); await p.page.click('button.rowlink:has-text("Settings")'); await p.page.click('button[data-do=tapOpen]'); await p.page.waitForSelector('button[data-do=tapStart]'); };
 const code = (p) => p.page.evaluate(() => window.Olora.tap.state.token);
 
 // ---- Home has an entry; there is no fifth tab
@@ -57,6 +57,7 @@ assert.equal(await bek.page.evaluate(() => window.Olora.tap.state.phase), 'idle'
 // ---- a phone without NFC says so honestly and the code still works
 await open(ana); await ana.page.click('button[data-do=tapStart]'); await ana.page.waitForSelector('svg.tap-qr'); await t.see(ana, 'Anyone can use the code');
 await t.noSideScroll(ana, 'tap'); await ana.page.click('button[data-do=tapClose]');
-// ---- the Orb screen links to Tap
-await t.tab(ana, 'Connections'); await ana.page.waitForSelector('button[data-do=tapOpen]'); await ana.page.click('button[data-do=tapOpen]'); await ana.page.waitForSelector('button[data-do=tapStart]');
+// ---- it lives in Settings only, and Back returns there
+for (const x of ['Home', 'Connections']) { await t.tab(ana, x); await ana.page.waitForTimeout(500); assert.equal(await ana.page.locator('button[data-do=tapOpen]').count(), 0, x); }
+await open(ana); await ana.page.click('button.back'); await t.see(ana, 'Appearance');
 await t.stop(); t.done('E2E tap');
