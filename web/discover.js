@@ -13,35 +13,32 @@
    *  c = { person: {displayName, username, avatarUrl}, line, why: [{text, selfDeclared, kind}], tags: [text], action: html, more: html } */
   O.personCard = function (c) {
     var p = c.person, why = (c.why || []).filter(Boolean), first = why[0], second = why[1] && why[1].kind !== (first && first.kind) ? why[1] : null;
-    function reason(r) { return '<p class="pc-why why">' + esc(r.text) + (r.selfDeclared ? ' <span class="pill mute">self-declared</span>' : (r.kind === 'discoverable' ? '' : ' <span class="pill ok">from your network</span>')) + '</p>'; }
+    function reason(r) { return '<p class="pc-why why">' + esc(r.text) + (r.selfDeclared ? ' <span class="sr">(self-declared)</span>' : '') + '</p>'; }
+    if (first && first.kind === 'discoverable') first = null;
     return '<article class="route result pcard" aria-label="' + esc(p.displayName) + '"><div class="pc-main">' + O.avatar(p) +
       '<div class="pc-body"><h3 class="pc-name">' + esc(p.displayName) + '</h3>' + (p.username ? '<p class="pc-handle">@' + esc(p.username) + '</p>' : '') + (c.line ? '<p class="pc-line">' + esc(c.line) + '</p>' : '') + (c.extra || []).map(function (x) { return '<p class="pc-line">' + esc(x) + '</p>'; }).join('') + '</div></div>' +
       (first ? reason(first) : '') + (second ? reason(second) : '') +
       ((c.tags || []).length ? '<p class="pc-tags">' + c.tags.map(function (t) { return '<span class="pill mute">' + esc(t) + '</span>'; }).join(' ') + '</p>' : '') +
       '<div class="pc-acts">' + c.action + (c.more || '') + '</div></article>';
   };
-  function suggestion(p) {
-    p.suggestion = true;
-    return O.personCard({ person: p, line: p.headline || '', why: p.reasons, action: '<button type="button" class="sec pc-go" data-do="openProfile" data-id="' + esc(p.username) + '" aria-label="View profile of ' + esc(p.displayName) + '">View profile</button>', more: fbMenu(p) });
-  }
   /** Portrait card (Home): large photo, name over it, one honest reason, handle and one primary action. Never connects by itself. */
   function portrait(p) {
     p.suggestion = true;
     var r = (p.reasons || [])[0], tone = Math.abs(String(p.username).split('').reduce(function (a, c) { return a * 31 + c.charCodeAt(0); }, 7)) % 8;
     var pic = p.avatarUrl ? '<img class="ph-img" src="' + esc(p.avatarUrl) + '" alt="" loading="lazy" decoding="async">' : '<span class="ph-init ph-h' + tone + '" aria-hidden="true">' + esc(String(p.displayName).trim().charAt(0).toUpperCase()) + '</span>';
     return '<article class="phcard" aria-label="' + esc(p.displayName) + '"><div class="ph-photo">' + pic + '<h3 class="ph-name">' + esc(p.displayName) + '</h3>' +
-      (r ? '<p class="ph-why">' + esc(r.text) + '</p>' : '') + '</div>' +
+      (r && r.kind !== 'discoverable' ? '<p class="ph-why">' + esc(r.text) + '</p>' : '') + '</div>' +
       '<div class="ph-foot"><span class="ph-handle">@' + esc(p.username) + '</span><button type="button" class="ph-go" data-do="openProfile" data-id="' + esc(p.username) + '" aria-label="View profile of ' + esc(p.displayName) + '">View profile</button></div>' +
       (p.headline ? '<p class="ph-line">' + esc(p.headline) + '</p>' : '') + fbMenu(p) + '</article>';
   }
   function row(p) { return O.personCard({ person: p, line: p.headline || '', why: p.reasons, action: '<button type="button" class="sec pc-go" data-do="openProfile" data-id="' + esc(p.username) + '">View profile</button>' }); }
   function load() {
-    if (dd.worth !== undefined && Date.now() - dd.at < 20000) return; var first = dd.worth === undefined; if (first) { var kept = O.warmGet('people'); if (Array.isArray(kept) && kept.length) { dd.worth = kept; first = false; } else dd.worth = 'loading'; } dd.at = Date.now(); // refreshed when it is older than 20 seconds, so new connections show up
+    if (dd.worth !== undefined && Date.now() - dd.at < 300000) return; var first = dd.worth === undefined; if (first) { var kept = O.warmGet('people'); if (Array.isArray(kept) && kept.length) { dd.worth = kept; first = false; } else dd.worth = 'loading'; } dd.at = Date.now(); // refreshed every five minutes and after a change; more often would reshuffle the list while someone is looking at it
     call('POST', '/v1/discover/people', {}).then(function (j) { var all = (j.result.people || []).concat(j.result.discoverable || []); var same = JSON.stringify(dd.worth) === JSON.stringify(all); dd.worth = all; dd.at = Date.now(); if (all.length) O.warmSet('people', all.slice(0, 24)); if (!same) O.render(); }, function () { dd.at = 0; if (first) { dd.worth = 'err'; O.render(); } }); // a failed refresh keeps what was shown; a failed first load says so instead of claiming there are none
   }
   function needCard() {
     var f = dd.found;
-    return '<form class="card" id="needForm"><h2>Find by what you need</h2><p class="sub">Describe who you want to meet. Matched only against details people chose to publish, which they wrote themselves.</p>' +
+    return '<form class="card" id="needForm"><p class="sub">Olora looks at what people wrote about themselves and chose to show.</p>' +
       '<label for="nd">I am looking for help with</label><select id="nd">' + NEEDS.map(function (n) { return '<option value="' + n[0] + '">' + esc(n[1]) + '</option>'; }).join('') + '</select>' +
       '<label for="nq">Who would you like to meet?</label><textarea id="nq" rows="2" maxlength="200" placeholder="For example: someone experienced in biotechnology startups"></textarea>' +
       '<button type="submit"' + (busy('need') ? ' disabled' : '') + '>' + O.spin(busy('need'), 'Show people') + '</button>' +
@@ -49,17 +46,6 @@
       (f ? (f.people.length ? '<div class="pgrid" aria-live="polite">' + f.people.map(row).join('') + '</div><p class="meta">Matched on: ' + esc(f.terms.join(', ')) + '</p>' : '<p class="empty" role="status">Nobody who chose to publish matching details was found. Try other words, or invite someone who may know the right person.</p>') : '') + '</form>';
   }
   /** Home: the same real suggestions, as a short preview (`limit` people, three on Home) with one clear way to find more. */
-  // Find People: the same authoritative service as Home. Personalized first, then discoverable members, with a stateless "show more".
-  O.discoverSection = function () {
-    load(); var w = dd.worth;
-    if (w === 'err') return '<section class="card"><h2>Discover on OLOra</h2><p class="empty" role="alert">Could not load members.</p><div class="actions"><button type="button" class="sec" data-do="worthRetry">Try again</button></div></section>';
-    if (w === 'loading' || w === undefined) return '<section class="card"><h2>Discover on OLOra</h2><div class="skeleton" role="status"><span class="sr">Loading…</span><span class="sk w80"></span><span class="sk w55"></span></div></section>';
-    var per = (w || []).filter(function (p) { return p.tier !== 'discoverable'; }), dis = (w || []).filter(function (p) { return p.tier === 'discoverable'; });
-    if (!per.length && !dis.length) return '<section class="card"><h2>Discover on OLOra</h2><p class="empty">No other members are discoverable right now.</p></section>';
-    return (per.length ? '<section class="card"><h2>Recommended for you</h2><p class="sub">Each one says why it appears.</p><div class="pgrid">' + per.map(suggestion).join('') + '</div></section>' : '') +
-      (dis.length ? '<section class="card"><h2>Discover on OLOra</h2><p class="sub">Members who chose to be discoverable. Nothing here connects you to anyone.</p><div class="pgrid">' + dis.map(suggestion).join('') + '</div>' +
-        '<div class="actions"><button type="button" class="sec" data-do="discoverMore"' + (dd.busy ? ' disabled' : '') + '>' + (dd.done ? 'No more members right now' : 'Show more') + '</button></div></section>' : '');
-  };
   O.DO.discoverMore = function () {
     if (dd.busy || dd.done || !Array.isArray(dd.worth)) return; dd.busy = true; O.render();
     var seen = dd.worth.map(function (p) { return p.username; });
@@ -69,15 +55,15 @@
   };
   O.peoplePreview = function () {
     load();
-    var w = dd.worth, head = '<section class="card home-sec" aria-labelledby="hwTitle"><h2 id="hwTitle">People on OLOra</h2>';
+    var w = dd.worth, head = '<section class="card home-sec" aria-labelledby="hwTitle"><h2 id="hwTitle">People on Olora</h2>';
     if (w === 'err') return head + '<p class="empty" role="alert">Could not load people.</p><div class="actions"><button type="button" class="sec" data-do="worthRetry">Try again</button></div></section>';
     if (w === 'loading' || w === undefined) return head + '<div class="skeleton" role="status"><span class="sr">Loading…</span><span class="sk w80"></span><span class="sk w55"></span><span class="sk w35"></span></div></section>';
-    if (!w || !w.length) return head + '<p class="empty">No other members are discoverable right now.</p><div class="actions"><button type="button" class="sec" data-do="tab" data-k="search">Find more people</button></div></section>';
+    if (!w || !w.length) return head + '<p class="empty">Nobody new to suggest right now. New people appear here as they join, and as your connections grow.</p></section>';
     var per = w.filter(function (p) { return p.tier !== 'discoverable'; }), dis = w.filter(function (p) { return p.tier === 'discoverable'; });
-    var grid = function (id, title, sub, list) { return list.length ? '<h3 class="sect" id="' + id + '">' + title + '</h3><p class="sub">' + sub + '</p><div class="phgrid" role="group" aria-labelledby="' + id + '">' + list.map(portrait).join('') + '</div>' : ''; };
-    return head + grid('hwKnow', 'People you may know', 'Each one says why. Nothing here connects you to anyone.', per) +
-      grid('hwMeet', 'People worth meeting', 'Members who chose to be discoverable on OLOra. Open a profile to connect or ask for an introduction.', dis) +
-      '<div class="actions"><button type="button" class="sec" data-do="discoverMore"' + (dd.busy || dd.done ? ' disabled' : '') + '>' + (dd.done ? 'That is everyone for now' : dd.busy ? 'Loading…' : 'Show more people') + '</button> <button type="button" class="link" data-do="tab" data-k="search">Find more people</button></div></section>';
+    var grid = function (id, title, sub, list) { return list.length ? (title ? '<h3 class="sect" id="' + id + '">' + title + '</h3>' : '') + (sub ? '<p class="sub">' + sub + '</p>' : '') + '<div class="phgrid" role="group" aria-labelledby="' + (title ? id : 'hwTitle') + '">' + list.map(portrait).join('') + '</div>' : ''; };
+    return head + grid('hwKnow', 'Suggested for you', 'Because of someone or something you share.', per) +
+      grid('hwMeet', per.length ? 'Also on Olora' : '', '', dis) +
+      '<div class="actions"><button type="button" class="sec" data-do="discoverMore"' + (dd.busy || dd.done ? ' disabled' : '') + '>' + (dd.done ? 'That is everyone for now' : dd.busy ? 'Loading…' : 'Show more people') + '</button></div></section>';
   };
 
   var TYPE_LABEL = { acquaintance: 'Acquaintances', colleague: 'Colleagues', classmate: 'Classmates', family: 'Family', community_member: 'Community members' };
@@ -149,20 +135,18 @@
   // The standalone Relationship Journal screen (O.views.journal) and its Home card are retired: the Connections timeline and the Introduction inbox already hold the same history.
   // GET /v1/journal and the server code stay in place.
   /** "More ways to connect": one secondary destination for everything that is not a plain search. Nothing here asks for location or contacts until a button inside it is pressed. */
-  var MORE = [['Needs-based search', 'Describe who you want to meet. Matches only what people chose to publish.', 'moreNeeds'], ['Communities', 'Join a community or see the ones you are in.', 'communities'], ['Nearby and contacts', 'Opt in to be found nearby, or check your contacts. Nothing is read until you choose.', 'finding'], ['Invitations', 'Invite someone you know with a private link.', 'invites']];
+  var MORE = [['Communities', 'Groups you belong to.', 'communities'], ['Nearby and contacts', 'Nothing is read until you choose.', 'finding'], ['By what you need', 'For example: someone who knows startups.', 'moreNeeds'], ['Invitations', 'Invite someone you know with a private link.', 'invites']];
   O.views.more = function () {
-    return O.subHeader('', 'More ways to connect', 'Search by name is usually quickest. These are for when you do not have a name.') +
+    return O.subHeader('', 'Other ways to find people', 'For when you do not have a name.') +
       '<div class="card list">' + MORE.map(function (m) { return '<button type="button" class="rowlink stack" data-do="go" data-to="' + m[2] + '"><span><strong>' + esc(m[0]) + '</strong><small>' + esc(m[1]) + '</small></span></button>'; }).join('') + '</div>';
   };
-  O.views.moreNeeds = function () { return O.subHeader('', 'Needs-based search', 'Describe who you want to meet.') + needCard(); };
+  O.views.moreNeeds = function () { return O.subHeader('', 'By what you need') + needCard(); };
   // Private feedback: the other person is never told. Every choice is reversible (Reset) and expires on its own. One quiet menu per card.
-  var FB = [['relevant', 'This is relevant'], ['not_relevant', 'Not relevant'], ['know_them', 'I already know them'], ['not_interested', 'Not interested'], ['hide', 'Hide this']];
+  var FB = [['not_interested', 'Not interested'], ['know_them', 'I already know them']];
   function fbMenu(p) {
-    var k = p.reasons && p.reasons[0] && p.reasons[0].kind;
-    return '<details class="pc-fb"><summary aria-label="More options for ' + esc(p.displayName) + '"><span aria-hidden="true">⋯</span></summary><div class="pc-menu" role="group" aria-label="Options for this person"><button type="button" class="link" data-do="openProfile" data-id="' + esc(p.username) + '">See mutual connections</button><button type="button" class="link" data-do="openProfile" data-id="' + esc(p.username) + '">Ask for an introduction</button><button type="button" class="link" data-do="blockPerson" data-id="' + esc(p.username) + '" data-name="' + esc(p.displayName) + '">Block</button><p class="meta">Private feedback. They are never told.</p><div role="group" aria-label="Private feedback about this suggestion">' +
+    return '<details class="pc-fb"><summary aria-label="More options for ' + esc(p.displayName) + '"><span aria-hidden="true">⋯</span></summary><div class="pc-menu" role="group" aria-label="Options for this person">' +
       FB.map(function (f) { return '<button type="button" class="link" data-do="feedback" data-k="' + f[0] + '" data-id="' + esc(p.username) + '">' + f[1] + '</button>'; }).join('') +
-      (k ? '<button type="button" class="link" data-do="feedback" data-k="fewer" data-r="' + esc(k) + '" data-id="' + esc(p.username) + '">Show fewer like this</button>' : '') +
-      '<button type="button" class="link" data-do="feedbackReset">Reset my suggestions</button></div></div></details>';
+      '<button type="button" class="link" data-do="blockPerson" data-id="' + esc(p.username) + '" data-name="' + esc(p.displayName) + '">Block</button><p class="meta">They are never told.</p></div></details>';
   }
   O.DO.blockPerson = function (el) {
     var u = el.getAttribute('data-id'), n = el.getAttribute('data-name');
@@ -177,7 +161,7 @@
     if (k === 'fewer') body.reasonKind = r;
     if (k !== 'relevant' && k !== 'fewer' && Array.isArray(dd.worth)) dd.worth = dd.worth.filter(function (p) { return p.username !== u; }); O.warmSet('people', dd.worth);
     O.render();
-    call('POST', '/v1/discover/feedback', body).then(function () { O.toast('Noted. It stays private.', true); }, function () { dd.at = 0; });
+    call('POST', '/v1/discover/feedback', body).then(function () { O.toast('You will not see them here for a while', true); }, function () { dd.at = 0; });
   };
   O.DO.feedbackReset = function () { call('DELETE', '/v1/discover/feedback').then(function () { dd.worth = undefined; O.warmSet('people', []); O.render(); }, function () { dd.at = 0; }); };
   O.DO.dismissPerson = function (el) {

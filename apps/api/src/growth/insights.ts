@@ -71,6 +71,11 @@ export const rate = (num: number, den: number): number | null => (den >= SMALL &
 
 export interface Dashboard {
   generatedAt: string; windowDays: number;
+  /** The number this product exists for: new connections both people confirmed, plus introductions everyone agreed to, in the last 7 days. */
+  weeklyMeaningfulConnections: Aggregate; previousWeek: Aggregate;
+  /** People who joined in the window, and how far they have come. Read from real rows; nothing is tracked per person. */
+  funnel: Record<'joined' | 'asked' | 'connected' | 'introduced', Aggregate>;
+  discovery: Record<'suggestionsShown' | 'nothingToSuggest' | 'profilesOpened' | 'connectionRequests', Aggregate>;
   successfulIntroductions: Aggregate; wrongPersonReports: Aggregate;
   counts: Record<'registered' | 'active' | 'completedProfiles' | 'verifiedContacts' | 'activeCommunities' | 'mutualConnections' | 'successfulDiscoveries' | 'introductionRequests' | 'acceptedIntroductions' | 'invitationsCreated' | 'membersFromInvitations' | 'communityJoins' | 'impersonationReports', Aggregate>;
   rates: { connectorResponsePercent: number | null; recipientAcceptancePercent: number | null; medianHoursToComplete: Aggregate | null; inviteConversionPercent: number | null; acceptancePercent: number | null; profileCompletionPercent: number | null };
@@ -105,9 +110,26 @@ export class AnalyticsService extends BaseService {
         (SELECT count(*) FROM introduction_requests WHERE connector_accepted_at IS NOT NULL OR status = 'declined') AS connector_answered,
         (SELECT count(*) FROM introduction_requests WHERE connector_accepted_at IS NOT NULL AND status IN ('accepted','declined')) AS recipient_answered,
         (SELECT coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM decided_at - created_at) / 3600), 0) FROM introduction_requests WHERE status = 'accepted') AS median_hours,
-        (SELECT count(*) FROM reports WHERE kind = 'impersonation') AS impersonation`, [days]);
+        (SELECT count(*) FROM relationships WHERE direction = 'mutual' AND verification_status = 'confirmed' AND confirmed_at > now() - interval '7 days')
+          + (SELECT count(*) FROM introduction_requests WHERE status = 'accepted' AND decided_at > now() - interval '7 days') AS wmc,
+        (SELECT count(*) FROM relationships WHERE direction = 'mutual' AND verification_status = 'confirmed' AND confirmed_at > now() - interval '14 days' AND confirmed_at <= now() - interval '7 days')
+          + (SELECT count(*) FROM introduction_requests WHERE status = 'accepted' AND decided_at > now() - interval '14 days' AND decided_at <= now() - interval '7 days') AS wmc_before,
+        f.joined AS f_joined, f.asked AS f_asked, f.connected AS f_connected, f.introduced AS f_introduced,
+        (SELECT coalesce(sum(n), 0) FROM metric_daily WHERE metric = 'discovery_shown' AND day > current_date - $1::int) AS d_shown,
+        (SELECT coalesce(sum(n), 0) FROM metric_daily WHERE metric = 'discovery_empty' AND day > current_date - $1::int) AS d_empty,
+        (SELECT coalesce(sum(n), 0) FROM metric_daily WHERE metric = 'profile_viewed' AND day > current_date - $1::int) AS d_viewed,
+        (SELECT count(*) FROM relationships WHERE direction = 'mutual' AND initiated_by IS NOT NULL AND created_at > now() - make_interval(days => $1::int)) AS d_requests,
+        (SELECT count(*) FROM reports WHERE kind = 'impersonation') AS impersonation
+        FROM (SELECT count(*) AS joined, count(*) FILTER (WHERE asked OR connected OR introduced) AS asked, count(*) FILTER (WHERE connected) AS connected, count(*) FILTER (WHERE introduced) AS introduced
+                FROM (SELECT EXISTS (SELECT 1 FROM relationships r WHERE r.initiated_by = u.id) OR EXISTS (SELECT 1 FROM introduction_requests q WHERE q.requester_id = u.id) AS asked,
+                             EXISTS (SELECT 1 FROM wcim_trusted_relationships t WHERE t.source_user_id = u.id OR t.target_user_id = u.id) AS connected,
+                             EXISTS (SELECT 1 FROM introduction_requests q WHERE q.status = 'accepted' AND (q.requester_id = u.id OR q.target_id = u.id)) AS introduced
+                        FROM users u WHERE u.account_status = 'active' AND u.created_at > now() - make_interval(days => $1::int)) p) f`, [days]);
       const v = (k: string) => Number(rows[0]![k]);
-      return ok({ generatedAt: new Date().toISOString(), windowDays: days, successfulIntroductions: suppress(v('intro_completed')), wrongPersonReports: suppress(v('wrong_person')),
+      return ok({ generatedAt: new Date().toISOString(), windowDays: days, weeklyMeaningfulConnections: suppress(v('wmc')), previousWeek: suppress(v('wmc_before')),
+        funnel: { joined: suppress(v('f_joined')), asked: suppress(v('f_asked')), connected: suppress(v('f_connected')), introduced: suppress(v('f_introduced')) },
+        discovery: { suggestionsShown: suppress(v('d_shown')), nothingToSuggest: suppress(v('d_empty')), profilesOpened: suppress(v('d_viewed')), connectionRequests: suppress(v('d_requests')) },
+        successfulIntroductions: suppress(v('intro_completed')), wrongPersonReports: suppress(v('wrong_person')),
         counts: { registered: suppress(v('registered')), active: suppress(v('active')), completedProfiles: suppress(v('completed_profiles')), verifiedContacts: suppress(v('verified_contacts')),
           activeCommunities: suppress(v('active_communities')), mutualConnections: suppress(v('mutual')), successfulDiscoveries: suppress(v('discoveries')), introductionRequests: suppress(v('intro_requests')),
           acceptedIntroductions: suppress(v('intro_accepted')), invitationsCreated: suppress(v('invites')), membersFromInvitations: suppress(v('joined')), communityJoins: suppress(v('community_joins')), impersonationReports: suppress(v('impersonation')) },

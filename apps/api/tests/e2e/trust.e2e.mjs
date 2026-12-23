@@ -11,13 +11,13 @@ await t.start();
 const arjun = await t.person('arjun'), priya = await t.person('priya'), rahul = await t.person('rahul'), admin = await t.person('admin', t.DESKTOP), second = await t.person('second', t.DESKTOP), mallory = await t.person('mallory');
 
 step('registration, onboarding and contact verification');
-await t.register(arjun, 'Arjun Mehta', 'arjun.m'); await t.tab(arjun, 'Discover'); await t.see(arjun, 'Getting started'); await t.shot(arjun, '01-onboarding');
+await t.register(arjun, 'Arjun Mehta', 'arjun.m'); await t.tab(arjun, 'Discover'); await t.see(arjun, 'Other ways to find people'); await t.shot(arjun, '01-onboarding');
 assert.equal((await arjun.page.request.get(`${t.base}/__test/unconfirm?email=${encodeURIComponent(arjun.email)}`)).status(), 204); await arjun.page.reload(); await arjun.page.waitForSelector('.tabs'); // as an older account would be
 await t.tab(arjun, 'Discover'); await arjun.page.fill('#un', 'Rahul Sharma'); await arjun.page.click('#findForm button[type=submit]'); await t.see(arjun, 'Confirm your email first'); // gated, with a way forward
 await t.click(arjun, 'Confirm my email'); await arjun.page.waitForSelector('button:has-text("Email me a code")');
 await t.click(arjun, 'Email me a code'); await arjun.page.waitForSelector('#otpForm');
 await arjun.page.fill('#otp', '000000'); await arjun.page.click('#otpForm button[type=submit]'); await t.see(arjun, 'That code is wrong');
-await arjun.page.fill('#otp', await t.mailCode(arjun, arjun.email)); await arjun.page.click('#otpForm button[type=submit]'); await arjun.page.waitForSelector('.vbadge.ok[aria-label^="Email"]');
+await arjun.page.fill('#otp', await t.mailCode(arjun, arjun.email)); await arjun.page.click('#otpForm button[type=submit]'); await arjun.page.waitForSelector('.v-row.ok[data-v=email]');
 await t.shot(arjun, '02-contact');
 await t.register(priya, 'Priya Nair', 'priya.n'); await t.confirmEmail(priya);
 await t.trust(priya, 'Privacy'); await t.toggle(priya, 'acceptsIntroductions', true);
@@ -67,12 +67,12 @@ const late = await t.person('late'); await late.page.goto(personal); await t.see
 step('staff: identity check');
 await t.register(admin, 'Asha Admin', 'asha.admin'); grant(admin.email, 'admin');
 await t.register(second, 'Sana Second', 'sana.second'); grant(second.email, 'admin');
-await t.trust(priya); await t.click(priya, 'Request an identity check'); await t.see(priya, 'Waiting for a reviewer');
+await t.trust(priya, 'Identity'); await t.click(priya, 'Request an identity check'); await t.see(priya, 'Under review');
 await adm(admin, 'Identity checks'); await t.click(admin, 'Take this check'); await t.click(admin, 'Record result'); await admin.page.waitForSelector('#ir-m');
 for (const k of ['document_viewed_live', 'person_matches_document', 'name_matches_profile', 'dob_matches_document', 'age_at_least_18']) await admin.page.check(`#ir-${k}`);
 await admin.page.fill('#ir-b', '1990-01-01');
 await admin.page.fill('#ir-n', 'Priya Nair'); await t.click(admin, 'Save'); await admin.page.waitForSelector('.pill:has-text("Verified")'); await t.shot(admin, '10-identity-review');
-await priya.page.reload(); await t.trust(priya); await priya.page.waitForSelector('.pill.ok:has-text("Checked")');
+await priya.page.reload(); await t.trust(priya); await priya.page.waitForSelector('.v-row.ok[data-v=identity]');
 await t.tab(priya, 'Profile'); await priya.page.click('button.rowlink:has-text("Privacy")'); await t.toggle(priya, 'showIdentityCheck', true);
 
 step('profile authenticity shows only consented evidence');
@@ -96,27 +96,26 @@ await mallory.page.reload(); await t.trust(mallory, 'Decisions'); await t.see(ma
 await t.trust(arjun, 'Report'); await t.see(arjun, 'Your reports');
 
 step('community proposal, approval, joining');
-await t.tab(priya, 'Connections'); await t.moreWays(priya); await t.click(priya, 'Communities'); await t.click(priya, 'Propose a community'); await priya.page.waitForSelector('#commNewForm');
-await priya.page.fill('#cnN', 'Solar Makers'); await priya.page.fill('#cnD', 'People building small solar systems.'); await priya.page.selectOption('#cnJ', 'open'); await priya.page.click('#commNewForm button[type=submit]'); await t.see(priya, 'Waiting for Olora staff');
+await t.tab(priya, 'Connections'); await t.moreWays(priya); await t.click(priya, 'Communities'); await t.click(priya, 'Start a community'); await priya.page.waitForSelector('#commNewForm');
+await priya.page.fill('#cnN', 'Solar Makers'); await priya.page.fill('#cnD', 'People building small solar systems.'); await priya.page.selectOption('#cnJ', 'open'); await priya.page.click('#commNewForm button[type=submit]'); await t.see(priya, 'Olora is reviewing it');
 await adm(admin, 'Communities'); await admin.page.waitForSelector('form[data-form=commDecisionForm]'); await t.click(admin, 'Save'); await admin.page.waitForSelector('.pill:has-text("Approved")');
-await t.tab(arjun, 'Connections'); await t.moreWays(arjun); await t.click(arjun, 'Communities'); await arjun.page.waitForSelector('form[data-form=joinForm]'); await t.click(arjun, 'Join'); await t.see(arjun, 'You are a member');
+await t.tab(arjun, 'Connections'); await t.moreWays(arjun); await t.click(arjun, 'Communities'); await arjun.page.waitForSelector('form[data-form=joinForm]'); await t.click(arjun, 'Join'); await t.see(arjun, 'You joined Solar Makers');
 assert.equal(await arjun.page.locator('input[data-do=commShow]').isChecked(), false, 'membership private by default'); await t.shot(arjun, '15-community');
-await arjun.page.click('input[data-do=commShow]'); await t.see(arjun, 'Membership shown');
+await arjun.page.click('input[data-do=commShow]'); await t.see(arjun, 'Shown on your profile');
 await t.tab(priya, 'Connections'); await t.moreWays(priya); await t.click(priya, 'Communities'); await priya.page.reload(); await t.tab(priya, 'Connections'); await t.moreWays(priya); await t.click(priya, 'Communities'); await t.click(priya, 'Manage');
 await t.click(priya, 'Make admin'); await t.yes(priya); await priya.page.waitForFunction(() => document.querySelectorAll('.route .pill.mute').length === 2); await t.shot(priya, '15-community-manage'); await t.noSideScroll(priya, 'manage community');
 await t.click(priya, 'Step down as administrator'); await t.yes(priya); await t.see(priya, 'You are now a member');
 
 step('analytics');
-await adm(admin, 'Pilot analytics'); await t.see(admin, 'Successful introductions between the correct people'); await t.shot(admin, '16-analytics');
+await adm(admin, 'Pilot analytics'); await t.see(admin, 'Weekly meaningful connections'); await t.see(admin, 'Successful introductions between the correct people'); await t.shot(admin, '16-analytics');
 
 step('keyboard only: open the Trust Center and move through it');
 await t.tab(arjun, 'Profile'); const open = arjun.page.locator('button.rowlink:has-text("Verification")'); await open.focus(); await arjun.page.keyboard.press('Enter');
 await arjun.page.waitForSelector('h1:text("Verification")'); assert.equal(await arjun.page.evaluate(() => document.activeElement.tagName), 'H1', 'focus moves to the new heading');
 // A redraw after late data must not drop focus.
 await arjun.page.evaluate(() => window.Olora.render()); assert.equal(await arjun.page.evaluate(() => document.activeElement.tagName), 'H1', 'focus survives a redraw');
-await arjun.page.keyboard.press('Tab'); assert.equal((await arjun.page.evaluate(() => document.activeElement.textContent)).trim(), 'Verification');
-await arjun.page.keyboard.press('Tab'); await arjun.page.keyboard.press('Enter'); await arjun.page.waitForSelector('button.chip.on:has-text("Help")');
-assert.equal((await arjun.page.evaluate(() => document.activeElement.textContent)).trim(), 'Help', 'focus stays on the chosen section');
+const row = arjun.page.locator('button.v-head').first(); await row.focus(); await arjun.page.keyboard.press('Enter'); await arjun.page.waitForSelector('button.v-head[aria-expanded=true]');
+assert.equal(await arjun.page.evaluate(() => document.activeElement.classList.contains('v-head')), true, 'focus stays on the opened line');
 const outline = await arjun.page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle); assert.notEqual(outline, 'none', 'visible focus');
 
 step('every screen, phone and desktop: loads, no sideways scroll, controls are labelled');
@@ -134,7 +133,7 @@ for (const [who, size] of [[arjun, t.PHONE], [arjun, { width: 320, height: 640 }
   for (const s of ['Verification', 'Help']) { await t.chip(who, s); await check(s); }
   await t.chip(who, 'Privacy'); await who.page.waitForSelector('input[data-k=discoverable]'); await check('Privacy'); await who.page.click('button.back'); await t.trust(who);
   await t.shot(who, `20-trust-${size.width}`);
-  for (const open of ['Invitations', 'Communities', 'Help and support', 'Settings', 'Account & Security', 'Privacy']) { if (['Invitations', 'Communities'].includes(open)) { await t.tab(who, 'Connections'); await t.moreWays(who); } else await t.tab(who, 'Profile'); if (open === 'Account & Security') await t.click(who, 'Settings'); await t.click(who, open); await check(open); }
+  for (const open of ['Invitations', 'Communities', 'Help and support', 'Settings', 'Account & Security', 'Privacy']) { if (['Invitations', 'Communities'].includes(open)) { await t.tab(who, 'Connections'); await t.moreWays(who); } else await t.tab(who, 'Profile'); await t.click(who, open); await check(open); }
   if (who === admin) { await t.tab(who, 'Profile'); await who.page.click('.admin-entry button'); for (const s of ['Reports', 'Appeals', 'Identity checks', 'Communities', 'Pilot analytics']) { await adm(who, s); await check(s); await who.page.click('button[data-do=staffSection][data-k=home]'); } await t.shot(who, `21-staff-${size.width}`); }
 }
 

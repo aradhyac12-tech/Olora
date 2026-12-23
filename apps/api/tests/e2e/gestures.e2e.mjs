@@ -44,7 +44,7 @@ await page.setViewportSize(t.PHONE);
 
 // ---- the question sheet
 await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300);
-await page.tap('button.rowlink:has-text("Settings")'); await page.tap('button.rowlink:has-text("Account & Security")'); await page.waitForSelector('button[data-do=outAll]');
+await page.tap('button.rowlink:has-text("Account & Security")'); await page.waitForSelector('button[data-do=outAll]');
 const open = async () => { await page.locator('button[data-do=outAll]').tap(); await page.waitForSelector('dialog.sheet[open]'); await page.waitForTimeout(300); return page.locator('dialog.sheet').boundingBox(); };
 let box = await open(); const x = box.x + box.width / 2;
 await t.forget(tess); await drag(x, box.y + 40, [box.y + 80], { hold: 150 }); await page.waitForTimeout(500);

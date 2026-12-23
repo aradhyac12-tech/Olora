@@ -15,7 +15,7 @@ export interface Inbox {
 export const INBOX_DAYS = 90;
 /** Requests that need this person's answer. They cannot be hidden: hiding them would stop the introduction process. */
 export interface QuietHoursValue { start: number; end: number; offset: number }
-export interface NotifPrefs { progressUpdates: boolean; quietHours: QuietHoursValue | null }
+export interface NotifPrefs { progressUpdates: boolean; quietHours: QuietHoursValue | null; /** Optional emails. Security messages are always sent. */ emailUpdates: boolean }
 export const ACTIONABLE = ['introduction_requested', 'introduction_consent_needed'];
 const SHOWN = 20;
 
@@ -63,10 +63,10 @@ export class InboxService {
 
   async prefs(userId: string): Promise<Out<NotifPrefs>> {
     if (!isUuid(userId)) return fail('NOT_FOUND');
-    try { const { rows } = await this.pool.query('SELECT progress_updates, quiet_start, quiet_end, tz_offset FROM notification_prefs WHERE user_id = $1', [userId]); const r = rows[0]; return ok({ progressUpdates: r ? r.progress_updates === true : true, quietHours: r && r.quiet_start !== null ? { start: Number(r.quiet_start), end: Number(r.quiet_end), offset: Number(r.tz_offset) } : null }); }
+    try { const { rows } = await this.pool.query(`SELECT progress_updates, quiet_start, quiet_end, tz_offset, to_jsonb(p)->>'email_updates' AS email_updates FROM notification_prefs p WHERE user_id = $1`, [userId]); const r = rows[0]; return ok({ progressUpdates: r ? r.progress_updates === true : true, quietHours: r && r.quiet_start !== null ? { start: Number(r.quiet_start), end: Number(r.quiet_end), offset: Number(r.tz_offset) } : null, emailUpdates: r ? r.email_updates !== 'false' : true }); }
     catch (e) { this.log.error('inbox.prefs.error', errFields(e)); return fail('INTERNAL'); }
   }
-  async setPrefs(userId: string, change: { progressUpdates?: boolean; quietHours?: QuietHoursValue | null }): Promise<Out<NotifPrefs>> {
+  async setPrefs(userId: string, change: { progressUpdates?: boolean; quietHours?: QuietHoursValue | null; emailUpdates?: boolean }): Promise<Out<NotifPrefs>> {
     if (!isUuid(userId)) return fail('NOT_FOUND');
     try {
       const q = change.quietHours, hasQ = change.quietHours !== undefined;
@@ -74,6 +74,7 @@ export class InboxService {
         ON CONFLICT (user_id) DO UPDATE SET progress_updates = COALESCE($2::boolean, notification_prefs.progress_updates),
           quiet_start = CASE WHEN $3::boolean THEN $4::smallint ELSE notification_prefs.quiet_start END, quiet_end = CASE WHEN $3::boolean THEN $5::smallint ELSE notification_prefs.quiet_end END, tz_offset = CASE WHEN $3::boolean THEN $6::smallint ELSE notification_prefs.tz_offset END, updated_at = now()`,
         [userId, change.progressUpdates ?? null, hasQ, hasQ && q ? q.start : null, hasQ && q ? q.end : null, hasQ && q ? q.offset : null]);
+      if (change.emailUpdates !== undefined) await this.pool.query('UPDATE notification_prefs SET email_updates = $2, updated_at = now() WHERE user_id = $1', [userId, change.emailUpdates]);
       return this.prefs(userId);
     } catch (e) { this.log.error('inbox.prefs.error', errFields(e)); return fail('INTERNAL'); }
   }

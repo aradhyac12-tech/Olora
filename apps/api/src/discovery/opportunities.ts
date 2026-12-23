@@ -16,7 +16,7 @@ export const tokens = (text: string): string[] => words(text).slice(0, 8);
 const clean = (xs: string[]): string[] => [...new Set(xs.map((x) => x.normalize('NFKC').replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 1 && x.length <= 40))].slice(0, 10);
 
 export interface Discovery { skills: string[]; interests: string[]; canHelp: string | null; wantsToMeet: string | null; industry: string | null; education: string | null; experience: string | null; showBackground: boolean; showSkills: boolean; showInterests: boolean; showCanHelp: boolean; showWants: boolean }
-export interface Reason { kind: 'path' | 'community' | 'interest' | 'skill' | 'help' | 'headline' | 'background' | 'discoverable'; text: string; selfDeclared: boolean }
+export interface Reason { kind: 'path' | 'community' | 'university' | 'interest' | 'skill' | 'help' | 'headline' | 'background' | 'discoverable'; text: string; selfDeclared: boolean }
 export interface Suggestion { tier?: 'personalized' | 'discoverable'; displayName: string; avatarUrl: string | null; username: string; headline: string | null; reasons: Reason[] }
 export interface JournalEvent { kind: 'first_connection' | 'connection_confirmed' | 'introduction_requested' | 'introduction_completed' | 'community_joined'; at: string; name: string | null }
 export interface Week { newConnections: number; introductionsCompleted: number; introductionsWaiting: number; invitationsAccepted: number; communitiesJoined: number; since: string }
@@ -25,7 +25,13 @@ export interface ExplorePerson { username: string; displayName: string; avatarUr
 export interface ExploreResult { via: { username: string; displayName: string; degree: 1 | 2 } | null; people: ExplorePerson[]; total: number; hasMore: boolean; nextCursor: string | null }
 export interface NetworkInsights { total: number; last30: number; last90: number; introReady: number; byType: Array<{ type: string; count: number }>; byMonth: Array<{ month: string; count: number }>; communities: Array<{ name: string; connections: number }> }
 const VISIBLE = `${eligibleTarget('u', '$1')}
-  AND NOT EXISTS (SELECT 1 FROM wcim_trusted_relationships d WHERE (d.source_user_id = $1 AND d.target_user_id = u.id) OR (d.target_user_id = $1 AND d.source_user_id = u.id))`;
+  AND NOT EXISTS (SELECT 1 FROM relationships d WHERE d.direction = 'mutual' AND d.verification_status = 'confirmed' AND d.revoked_at IS NULL AND (d.expires_at IS NULL OR d.expires_at > now())
+      AND ((d.source_user_id = $1 AND d.target_user_id = u.id) OR (d.target_user_id = $1 AND d.source_user_id = u.id)))`; // anyone already connected, also when introductions through that connection are paused
+/** A request between the two is waiting for an answer: suggesting them again would only confuse. */
+const NOT_PENDING = `NOT EXISTS (SELECT 1 FROM relationships p WHERE p.revoked_at IS NULL AND p.verification_status = 'unverified' AND (p.expires_at IS NULL OR p.expires_at > now())
+  AND ((p.source_user_id = $1 AND p.target_user_id = u.id) OR (p.target_user_id = $1 AND p.source_user_id = u.id)))`;
+/** A university both people put on their own profile and show. Self-declared: it is a reason to look, never proof. */
+const SHARED_UNIVERSITY = `(SELECT i.name FROM profile_universities a JOIN profile_universities b ON b.institution_id = a.institution_id AND b.user_id = u.id AND b.visible JOIN institutions i ON i.id = a.institution_id WHERE a.user_id = $1 ORDER BY a.current DESC, i.name LIMIT 1)`;
 export const VIA_PATH = `EXISTS (SELECT 1 FROM wcim_trusted_relationships a
     JOIN users m ON m.id = CASE WHEN a.source_user_id = $1 THEN a.target_user_id ELSE a.source_user_id END
     JOIN wcim_trusted_relationships b ON (b.source_user_id = m.id AND b.target_user_id = u.id) OR (b.target_user_id = m.id AND b.source_user_id = u.id)
@@ -95,7 +101,7 @@ export class OpportunityService extends BaseService {
       const OFFER = `lower(concat_ws(' ', CASE WHEN pd.show_skills THEN array_to_string(pd.skills, ' ') END, CASE WHEN pd.show_can_help THEN pd.can_help END))`;
       const { rows } = await this.pool.query(
         `WITH ${VIA_SET}, c AS (
-           SELECT u.id, u.display_name, u.avatar_url, u.username, u.headline, (u.id IN (SELECT id FROM via)) AS via_path, ${SHARED_COMMUNITY} AS shared_community,
+           SELECT u.id, u.display_name, u.avatar_url, u.username, u.headline, (u.id IN (SELECT id FROM via)) AS via_path, ${SHARED_COMMUNITY} AS shared_community, ${SHARED_UNIVERSITY} AS shared_university,
                   CASE WHEN pd.show_skills THEN pd.skills ELSE '{}' END AS skills, CASE WHEN pd.show_interests THEN pd.interests ELSE '{}' END AS interests,
                   CASE WHEN pd.show_can_help THEN pd.can_help END AS can_help, CASE WHEN pd.show_wants THEN pd.wants_to_meet END AS wants,
                   CASE WHEN pd.show_background THEN concat_ws(' ', pd.industry, pd.education, pd.experience) END AS background,
@@ -105,11 +111,12 @@ export class OpportunityService extends BaseService {
                   ex.last_shown_at, (SELECT g.kind FROM recommendation_feedback g WHERE g.user_id = $1 AND g.other_user_id = u.id AND g.kind = 'relevant' AND g.created_at > now() - interval '180 days') AS liked
              FROM users u LEFT JOIN profile_discovery pd ON pd.user_id = u.id LEFT JOIN recommendation_exposure ex ON ex.user_id = $1 AND ex.other_user_id = u.id
             WHERE ${VISIBLE}
+              AND ($5::boolean OR ${NOT_PENDING})
               AND ($5::boolean OR NOT EXISTS (SELECT 1 FROM recommendation_dismissals x WHERE x.user_id = $1 AND x.other_user_id = u.id AND x.created_at > now() - interval '90 days'))
               AND ($5::boolean OR NOT EXISTS (SELECT 1 FROM recommendation_feedback g WHERE g.user_id = $1 AND g.other_user_id = u.id AND (
                     (g.kind IN ('hide','not_interested') AND g.created_at > now() - interval '90 days') OR (g.kind = 'know_them' AND g.created_at > now() - interval '365 days') OR (g.kind = 'not_relevant' AND g.created_at > now() - interval '30 days')))))
-         SELECT * FROM c WHERE CASE WHEN $5::boolean THEN term_hit ELSE (via_path OR shared_community IS NOT NULL OR shared_interest OR offer_hit) END
-          ORDER BY (via_path::int * 3 + (shared_community IS NOT NULL)::int * 2 + shared_interest::int + term_hit::int * 3 + offer_hit::int * 2) DESC, last_shown_at ASC NULLS FIRST, id LIMIT 300`,
+         SELECT * FROM c WHERE CASE WHEN $5::boolean THEN term_hit ELSE (via_path OR shared_community IS NOT NULL OR shared_university IS NOT NULL OR shared_interest OR offer_hit) END
+          ORDER BY (via_path::int * 3 + (shared_community IS NOT NULL)::int * 2 + (shared_university IS NOT NULL)::int * 2 + shared_interest::int + term_hit::int * 3 + offer_hit::int * 2) DESC, last_shown_at ASC NULLS FIRST, id LIMIT 300`,
         [viewerId, myInterests, terms, wants, searched]);
       const scored: Array<{ s: Suggestion; score: number; shown: number; id: string }> = [];
       for (const r of rows) {
@@ -128,15 +135,16 @@ export class OpportunityService extends BaseService {
           if (headHits) { reasons.push({ kind: 'headline', text: 'Their headline mentions it', selfDeclared: true }); score += 1; }
         } else {
           const shared = interests.filter((k) => myInterests.includes(k.toLowerCase()));
-          if (shared.length) { reasons.push({ kind: 'interest', text: `Shares your stated interest: ${shared.slice(0, 2).join(', ')}`, selfDeclared: true }); score += 1; }
+          if (shared.length) { reasons.push({ kind: 'interest', text: `You are both interested in ${shared.slice(0, 2).join(' and ')}`, selfDeclared: true }); score += 1; }
         }
-        if (!searched && r.offer_hit === true) { const w = wants.filter((x) => hasAny([...skills, help ?? ''].join(' '), [x])); if (w.length) { reasons.push({ kind: 'skill', text: `Offers something that matches what you want to meet: ${w.slice(0, 2).join(', ')}`, selfDeclared: true }); score += 2; } }
-        if (r.via_path === true) { reasons.push({ kind: 'path', text: 'Connected to you through two confirmed relationships', selfDeclared: false }); score += 3; }
-        if (r.shared_community) { reasons.push({ kind: 'community', text: `Member of a community you both belong to: ${asStr(r.shared_community)}`, selfDeclared: false }); score += 2; }
+        if (!searched && r.offer_hit === true) { const w = wants.filter((x) => hasAny([...skills, help ?? ''].join(' '), [x])); if (w.length) { reasons.push({ kind: 'skill', text: `Can help with ${w.slice(0, 2).join(' and ')}`, selfDeclared: true }); score += 2; } }
+        if (r.via_path === true) { reasons.push({ kind: 'path', text: 'You both know someone in common', selfDeclared: false }); score += 3; }
+        if (r.shared_community) { reasons.push({ kind: 'community', text: `You are both in ${asStr(r.shared_community)}`, selfDeclared: false }); score += 2; }
+        if (r.shared_university) { reasons.push({ kind: 'university', text: `Also at ${asStr(r.shared_university)}`, selfDeclared: true }); score += 2; }
         if (!reasons.length) continue;
         if (r.liked === 'relevant') score += 2; // they said this kind of match was useful: a small, temporary lift. It never adds a reason that is not true.
         for (const k of new Set(reasons.map((x) => x.kind))) if (fewer.has(k)) score -= 2; // "show fewer like this": lowered, never removed, so a strong match can still appear
-        scored.push({ score, shown: r.last_shown_at instanceof Date ? r.last_shown_at.getTime() : 0, id: asStr(r.id), s: { tier: 'personalized', displayName: asStr(r.display_name), avatarUrl: optStr(r.avatar_url), username: asStr(r.username), headline, reasons } });
+        scored.push({ score, shown: r.last_shown_at instanceof Date ? r.last_shown_at.getTime() : 0, id: asStr(r.id), s: { tier: 'personalized', displayName: asStr(r.display_name), avatarUrl: optStr(r.avatar_url), username: asStr(r.username), headline: null /* locked until connected, as everywhere else */, reasons } });
       }
       scored.sort((a, b) => b.score - a.score || a.shown - b.shown || a.s.displayName.localeCompare(b.s.displayName)); // equal score: least recently shown first (never shown = 0), so a long list rotates instead of always showing the same names
       if (searched) await metric(this.pool, 'discovery_search_performed').catch(() => undefined); // an aggregate daily count only: no query text, no person
@@ -154,8 +162,7 @@ export class OpportunityService extends BaseService {
         const got = await this.pool.query(
           `SELECT u.id, u.display_name, u.avatar_url, u.username, u.headline FROM users u LEFT JOIN profile_discovery pd ON pd.user_id = u.id LEFT JOIN recommendation_exposure ex ON ex.user_id = $1 AND ex.other_user_id = u.id
             WHERE ${VISIBLE} AND u.id <> ALL($2::uuid[]) AND u.username <> ALL($3::text[])
-              AND NOT EXISTS (SELECT 1 FROM relationships p WHERE p.revoked_at IS NULL AND p.verification_status = 'unverified' AND (p.expires_at IS NULL OR p.expires_at > now())
-                              AND ((p.source_user_id = $1 AND p.target_user_id = u.id) OR (p.target_user_id = $1 AND p.source_user_id = u.id)))
+              AND ${NOT_PENDING}
               AND NOT EXISTS (SELECT 1 FROM recommendation_dismissals x WHERE x.user_id = $1 AND x.other_user_id = u.id AND x.created_at > now() - interval '90 days')
               AND NOT EXISTS (SELECT 1 FROM recommendation_feedback g WHERE g.user_id = $1 AND g.other_user_id = u.id AND (
                     (g.kind IN ('hide','not_interested') AND g.created_at > now() - interval '90 days') OR (g.kind = 'know_them' AND g.created_at > now() - interval '365 days') OR (g.kind = 'not_relevant' AND g.created_at > now() - interval '30 days')))
@@ -163,10 +170,12 @@ export class OpportunityService extends BaseService {
                      ((u.headline IS NOT NULL AND u.headline <> '')::int + (u.avatar_url IS NOT NULL)::int + (pd.show_skills AND cardinality(pd.skills) > 0)::int + (pd.show_interests AND cardinality(pd.interests) > 0)::int) DESC,
                      md5(u.id::text || $1::text), u.id
             LIMIT $4`, [viewerId, (scored as Array<{ id: string }>).map((x) => x.id), skip, lim]);
-        discoverable = got.rows.map((r) => ({ tier: 'discoverable' as const, displayName: asStr(r.display_name), avatarUrl: optStr(r.avatar_url), username: asStr(r.username), headline: optStr(r.headline), reasons: [{ kind: 'discoverable' as const, text: 'Discoverable on OLOra', selfDeclared: false }], id: asStr(r.id) }));
+        discoverable = got.rows.map((r) => ({ tier: 'discoverable' as const, displayName: asStr(r.display_name), avatarUrl: optStr(r.avatar_url), username: asStr(r.username), headline: null, reasons: [{ kind: 'discoverable' as const, text: 'On Olora', selfDeclared: false }], id: asStr(r.id) }));
       }
       const shownIds = [...picked.map((x) => x.id), ...(discoverable as Array<Suggestion & { id: string }>).map((x) => x.id)];
       if (!searched && shownIds.length) await this.pool.query(`INSERT INTO recommendation_exposure (user_id, other_user_id) SELECT $1, x FROM unnest($2::uuid[]) x ON CONFLICT (user_id, other_user_id) DO UPDATE SET shown_count = recommendation_exposure.shown_count + 1, last_shown_at = now()`, [viewerId, shownIds]).catch(() => undefined);
+      if (!searched && shownIds.length) await metric(this.pool, 'discovery_shown', shownIds.length).catch(() => undefined);
+      if (!searched && !shownIds.length) await metric(this.pool, 'discovery_empty').catch(() => undefined);
       discoverable = discoverable.map((x) => { const { id: _id, ...rest } = x as Suggestion & { id?: string }; return rest; });
       return ok({ people: picked.map((x) => x.s), discoverable, searched, terms });
     });

@@ -33,14 +33,13 @@ test('push: the right person gets one generic push per update; nothing for the h
   const created = (await w.expect(201, ria, 'POST', '/v1/introductions', { connectorId: conn.id, targetId: tara.id, message: 'PRIVATE-WORDS' })).introduction;
   assert.equal(await svc.dispatch(), 1, 'only the connector can see it yet');
   assert.deepEqual(sent.map((m) => m.token), [TOKEN('c')]);
-  assert.equal(sent[0]!.body, 'Something is waiting for your answer.'); assert.ok(!JSON.stringify(sent).includes('PRIVATE-WORDS') && !JSON.stringify(sent).includes('Ria'));
+  assert.equal(sent[0]!.body, 'Someone you know asked you for an introduction.'); assert.ok(!JSON.stringify(sent).includes('PRIVATE-WORDS') && !JSON.stringify(sent).includes('Ria'));
   assert.equal(await svc.dispatch(), 0, 'not sent twice');
   assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE recipient_user_id = $1 AND push_outcome = 'sent'`, [conn.id]), 1, 'a delivered push is recorded as sent');
   await w.expect(200, conn, 'POST', `/v1/introductions/${created.id}/transitions`, { action: 'connector_accept' });
   assert.equal(await svc.dispatch(), 1); assert.equal(sent[1]!.token, TOKEN('t'));
   const dead = new PushService(w.p, fake('dead').s);
-  await w.expect(200, ria, 'POST', `/v1/introductions/${created.id}/transitions`, { action: 'cancel' }).catch(() => {});
-  await q(`UPDATE notification_outbox SET pushed_at = NULL WHERE recipient_user_id = $1`, [tara.id]);
+  await q(`UPDATE notification_outbox SET pushed_at = NULL, available_at = now() WHERE recipient_user_id = $1`, [tara.id]);
   await dead.dispatch();
   assert.equal(await num('SELECT count(*)::int AS n FROM device_tokens WHERE user_id = $1', [tara.id]), 0, 'a token FCM refuses is removed');
   assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE recipient_user_id = $1 AND push_outcome = 'failed'`, [tara.id]), 1, 'a refused push is never recorded as delivered');

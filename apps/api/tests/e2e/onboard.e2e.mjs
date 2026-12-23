@@ -18,10 +18,10 @@ const ada = await t.person('onboardada', { ...t.PHONE }, { timezoneId: 'Asia/Kol
 await ada.page.emulateMedia({ reducedMotion: 'no-preference' });
 await ada.page.goto(t.base); await ada.page.waitForSelector('#authForm'); await watch(ada);
 await t.createAccount(ada, 'Ada Roy');
-assert.equal(await stepName(ada), 'terms'); await t.see(ada, 'Step 1 of 4'); await t.see(ada, 'Meet the right people through trusted connections.');
+assert.equal(await stepName(ada), 'terms'); await t.see(ada, 'Step 1 of 3'); await t.see(ada, 'Meet the right people through trusted connections.');
 await clean(ada, 'step 1'); await t.shot(ada, '1-welcome');
 await t.agree(ada);
-await ada.page.waitForSelector('#gateForm'); await t.see(ada, 'Step 2 of 4');
+await ada.page.waitForSelector('#gateForm'); await t.see(ada, 'Step 2 of 3');
 assert.equal(await ada.page.evaluate(() => document.activeElement.tagName), 'H1'); // the heading, not a text box, has focus
 assert.equal(await ada.page.inputValue('#gn'), 'Ada Roy');
 await ada.page.waitForSelector('.flow-ghost', { state: 'detached' }); await clean(ada, 'step 2'); await t.shot(ada, '2-profile');
@@ -36,12 +36,11 @@ await ada.page.reload(); await ada.page.waitForSelector('#aboutForm'); assert.eq
 // back returns to the profile, and forward again keeps what was typed
 await ada.page.click('button[data-do=stepBack]'); await ada.page.waitForSelector('#gateForm'); assert.equal(await ada.page.inputValue('#gu'), 'ada.roy');
 await ada.page.click('#unGo:not([disabled])'); await ada.page.waitForSelector('#aboutForm');
-await ada.page.click('button[data-do=aboutSkip]'); await ada.page.waitForSelector('button[data-do=netGo][data-k=skip]'); await t.see(ada, 'Step 4 of 4');
+await t.see(ada, 'Step 3 of 3');
 const seen = await ada.page.evaluate(() => window.__seen);
 assert.deepEqual(seen.filter((x) => x === 'skeleton' || x === 'app'), [], `no placeholders or app between steps: ${seen}`);
 assert.ok(await ada.page.evaluate(() => window.__moves) > 0, 'the previous step slides out');
-await clean(ada, 'step 4'); await t.shot(ada, '4-network');
-await ada.page.click('button[data-do=netGo][data-k=skip]'); await ada.page.waitForSelector('.tabs');
+await ada.page.click('button[data-do=aboutSkip]'); await ada.page.waitForSelector('.tabs');
 await ada.page.click('button[data-do=tab][data-k=introductions]'); await ada.page.click('button[data-do=introStart]'); await ada.page.waitForSelector('#findForm'); assert.equal(await ada.page.locator('h1[data-heading]').first().innerText(), 'Start an introduction', 'people are found inside Introduction'); assert.equal(await ada.page.locator('button[data-do=tab][data-k=introductions][aria-current]').count() + await ada.page.locator('.tabs [aria-current=page]').count() > 0, true); await ada.page.click('button[data-do=introCancel]'); await ada.page.waitForSelector('button[data-do=introStart]'); await ada.page.click('button[data-do=tab][data-k=home]');
 // no phone number was asked for; the account is findable, as chosen
 await t.see(ada, 'Your network starts with people you know'); await t.tab(ada, 'Discover'); await t.see(ada, 'Find people');
@@ -49,7 +48,7 @@ await t.tab(ada, 'Profile'); assert.equal(await ada.page.locator(':text("Hidden 
 await ada.page.reload(); await ada.page.waitForSelector('.tabs');
 
 // the number is optional, can be added, and removed again
-await t.tab(ada, 'Profile'); await ada.page.click('button.rowlink:has-text("Settings")'); await ada.page.click('button.rowlink:has-text("Account & Security")'); await ada.page.waitForSelector('#phoneForm'); await t.see(ada, 'Contact number (optional)');
+await t.tab(ada, 'Profile'); await ada.page.click('button.rowlink:has-text("Account & Security")'); await ada.page.waitForSelector('#phoneForm'); await t.see(ada, 'Contact number (optional)');
 const pp = ada.page.locator('#pp'), hint = () => ada.page.locator('#ppHint').innerText(), pressed = () => ada.page.getAttribute('.cc button[aria-pressed=true]', 'data-k');
 assert.equal(await pressed(), 'IN');
 await pp.pressSequentially('98765'); assert.match(await hint(), /5 more digits/);
@@ -76,7 +75,7 @@ await bek.page.emulateMedia({ reducedMotion: 'reduce' });
 await bek.page.goto(t.base); await t.signUpForm(bek, 'Bek Asanov'); await watch(bek);
 await bek.page.fill('#gu', 'bek.asanov'); await bek.page.click('#unGo:not([disabled])'); await bek.page.waitForSelector('#aboutForm');
 assert.equal(await bek.page.evaluate(() => window.__moves), 0);
- await bek.page.click('button[data-do=aboutSkip]'); await bek.page.click('button[data-do=netGo][data-k=find]'); await bek.page.waitForSelector('.tabs');
+ await bek.page.click('button[data-do=aboutSkip]'); await bek.page.waitForSelector('.tabs');
 await t.tab(bek, 'Profile'); assert.equal(await bek.page.locator(':text("Hidden from search")').count(), 0);
 await t.stop();
 t.done('E2E onboard');

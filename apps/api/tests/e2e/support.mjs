@@ -54,14 +54,16 @@ export const tab = async (p, label) => {
   if (label === 'Discover') { await p.page.click('button.tab:has-text("Connections")'); await p.page.click('.connnav button:has-text("Find people")'); return; }
   await p.page.click(`button.tab:has-text("${label}")`);
 };
-const TRUST_MAP = { Overview: 'Verification', Contact: 'Verification', Identity: 'Verification', Affiliation: 'Verification', Community: 'Verification', Report: 'Help', Decisions: 'Help', History: 'Help' };
-/** Chips. The Trust Center has four sections now; the old names still mean the section that holds them. */
+const HELP = ['Report', 'Decisions', 'History', 'Help'];
+/** Verification is one list; reports, decisions and history sit behind its last line. The older section names still mean the screen that holds them. */
 export async function chip(p, label) {
-  if (await p.page.locator('nav[aria-label="Identity and trust sections"]').count()) {
-    if (label === 'Privacy') { await p.page.click('button.back'); await p.page.click('button.rowlink:has-text("Privacy")'); return; }
-    if (TRUST_MAP[label]) label = TRUST_MAP[label];
-  }
-  await p.page.click(`button.chip:has-text("${label}")`);
+  if (!['Verification', 'Contact', 'Identity', 'Overview', 'Privacy', ...HELP].includes(label)) return p.page.click(`button.chip:has-text("${label}")`);
+  if (label === 'Privacy') { await p.page.click('button.tab:has-text("Profile")'); await p.page.click('button.rowlink:has-text("Privacy")'); return; }
+  const inHelp = await p.page.locator('button.back[data-do=trustSection]').count();
+  if (HELP.includes(label)) { if (!inHelp) await p.page.click('button.rowlink[data-do=trustSection][data-k=help]'); return; }
+  if (inHelp) await p.page.click('button.back[data-do=trustSection]');
+  const row = { Contact: 'email', Identity: 'identity' }[label]; await p.page.waitForSelector('.v-list');
+  if (row && await p.page.locator(`button.v-head[data-k=${row}][aria-expanded=false]`).count()) await p.page.click(`button.v-head[data-k=${row}]`);
 }
 /** The sign-up form, then the code from the email (which submits itself once all six digits are in). */
 export async function createAccount(p, display) {
@@ -96,7 +98,7 @@ export async function passAccess(p) {
 export async function finishSetup(p, find = true) {
   // New members are findable by default and there is no visibility question any more. `find = false` hides the account afterwards, from Privacy, through the same API the app uses.
   await p.page.waitForSelector('#aboutForm, [data-step=access]'); await passAccess(p); await p.page.waitForSelector('#aboutForm');
-  await p.page.click('button[data-do=aboutSkip]'); await p.page.waitForSelector('button[data-do=netGo][data-k=skip]'); await p.page.click('button[data-do=netGo][data-k=skip]'); await p.page.waitForSelector('.tabs');
+  await p.page.click('button[data-do=aboutSkip]'); await p.page.waitForSelector('.tabs');
 }
 export async function register(p, display, uname) { await p.page.goto(base); await signUpForm(p, display); await chooseUsername(p, uname); }
 /** Records every vibration the page asks for, so a journey can check what would be felt and when. */
@@ -107,10 +109,10 @@ export async function trust(p, section) { await tab(p, 'Profile'); await p.page.
 export const mailCode = async (p, to) => { const r = await p.page.request.get(`${mailBase ?? base}/__test/mail?to=${encodeURIComponent(to)}`); assert.equal(r.status(), 200, `mail to ${to}`); return (await r.json()).code; };
 /** New accounts arrive confirmed by their sign-up code; older ones confirm in the Trust Center. */
 export async function confirmEmail(p) {
-  await trust(p, 'Contact'); await p.page.waitForSelector('.vbadge.ok[aria-label^="Email"], button:has-text("Email me a code")');
-  if (await p.page.locator('.vbadge.ok[aria-label^="Email"]').count()) return;
+  await trust(p, 'Contact'); await p.page.waitForSelector('.v-row.ok[data-v=email], button:has-text("Email me a code")');
+  if (await p.page.locator('.v-row.ok[data-v=email]').count()) return;
   await click(p, 'Email me a code'); await p.page.waitForSelector('#otpForm');
-  await p.page.fill('#otp', await mailCode(p, p.email)); await p.page.click('#otpForm button[type=submit]'); await p.page.waitForSelector('.vbadge.ok[aria-label^="Email"]');
+  await p.page.fill('#otp', await mailCode(p, p.email)); await p.page.click('#otpForm button[type=submit]'); await p.page.waitForSelector('.v-row.ok[data-v=email]');
 }
 export async function toggle(p, key, on) {
   const box = p.page.locator(`input[data-k="${key}"]`).first();
@@ -137,7 +139,7 @@ export async function noSideScroll(p, label) {
 export function done(name) { assert.deepEqual(errors, [], 'no page errors, console errors or server errors'); console.log(`${name} PASSED`); }
 
 /** Opens "More ways to connect" (a screen under Connections, not a fold). */
-export async function moreWays(p) { if (!(await p.page.$('#findForm'))) await p.page.click('button.chip:has-text("Find people")'); await p.page.click('.fchips .chip:has-text("Nearby")'); await p.page.click('#findForm button[type=submit]'); await p.page.waitForSelector('h1:has-text("More ways to connect")'); }
+export async function moreWays(p) { if (!(await p.page.$('#findForm'))) await p.page.click('.connnav button:has-text("Find people")'); await p.page.click('button.rowlink[data-to=more]'); }
 
 /** Onboarding "people can find me" turns on discoverable (look-up by username). Being listed or found by NAME is a separate, opt-in setting (findable_by_name defaults to false), so journeys that need to appear in the directory switch it on here. */
 export async function listable(p) {

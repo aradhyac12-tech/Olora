@@ -63,7 +63,7 @@ const tag = z.string().trim().min(1).max(40).regex(/^[^\r\n\t]*$/);
 export const DiscoveryProfileBody = z.object({ skills: z.array(tag).max(10).optional(), interests: z.array(tag).max(10).optional(), canHelp: z.string().max(300).nullable().optional(), wantsToMeet: z.string().max(300).nullable().optional(),
   industry: z.string().max(80).nullable().optional(), education: z.string().max(200).nullable().optional(), experience: z.string().max(300).nullable().optional(), showBackground: z.boolean().optional(),
   showSkills: z.boolean().optional(), showInterests: z.boolean().optional(), showCanHelp: z.boolean().optional(), showWants: z.boolean().optional() }).strict();
-export const REASON_KINDS = ['interest', 'skill', 'help', 'headline', 'background', 'path', 'community'] as const;
+export const REASON_KINDS = ['interest', 'skill', 'help', 'headline', 'background', 'path', 'community', 'university'] as const;
 export const FeedbackBody = z.object({ username: line(1, 40), kind: z.enum(['relevant', 'not_relevant', 'know_them', 'not_interested', 'hide', 'fewer']), reasonKind: z.enum(REASON_KINDS).optional() }).strict()
   .refine((b) => (b.kind === 'fewer') === (b.reasonKind !== undefined), 'reasonKind goes with fewer, and only with it');
 export const PeopleQueryBody = z.object({ need: z.enum(['career', 'education', 'business', 'projects', 'expertise', 'mentorship', 'collaboration', 'skills', 'networking']).optional(), q: z.string().trim().max(200).optional(), limit: z.number().int().min(1).max(24).optional(), exclude: z.array(z.string().trim().toLowerCase().max(30)).max(80).optional() }).strict();

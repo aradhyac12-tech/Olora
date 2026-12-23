@@ -49,7 +49,7 @@ test('notification preference: progress updates can be hidden, requests needing 
   await w.connect(a, c); await w.connect(c, t);
   const made = (await w.expect(201, a, 'POST', '/v1/introductions', { connectorId: c.id, targetId: t.id, message: 'Hello there' })).introduction;
   const events = async (m: any) => (await w.expect(200, m, 'GET', '/v1/notifications')).items.map((i: any) => i.event).sort();
-  assert.deepEqual((await w.expect(200, c, 'GET', '/v1/notifications/preferences')).preferences, { progressUpdates: true, quietHours: null }, 'on by default, no quiet hours');
+  assert.deepEqual((await w.expect(200, c, 'GET', '/v1/notifications/preferences')).preferences, { progressUpdates: true, quietHours: null, emailUpdates: true }, 'on by default, no quiet hours');
   await w.expect(200, c, 'PUT', '/v1/notifications/preferences', { progressUpdates: false });
   assert.deepEqual(await events(c), ['introduction_requested'], 'a request needing an answer is never hidden');
   await w.expect(200, c, 'POST', `/v1/introductions/${made.id}/transitions`, { action: 'connector_accept' });

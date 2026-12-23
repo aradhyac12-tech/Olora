@@ -56,7 +56,7 @@ test('C: recommendation explanations never reveal hidden affiliations, hidden me
   // the intermediary is blocked by the viewer: the target must no longer be explained through them, and the blocked person is not named anywhere
   await q(`INSERT INTO blocks (blocker_user_id, blocked_user_id) VALUES ($1,$2)`, [v.id, hub.id]); r = await reasons();
   assert.ok(!r.includes(hub.name) && !r.includes(hub.username) && !r.includes(hub.id), 'blocked intermediary identity never appears');
-  assert.ok(!/Connected to you through two confirmed relationships/.test(r) || !r.includes(t.username), 'no "connected through" explanation for the target once the only path runs through a blocked person');
+  assert.ok(!/You both know someone in common/.test(r) || !r.includes(t.username), 'no "connected through" explanation for the target once the only path runs through a blocked person');
   const sw2 = await sweep(w, v, t, hub); for (const [key, text] of Object.entries(sw2)) assert.ok(!text.includes(hub.username) || key === 'exploreVia', `${key} named the blocked intermediary`);
   // private contacts: nothing about the target's contact details is in any explanation
   const t2 = await w.member('Target Contact'); await w.connect(v, t2); assert.ok(!(await reasons()).includes(t2.email), 'no raw email in any explanation');

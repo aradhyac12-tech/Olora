@@ -33,7 +33,7 @@ test('web push: one generic message per update, dead subscriptions are dropped, 
   await svc.registerWeb(conn.id, sub('c')); await q(`UPDATE notification_outbox SET pushed_at = now()`);
   const made = (await w.expect(201, ria, 'POST', '/v1/introductions', { connectorId: conn.id, targetId: tara.id, message: 'PRIVATE-WORDS' })).introduction;
   assert.equal(await svc.dispatch(), 1); assert.equal(await svc.dispatch(), 0, 'not sent twice');
-  const body = JSON.parse(sent[0]!.body); assert.equal(body.body, 'Something is waiting for your answer.'); assert.equal(body.open, 'introductions');
+  const body = JSON.parse(sent[0]!.body); assert.equal(body.body, 'Someone you know asked you for an introduction.'); assert.equal(body.open, 'introductions');
   assert.ok(!sent[0]!.body.includes('PRIVATE-WORDS') && !sent[0]!.body.includes('Ria'));
   assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE recipient_user_id = $1 AND push_outcome = 'sent'`, [conn.id]), 1);
   await svc.registerWeb(tara.id, sub('t')); await w.expect(200, conn, 'POST', `/v1/introductions/${made.id}/transitions`, { action: 'connector_accept' }); await q(`UPDATE notification_outbox SET pushed_at = NULL WHERE recipient_user_id = $1`, [tara.id]);

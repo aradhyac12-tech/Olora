@@ -10,7 +10,7 @@ await page.emulateMedia({ reducedMotion: 'no-preference' });
 const store = () => page.evaluate(() => JSON.stringify({ ...localStorage }));
 const screen = () => page.getAttribute('.auth[data-screen]', 'data-screen');
 const signOut = async () => { await t.tab(mia, 'Profile'); await page.click('button.signout'); await page.waitForSelector('#authForm'); };
-const security = async () => { await t.tab(mia, 'Profile'); await page.click('button.rowlink:has-text("Settings")'); await page.click('button.rowlink:has-text("Account & Security")'); await page.waitForSelector('text=Sign out everywhere'); };
+const security = async () => { await t.tab(mia, 'Profile'); await page.click('button.rowlink:has-text("Account & Security")'); await page.waitForSelector('text=Sign out everywhere'); };
 const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect.getTiming().iterations === Infinity));
 const look = async (label) => {
   await settle();

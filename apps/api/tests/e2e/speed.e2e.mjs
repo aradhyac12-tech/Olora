@@ -73,7 +73,7 @@ const buzz = () => mira.page.evaluate(() => window.__buzz.splice(0));
 await t.tab(mira, 'Profile'); await buzz();
 await t.tab(mira, 'Connections'); assert.deepEqual(await buzz(), ['8'], 'a light tick when the section changes');
 await t.tab(mira, 'Connections'); assert.deepEqual(await buzz(), [], 'nothing when already there');
-await t.trust(mira); await buzz(); await t.chip(mira, 'Help'); assert.deepEqual(await buzz(), ['8'], 'a light tick on a section chip'); await t.chip(mira, 'Verification'); await t.tab(mira, 'Connections'); await mira.page.waitForSelector('article.person', { state: 'attached' }); await buzz();
+await t.tab(mira, 'Discover'); await buzz(); await mira.page.click('.fchips .chip:has-text("By university")'); assert.deepEqual(await buzz(), ['8'], 'a light tick on a chip'); await t.tab(mira, 'Connections'); await mira.page.waitForSelector('article.person', { state: 'attached' }); await buzz();
 await mira.page.locator('article.person', { hasText: 'Noor Ali' }).locator('button[data-do=connMore]').click(); await buzz();
 // ---- something just changed is not kept on the device until the server has confirmed the new state
 let releaseList; const listGate = new Promise((r) => { releaseList = r; });

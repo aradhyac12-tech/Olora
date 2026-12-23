@@ -22,8 +22,10 @@ test('fcm: one signed token request, then messages with only a fixed sentence; d
   assert.equal(jwt.length, 3); assert.equal(JSON.parse(Buffer.from(jwt[1]!, 'base64url').toString()).scope, 'https://www.googleapis.com/auth/firebase.messaging');
   assert.equal(calls[1]!.url, 'https://fcm.googleapis.com/v1/projects/proj/messages:send');
   assert.equal((calls[1]!.init.headers as Record<string, string>).authorization, 'Bearer tok');
-  answer = { status: 404, body: { error: { status: 'UNREGISTERED' } } };
+  answer = { status: 404, body: { error: { code: 404, status: 'NOT_FOUND', details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'UNREGISTERED' }] } } }; // the shape Google really sends
   assert.equal(await s.send({ token: 'u'.repeat(30), title: 'Olora', body: 'x', kind: 'update' }), 'dead');
+  answer = { status: 400, body: { error: { status: 'INVALID_ARGUMENT', message: 'Invalid value at message.android' } } };
+  assert.notEqual(await s.send({ token: 'u'.repeat(30), title: 'Olora', body: 'x', kind: 'update' }), 'dead', 'a mistake of ours in the message never deletes someone’s phone');
   answer = { status: 503, body: {} };
   assert.equal(await s.send({ token: 'u'.repeat(30), title: 'Olora', body: 'x', kind: 'update' }), 'retry');
   assert.equal(calls.filter((c) => c.url.includes('oauth2')).length, 1, 'the access token is reused');

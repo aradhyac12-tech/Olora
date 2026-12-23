@@ -1,4 +1,4 @@
-# Migration inventory (authoritative: current through 0056)
+# Migration inventory (authoritative: current through 0057)
 
 Source of truth is the folder `database/migrations/`: **46 forward migrations**, 0001 to 0054 (some numbers are unused), every one with a `.down.sql`. Generated from the folder on 2026-12-17; older documents that name a latest migration below 0053 are out of date.
 
@@ -9,6 +9,9 @@ Source of truth is the folder `database/migrations/`: **46 forward migrations**,
 4. For each table-creating migration, also apply its `database/supabase/*.sql` RLS file (see the list below), then run `database/supabase/audit_rls.sql` (expect zero rows).
 5. Re-run `migration-state.sql`; every row must say `true`. Then deploy the API. `/readyz` now answers 503 (reason `schema`) while a required object is missing, and the start-up log names the missing migration.
 6. **Rollback:** restore the backup. The `.down.sql` files exist for the local test harness and a rehearsal on a throwaway copy; several delete data. Because every migration here only adds objects or tightens constraints, the API of the previous release keeps working against the newer schema, so rolling back the *code* is normally enough.
+
+## 0057 notification channels
+Adds `notification_prefs.email_updates` and `email_key` (unsubscribe), `notification_outbox.email_delivery`, the table `email_suppressions` (hashes only, RLS on, no policies) and three community events. Additive. Until it is applied the API runs normally, but email choices cannot be saved and community events are not sent.
 
 ## 0056 route estimates
 Creates `route_estimates` (request_id, band, score). Written when an introduction request is created; used only to calibrate the weights in `apps/api/src/strength/model.ts` later. Not shown to anyone. Rollback drops the table.

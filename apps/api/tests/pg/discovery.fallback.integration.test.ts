@@ -7,13 +7,13 @@ after(closeDb);
 const find = (w: any, who: any, body: object = {}) => w.expect(200, who, 'POST', '/v1/discover/people', body).then((r: any) => r.result);
 const open = (w: any, ...ms: any[]) => Promise.all(ms.map((m) => w.expect(200, m, 'PUT', '/v1/trust/privacy', { findableByName: true })));
 
-test('fallback: a member with no signal sees eligible members, labelled "Discoverable on OLOra", separate from personalized', { skip }, async () => {
+test('fallback: a member with no signal sees eligible members, labelled "On Olora", separate from personalized', { skip }, async () => {
   const w = await world(); const me = await w.member('Maya'), a = await w.member('Asha'), b = await w.member('Bina');
   await open(w, me, a, b);
   const r = await find(w, me);
   assert.deepEqual(r.people, [], 'nothing personal is invented');
   assert.deepEqual(r.discoverable.map((p: any) => p.username).sort(), [a.username, b.username].sort());
-  for (const p of r.discoverable) { assert.equal(p.tier, 'discoverable'); assert.deepEqual(p.reasons.map((x: any) => x.text), ['Discoverable on OLOra']); }
+  for (const p of r.discoverable) { assert.equal(p.tier, 'discoverable'); assert.deepEqual(p.reasons.map((x: any) => x.text), ['On Olora']); }
   assert.ok(!r.discoverable.some((p: any) => p.username === me.username), 'never the viewer');
   const raw = JSON.stringify(r); assert.ok(!/@example\.test|phone/i.test(raw), 'no email or phone');
 });

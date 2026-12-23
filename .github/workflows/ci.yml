@@ -65,7 +65,7 @@ jobs:
       - name: PostgreSQL store tests (separate group; no skips allowed)
         run: |
           npm run test:pgstore 2>&1 | tee "$RUNNER_TEMP/pgstore.log"
-          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 369   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. tls.integration is NOT in this group
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 377   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. tls.integration is NOT in this group
       - name: PostgreSQL server binaries (TLS group starts its own throwaway server)
         run: |
           if [ ! -x "$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)/initdb" ]; then sudo apt-get update && sudo apt-get install -y postgresql; fi

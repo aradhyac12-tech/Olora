@@ -21,14 +21,14 @@ await t.see(ana, 'Find people');
 assert.equal(await ana.page.locator('nav.tabs button.tab.on').innerText().then((x) => x.trim()), 'Connections', 'Connections stays active while finding people');
 await ana.page.waitForSelector('#findForm');
 await ana.page.waitForSelector('[aria-label="Everyone on Olora"] .result'); await t.moreWays(ana);
-for (const w of ['Invitations', 'Communities', 'Nearby and contacts', 'Needs-based search']) assert.ok(await ana.page.locator(`button:has-text("${w}")`).count() >= 1, w);
+for (const w of ['Invitations', 'Communities', 'Nearby and contacts', 'By what you need']) assert.ok(await ana.page.locator(`button:has-text("${w}")`).count() >= 1, w);
 
 // Back goes Find people -> Connections -> Home, never straight out of the app.
 await ana.page.goBack(); await ana.page.waitForSelector('[aria-label="Everyone on Olora"], .connnav'); await ana.page.goBack(); await ana.page.waitForSelector('.connnav'); assert.equal(await ana.page.locator('.connnav button[aria-current=page]').innerText(), 'My connections');
 await ana.page.goBack(); await ana.page.waitForSelector('nav.tabs button.tab.on:has-text("Home")');
 
 // Nearby and Communities open from the Connections row and come back to it.
-await t.tab(ana, 'Connections'); await ana.page.click('button:has-text("Find people")'); await ana.page.click('.fchips .chip:has-text("Nearby")'); await ana.page.click('#findForm button[type=submit]'); await ana.page.click('button.rowlink:has-text("Nearby and contacts")'); await ana.page.waitForSelector('h1:has-text("People you may know"), h2:has-text("People you may know")');
+await t.tab(ana, 'Connections'); await ana.page.click('button:has-text("Find people")'); await ana.page.click('button.rowlink[data-to=more]'); await ana.page.click('button.rowlink:has-text("Nearby and contacts")'); await ana.page.waitForSelector('h1:has-text("People you may know"), h2:has-text("People you may know")');
 await ana.page.goBack(); await ana.page.waitForSelector('button.rowlink:has-text("Communities")');
 await ana.page.click('button.rowlink:has-text("Communities")'); await ana.page.waitForSelector('h1:has-text("Communities"), h2:has-text("Communities")');
 await ana.page.goBack(); await ana.page.waitForSelector('button.rowlink:has-text("Communities")');

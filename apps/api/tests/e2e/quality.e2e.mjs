@@ -87,8 +87,9 @@ await ana.page.waitForTimeout(1500); await t.see(ana, 'Try again');
 assert.equal(await ana.page.locator('.home-moment[data-mood=quiet], .home-moment[data-mood=empty]').count(), 0, 'an unreachable server is never shown as a quiet or empty network');
 await ana.page.unroute('**/v1/**'); await ana.page.reload(); await ana.page.waitForSelector('.home-moment');
 
-// ---- Trust Center: dates are stored ones or an honest "not recorded"
-await t.trust(ana, 'Verification'); await ana.page.click('#moreVerify > summary'); await t.see(ana, 'not recorded'); await t.see(ana, 'no verification date or expiry of its own');
+// ---- Verification: one line per check, each with one plain state, and nothing opens by itself
+await t.trust(ana, 'Verification'); await ana.page.waitForSelector('.v-list'); const states = await ana.page.locator('.v-row .pill').allInnerTexts();
+assert.ok(states.length >= 1 && states.length <= 3 && states.every((s) => ['Not verified', 'Verified', 'Under review', 'Action needed', 'Unable to verify'].includes(s.trim())), states.join()); assert.equal(await ana.page.locator('.v-body').count(), 0);
 await t.shot(ana, 'trust-community');
 assert.deepEqual(t.errors, [], 'no console or page errors');
 await t.stop(); console.log('E2E quality PASSED');

@@ -12,9 +12,9 @@ assert.ok(await ann.page.locator('h1:has-text("Meet people through people you tr
 for (const href of ['privacy.html', 'terms.html', 'data-deletion.html']) assert.ok(await ann.page.locator(`.about a[href="${href}"]`).isVisible(), href);
 await t.noSideScroll(ann, 'public home page');
 await t.register(ann, '<img src=x onerror="window.__xss=1">Ann', 'ann.lee');
-await t.tab(ann, 'Discover'); await t.see(ann, 'Getting started'); assert.equal(await ann.page.locator('.public:visible').count(), 0, 'the public page is hidden once signed in');
+await t.tab(ann, 'Discover'); await t.see(ann, 'Other ways to find people'); assert.equal(await ann.page.locator('.public:visible').count(), 0, 'the public page is hidden once signed in');
 const edit = async (who) => { await t.tab(who, 'Profile'); await t.click(who, 'Edit profile'); await who.page.waitForSelector('#profForm'); };
-const setting = async (who, label) => { await t.tab(who, 'Profile'); if (label === 'Your data and account') { await who.page.click('button.rowlink:has-text("Settings")'); await who.page.click('button.rowlink:has-text("Download my data or delete")'); return; } if (label === 'Blocked people') { } await who.page.click(`button.rowlink:has-text("${label}")`); };
+const setting = async (who, label) => { await t.tab(who, 'Profile'); if (label === 'Your data and account') { await who.page.click('button.rowlink:has-text("Download my data or delete")'); return; } if (label === 'Blocked people') { } await who.page.click(`button.rowlink:has-text("${label}")`); };
 await edit(ann);
 assert.ok((await ann.page.textContent('#unameForm')).includes('@ann.lee'), 'username shown');
 assert.equal(await ann.page.evaluate(() => window.__xss), undefined, 'XSS must not execute');

@@ -25,9 +25,9 @@ await tess.page.click('#discForm button[type=submit]'); await t.see(tess, 'Saved
 // ---- Ava finds her by what she needs; the reason is stated, the intermediary is not named
 await ava.page.reload(); await t.tab(ava, 'Discover');
 const fit = await ava.page.evaluate(() => { const i = document.getElementById('un').getBoundingClientRect(); return i.bottom <= innerHeight; }); assert.ok(fit, 'search is still on the first screen');
-await t.moreWays(ava); await ava.page.click('button.rowlink:has-text("Needs-based search")'); await ava.page.waitForSelector('#needForm');
+await t.moreWays(ava); await ava.page.click('button.rowlink:has-text("By what you need")'); await ava.page.waitForSelector('#needForm');
 await ava.page.selectOption('#nd', 'business'); await ava.page.fill('#nq', 'someone experienced in biotechnology startups'); await ava.page.click('#needForm button[type=submit]');
-await ava.page.waitForSelector('#needForm .route.result:has-text("Tess Ward")'); await t.see(ava, 'self-declared'); await t.see(ava, 'Connected to you through two confirmed relationships');
+await ava.page.waitForSelector('#needForm .route.result:has-text("Tess Ward")'); await t.see(ava, 'self-declared'); await t.see(ava, 'You both know someone in common');
 const text = await ava.page.textContent('#needForm'); assert.ok(!text.includes('Carl Ito') && !text.includes('eng.carl'), 'the person in between is not named');
 await t.shot(ava, 'discover-by-need'); await t.noSideScroll(ava, 'discover by need');
 await t.tab(ava, 'Home'); await ava.page.waitForSelector('section.card:has-text("People on OLOra") .phcard:has-text("Tess Ward")'); assert.equal(await ava.page.locator('#moreFold section:has-text("People on OLOra")').count(), 0, 'not repeated in Discover');
@@ -63,11 +63,11 @@ await t.tab(ava, 'Home'); await ava.page.waitForSelector('section.card:has-text(
 assert.equal((await ava.page.textContent('section.card:has-text("Recent activity")')).includes('1 introduction accepted'), true); await t.shot(ava, 'your-week');
 // notification preference: progress updates can be hidden; the setting is honest about what it does not cover
 await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('button.update'); assert.ok(await ava.page.locator('button.update').count() > 0, 'there is a real update to hide');
-await t.tab(ava, 'Profile'); await ava.page.click('button.rowlink:has-text("Settings")'); await t.see(ava, 'Requests that need your answer are always shown'); await t.see(ava, 'Updates appear in the app');
+await t.tab(ava, 'Profile'); await ava.page.click('button.rowlink:has-text("Settings")'); await t.see(ava, 'Requests that need your answer are always shown'); await t.see(ava, 'Olora tells you only when someone answers you');
 await ava.page.uncheck('input[data-do=progressPref]'); await t.see(ava, 'Saved'); await t.shot(ava, 'settings-notifications'); await t.noSideScroll(ava, 'settings notifications');
 await ava.page.reload(); await t.tab(ava, 'Introduction'); await ava.page.waitForSelector('[data-intro]'); assert.equal(await ava.page.locator('button.update').count(), 0, 'progress updates are hidden');
 // someone with no network gets honesty, not invented people
-const nia = await join('nia', 'Nia Park', 'eng.nia'); await t.tab(nia, 'Home'); await t.see(nia, 'Members who chose to be discoverable on OLOra'); await t.see(nia, 'Discoverable on OLOra'); assert.equal(await nia.page.locator(':text("Connected to you through")').count(), 0, 'no invented connection'); await t.shot(nia, 'empty-network'); await t.noSideScroll(nia, 'empty discover');
+const nia = await join('nia', 'Nia Park', 'eng.nia'); await t.tab(nia, 'Home'); await nia.page.waitForSelector('section.card:has-text("People on Olora") .phcard'); await nia.page.waitForSelector('.home-start'); assert.equal(await nia.page.locator('.ph-why, :text("in common")').count(), 0, 'no invented connection'); await t.shot(nia, 'empty-network'); await t.noSideScroll(nia, 'empty discover');
 // ---- a declined introduction ends visibly where it stopped, and the person asking is told plainly
 await connect(nia, carl);
 await t.lookup(nia, 'eng.tess'); await t.click(nia, 'Yes, this is them'); await t.click(nia, 'Request introduction'); await nia.page.click('button[data-do=ask]'); await nia.page.waitForSelector('#composeForm');

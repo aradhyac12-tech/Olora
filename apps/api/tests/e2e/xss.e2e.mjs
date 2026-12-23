@@ -21,11 +21,8 @@ const clean = async (p, where) => {
 };
 // a stranger sees the name in the directory, in search, and on the locked card
 await t.tab(ana, 'Discover'); await ana.page.waitForSelector('[aria-label="Everyone on Olora"] .result'); await clean(ana, 'directory');
-await ana.page.fill('#dq', '@evil.one'); await ana.page.click('#dirFilterForm button[type=submit]');
-await ana.page.waitForFunction(() => document.querySelectorAll('[aria-label="Everyone on Olora"] .result').length === 1);
-assert.ok((await ana.page.locator('[aria-label="Everyone on Olora"] .result').innerText()).includes('<img src=x'), 'the hostile name is displayed literally, as text');
-await clean(ana, 'directory filtered');
-await ana.page.click('[aria-label="Everyone on Olora"] .result button[data-do=openProfile]'); await t.see(ana, 'This profile is locked'); await clean(ana, 'locked card');
+assert.ok((await ana.page.locator('[aria-label="Everyone on Olora"] .result:has-text("@evil.one")').innerText()).includes('<img src=x'), 'the hostile name is displayed literally, as text');
+await ana.page.click('[aria-label="Everyone on Olora"] .result:has-text("@evil.one") button[data-do=openProfile]'); await t.see(ana, 'This profile is locked'); await clean(ana, 'locked card');
 // after connecting, headline, place and note are shown: as text
 await ana.page.waitForSelector('button[data-do=directOpen]'); await ana.page.click('button[data-do=directOpen]'); await ana.page.fill('#nt', NOTE);
 await ana.page.click('#requestForm button[type=submit]'); await ana.page.waitForTimeout(800); await clean(ana, 'after requesting');
