@@ -91,7 +91,7 @@ const routePath = (req: FastifyRequest): string => req.routeOptions.url ?? req.u
 /** Fastify serves HEAD with the GET handler. */
 const routeMethod = (req: FastifyRequest): string => (req.method === 'HEAD' ? 'GET' : req.method);
 const AVATAR_ROUTE = '/v1/avatars/:key';
-const PUBLIC = new Set(['/v1/telegram/webhook', '/v1/idv/callback', '/v1/idv/didit', '/v1/email/events', '/v1/email/unsubscribe/:key', '/v1/app/release', '/v1/app/download', '/v1/auth/register', '/v1/auth/login', '/v1/auth/oauth/supabase', IG_CALLBACK, AVATAR_ROUTE]);
+const PUBLIC = new Set(['/v1/invites/card/:ref', '/v1/telegram/webhook', '/v1/idv/callback', '/v1/idv/didit', '/v1/email/events', '/v1/email/unsubscribe/:key', '/v1/app/release', '/v1/app/download', '/v1/auth/register', '/v1/auth/login', '/v1/auth/oauth/supabase', IG_CALLBACK, AVATAR_ROUTE]);
 /** One address may be tried this often per quarter hour, from anywhere. */
 const LOGIN_PER_ADDRESS = 20;
 /** Open to anonymous callers, but a valid session is still recognised. */

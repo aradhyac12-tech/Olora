@@ -58,7 +58,7 @@ await t.shot(arjun, '07-introduced'); await t.noSideScroll(arjun, 'introductions
 step('personal links: create and revoke');
 await t.tab(priya, 'Connections'); await t.moreWays(priya); await t.click(priya, 'Invitations'); await priya.page.click('#inviteMakeForm button[type=submit]'); await priya.page.waitForSelector('code.tok');
 const personal = (await priya.page.textContent('code.tok')).trim(); await t.click(priya, 'Revoke'); await priya.page.waitForSelector('.pill:has-text("revoked")');
-const late = await t.person('late'); await late.page.goto(personal); await t.see(late, 'no longer valid'); await t.shot(late, '08-revoked');
+const late = await t.person('late'); await late.page.goto(personal); await late.page.waitForSelector('h1:has-text("no longer open")'); assert.equal(await late.page.locator('text=Priya').count(), 0); await t.shot(late, '08-revoked');
 
 step('staff: identity check');
 await t.register(admin, 'Asha Admin', 'asha.admin'); grant(admin.email, 'admin');

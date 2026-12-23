@@ -10,7 +10,7 @@
 
   // ------------------------------------------------------------ helpers
   function plug() { var c = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; return c && c.OloraTap || null; }
-  function linkFor(token) { var base = O.cfg.publicUrl || (O.cap() ? 'https://olora.app/' : location.origin + location.pathname); return base.replace(/#.*$/, '') + '#/tap/' + token; }
+  function linkFor(token) { return O.siteUrl() + '#/tap/' + token; }
   function tokenFrom(text) {
     var s = String(text || '').trim(), m = /(?:#\/tap\/|olora:\/\/tap\/|[?&]tap=)([A-Za-z0-9_-]{32})(?![A-Za-z0-9_-])/.exec(s);
     if (m) return m[1];

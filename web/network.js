@@ -46,7 +46,7 @@
     if (p.done) body = '<p class="notice" role="status">' + esc(p.done) + '</p>';
     else if (p.loading) body = '<p class="meta"><span class="spin dark" aria-hidden="true"></span> Checking your invitation…</p>';
     else if (p.error) body = inviteProblem(p);
-    else body = '<h2>' + esc(p.data.invitedBy) + ' invited you to Olora</h2><p class="sub">Create an account or sign in to see the invitation and decide. Nothing happens until you do, and no profile exists for you now.</p>' +
+    else body = (p.data.inviter ? inviterCard(p.data.inviter) : '') + '<h2>' + esc(p.data.invitedBy) + ' invited you to Olora</h2><p class="sub">Create an account or sign in to see the invitation and decide. Nothing happens until you do, and no profile exists for you now.</p>' +
       button(p.data.kind === 'offnet' ? 'No thanks, decline this invitation' : 'Not interested', p.data.kind === 'offnet' ? 'inviteDeclineAnon' : 'inviteDismiss', {}, 'link', 'invite');
     return '<div class="card hl" id="inviteBanner">' + body + '</div>';
   });
@@ -60,7 +60,7 @@
     if (i.ownLink) return head + '<div class="card"><p class="empty">This is your own invitation link. Send it to the person you want to invite.</p>' + button('Continue', 'inviteDismiss') + '</div>';
     if (i.yourResponse) return head + '<div class="card"><p class="empty">You already ' + esc(i.yourResponse) + ' this invitation.</p>' + button('Continue', 'inviteDismiss') + '</div>';
     var off = i.kind === 'offnet';
-    return head + '<form class="card" id="inviteForm"><h2>' + esc(i.invitedBy) + ' invited you</h2>' +
+    return head + '<form class="card" id="inviteForm">' + (i.inviter ? inviterCard(i.inviter) : '') + '<h2>' + esc(i.invitedBy) + ' invited you</h2>' +
       (off ? '<p class="sub">' + esc(i.requestedBy) + ' asked ' + esc(i.invitedBy) + ' for an introduction to you. Accepting does not introduce you yet: you will still be asked separately, and can say no.</p>' :
         '<p class="sub">Accepting lets you send ' + esc(i.invitedBy) + ' a connection request, which they must confirm.</p>') +
       check('ivKnow', 'I know ' + i.invitedBy + ' — send them a connection request', off ? 'An introduction can only go through ' + i.invitedBy + ' if you both confirm this connection.' : '', !off) +
@@ -297,16 +297,21 @@
   // ================================================================ shareable links
   var fresh = Object.create(null); // tokens live only in memory, only until the person leaves
   O.resetHooks.push(function () { fresh = Object.create(null); });
-  function fullLink(l) { var base = O.cfg.publicUrl || (O.cap() ? '' : location.origin + location.pathname); return base ? base + l.paths.web : l.paths.app; }
+  /** Always a website address, also from the Android app: a chat turns it into a tappable link with a preview. A personal invitation opens the inviter's own page. */
+  function fullLink(l) { var base = O.siteUrl(); return base + (l.paths.page || l.paths.web); }
+  /** The inviter as others see them on the invitation. */
+  function inviterCard(p, line) {
+    return '<div class="inviter">' + O.avatar(p) + '<div><strong>' + esc(p.displayName) + '</strong>' + (p.username ? '<span class="meta">@' + esc(p.username) + '</span>' : '') + (p.headline ? '<span>' + esc(p.headline) + '</span>' : '') + (line ? '<span class="meta">' + esc(line) + '</span>' : '') + '</div></div>';
+  }
   function linkBox(l) {
     var url = fullLink(l);
-    return '<div class="notice" role="status"><strong>Private link, shown only now.</strong> Anyone who has it can use it, so send it only to the person it is for.<code class="tok">' + esc(url) + '</code>' +
-      '<div class="actions">' + button('Copy link', 'copy', { text: url }) + (navigator.share ? button('Share…', 'share', { text: url }, 'sec') : '') + '</div><p class="meta">Expires ' + esc(O.when(l.expiresAt)) + '.</p></div>';
+    return '<div class="notice" role="status">' + (l.paths.page && state.profile ? '<p class="meta">What they see:</p>' + inviterCard(state.profile, 'invited you to Olora · heyolora.com') : '') + '<strong>Private link, shown only now.</strong> Anyone who has it can use it, so send it only to the person it is for.<code class="tok">' + esc(url) + '</code>' +
+      '<div class="actions">' + button('Copy link', 'copy', { text: url }) + (navigator.share ? button('Share…', 'share', { text: url, name: l.paths.page && state.profile ? state.profile.displayName : '' }, 'sec') : '') + '</div><p class="meta">Expires ' + esc(O.when(l.expiresAt)) + '.</p></div>';
   }
-  O.DO.share = function (el) { navigator.share({ title: 'Invitation to Olora', url: el.getAttribute('data-text') }).catch(function () { /* closed by the person */ }); };
+  O.DO.share = function (el) { var who = el.getAttribute('data-name'); navigator.share({ title: 'Invitation to Olora', text: who ? who + ' invited you to Olora' : 'You are invited to Olora', url: el.getAttribute('data-text') }).catch(function () { /* closed by the person */ }); };
 
   O.views.invites = function () {
-    return O.subHeader('', 'Invite someone you know to Olora.', 'You get a private link and send it yourself, by any app you like. Olora sends nothing for you, and the link holds no personal details about you.') +
+    return O.subHeader('', 'Invite someone you know to Olora.', 'You get a private link and send it yourself, by any app you like. Whoever opens it sees your name, photo and headline.') +
       '<form class="card" id="inviteMakeForm"><h2>New invitation link</h2><label for="imUses">How many people may use it?</label><select id="imUses"><option value="1">1 person</option><option value="3">3 people</option><option value="10">10 people</option></select>' +
       '<label for="imDays">Valid for</label><select id="imDays"><option value="7">7 days</option><option value="1">1 day</option><option value="30">30 days</option></select>' + submit('Create link', 'inviteMake') +
       '<p class="meta">Opening a link never creates a connection on its own: you still confirm each person.</p></form>' + (fresh.personal ? linkBox(fresh.personal) : '') +

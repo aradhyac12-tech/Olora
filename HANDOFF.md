@@ -1,4 +1,10 @@
-# UPDATE 2026-12-23 (one place to find people) — newest, read first
+# UPDATE 2026-12-23 (invitation link = the inviter's page) — newest, read first
+- A personal invitation link is `https://heyolora.com/@name/<ref>#<token>`. `<ref>` is the link id (22 characters): it shows the inviter's name, photo, username and headline, and nothing else. The token stays after the `#`, so it reaches no server and no log; answering needs it.
+- The page is drawn by `api/invite.js` (a Vercel function, routed in `vercel.json`) because chat apps read the preview without running scripts. It asks `GET /v1/invites/card/:ref`; after 4 seconds without an answer it shows the page without the profile. Its look: `web/invite.css`, `web/invite.js`. Used, expired and revoked links show nobody.
+- Links made in the Android app were `olora://…`, which no chat makes tappable (`publicUrl` is empty in the live build). They are website links now (`Olora.siteUrl`). Tap to meet pointed to olora.app, which is not ours; it points to heyolora.com now.
+- No migration.
+
+# UPDATE 2026-12-23 (one place to find people)
 - **Introduction is the one place to find people.** Search on top, then the Constellation (design unchanged), your requests, other ways to find people, everyone. An opened person or result takes the place of the page; Back returns to it. There is no "Find people" screen: `data-k="search"` buttons and `?open=search` lead to Introduction with the search field ready.
 - **Removed from the app, at the owner's request:** Network insights, Explore your network, starting a request to reach someone who is not on Olora. Outside-Olora requests that already exist keep their cards until they end. The server addresses (`/v1/network/explore`, `/v1/insights/network`, `/v1/offnet`) are still there and tested.
 - **Tap to meet** is opened from Settings only (not Home, not the Orb).

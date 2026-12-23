@@ -23,7 +23,7 @@ E2E_EXTRA_ORIGINS="https://app.olora.localhost:${E2E_SPLIT_PORT:-8443}" SESSION_
 for _ in $(seq 1 50); do curl -sf "http://localhost:$PORT/healthz" >/dev/null && break; sleep 0.3; done
 curl -sf "http://localhost:$PORT/healthz" >/dev/null || { echo "FAILED: test server did not start"; exit 1; }
 status=0
-ALL="constellation idv tap findbar profilegate thread load quality a11y a11y2 signin passkeystate nav onboard access session directory xss contacts relationships trust orb notices speed polish gestures admin update ux engage setup home notif cookie cookiesplit simple"
+ALL="constellation idv tap findbar profilegate thread load quality a11y a11y2 signin passkeystate nav onboard access session directory xss contacts relationships trust orb notices speed polish gestures admin update ux engage setup home notif cookie cookiesplit simple invite"
 for t in ${E2E_ONLY:-$ALL}; do   # E2E_ONLY="session orb" reruns single journeys while debugging; CI always runs ALL
   if [ "$t" = cookie ]; then sed -i.bak2 's/"passwordSignup":true,/"passwordSignup":true,"cookieSession":true,/' "$TMP/web/config.js"; fi
   if [ "$t" = speed ]; then # offline launch is switched on only for this journey, with the service worker filled in as the build does it

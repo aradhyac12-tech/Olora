@@ -87,7 +87,7 @@ await clean(ana, 'trust'); await t.shot(ana, 'trust');
 // ---- 6. invitations and communities
 await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('button.rowlink:has-text("Invitations")'); await t.see(ana, 'Invite someone you know to Olora.');
 await ana.page.click('#inviteMakeForm button[type=submit]'); await ana.page.waitForSelector('code.tok'); const link = (await ana.page.textContent('code.tok')).trim();
-assert.ok(!/ana|lind|example\.test/i.test(link.replace(/^https?:\/\/[^/]+/, '')), 'the link holds no personal identifiers'); await t.see(ana, 'Expires'); await t.shot(ana, 'invites');
+assert.match(link, /\/@ana\.lind\/[\w-]{22}#[\w-]{43}$/, 'the inviter’s own page on the website'); assert.ok(!/example\.test/.test(link), 'never the email'); await t.see(ana, 'Expires'); await t.shot(ana, 'invites');
 await ana.page.click('button[data-do=inviteRevoke]'); await t.see(ana, 'Link revoked'); await ana.page.waitForSelector('.pill:has-text("revoked")');
 await t.tab(ana, 'Connections'); await t.moreWays(ana); await ana.page.click('button.rowlink:has-text("Communities")'); await t.see(ana, 'Joining does not connect you to anyone by itself'); await clean(ana, 'communities'); await t.shot(ana, 'communities');
 
