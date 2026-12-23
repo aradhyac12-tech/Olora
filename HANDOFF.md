@@ -3,6 +3,7 @@
 - The page is drawn by `api/invite.js` (a Vercel function, routed in `vercel.json`) because chat apps read the preview without running scripts. It asks `GET /v1/invites/card/:ref`; after 4 seconds without an answer it shows the page without the profile. Its look: `web/invite.css`, `web/invite.js`. Used, expired and revoked links show nobody.
 - Links made in the Android app were `olora://…`, which no chat makes tappable (`publicUrl` is empty in the live build). They are website links now (`Olora.siteUrl`). Tap to meet pointed to olora.app, which is not ours; it points to heyolora.com now.
 - No migration.
+- **Link preview:** `web/link-card.jpg` (1200 × 630) and the `og:` lines in `web/index.html`; an inviter without a photo gets the same picture.
 
 # UPDATE 2026-12-23 (one place to find people)
 - **Introduction is the one place to find people.** Search on top, then the Constellation (design unchanged), your requests, other ways to find people, everyone. An opened person or result takes the place of the page; Back returns to it. There is no "Find people" screen: `data-k="search"` buttons and `?open=search` lead to Introduction with the search field ready.

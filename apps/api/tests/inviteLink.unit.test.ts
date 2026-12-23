@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import { inviteRef, invitePaths, refToId } from '../src/growth/invites.ts';
 // @ts-expect-error plain JavaScript: the function that Vercel serves
 import { handle, page } from '../../../api/invite.js';
@@ -15,7 +16,7 @@ test('invite link: the public half is the link id, both ways; the token stays af
 test('invite page: the preview carries the name, the photo and the headline', () => {
   const h = page({ displayName: 'Ana Lind', username: 'ana.lind', headline: 'Doctor in Osh', avatarUrl: `/v1/avatars/${KEY}` }, 'https://heyolora.com', '/@ana.lind/x', API);
   for (const s of ['property="og:title" content="Ana Lind invited you to Olora"', `property="og:image" content="${API}/v1/avatars/${KEY}"`, 'property="og:site_name" content="Olora"', 'content="Doctor in Osh ·', 'https://heyolora.com/@ana.lind/x', '<h1>Ana Lind</h1>', 'heyolora.com</a>']) assert.ok(h.includes(s), s);
-  assert.ok(page({ displayName: 'Bo', username: null, headline: null, avatarUrl: null }, 'https://heyolora.com', '/', API).includes('content="https://heyolora.com/icon-512.png"'), 'no photo: the Olora icon');
+  assert.ok(page({ displayName: 'Bo', username: null, headline: null, avatarUrl: null }, 'https://heyolora.com', '/', API).includes('content="https://heyolora.com/link-card.jpg"'), 'no photo: the Olora picture');
 });
 test('invite page: hostile text and addresses stay text', () => {
   const evil = `"><script>alert(1)</script><img src=x onerror=alert(1)>`; const h: string = page({ displayName: evil, username: evil, headline: evil, avatarUrl: 'javascript:alert(1)' }, 'https://heyolora.com', '/', API);
@@ -30,4 +31,9 @@ test('invite page: over, sleeping server and nonsense each get an honest page', 
     let called = false; r = await ask(async () => { called = true; return new Response('{}'); }, '/api/invite?ref=../../v1/me'); assert.equal(r.status, 404); assert.equal(called, false, 'a malformed reference is never sent on');
     assert.match(r.headers.get('content-security-policy')!, /default-src 'none'/); assert.equal(r.headers.get('cache-control'), 'no-store');
   } finally { globalThis.fetch = real; }
+});
+test('website link: the preview has a picture small enough for WhatsApp, a full address and a description that is not cut off', () => {
+  const h = readFileSync(new URL('../../../web/index.html', import.meta.url), 'utf8'), v = (k: string) => new RegExp(`property="${k}" content="([^"]*)"`).exec(h)?.[1] ?? '';
+  assert.equal(v('og:image'), 'https://heyolora.com/link-card.jpg'); assert.ok(v('og:title').length <= 40 && v('og:description').length <= 45);
+  assert.ok(statSync(new URL('../../../web/link-card.jpg', import.meta.url)).size < 300_000);
 });
