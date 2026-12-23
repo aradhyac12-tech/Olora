@@ -910,7 +910,7 @@
   /** Seeing the list is reading it. They stay labelled "New" until the person leaves the tab. */
   function markSeen() {
     var n = state.inbox;
-    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('.updates')) return;
+    if (state.tab !== 'introductions' || state.sub || !n || !n.unread || !n.items.length || document.hidden || !root.querySelector('.updates') || root.querySelector('#introRest[hidden]')) return; // behind an open person or a search it was not seen
     var upTo = n.items[0].id, owner = state.owner; if (marking === upTo) return;
     marking = upTo;
     call('POST', '/v1/notifications/read', { upTo: upTo }).then(function () {

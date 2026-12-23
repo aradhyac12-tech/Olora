@@ -66,10 +66,10 @@ await colin.page.click('button[data-act=connector_accept]'); await badge(colin, 
 // ---- the target is told, opens it from the update, and answers; the requester sees the result without a reload
 await tara.page.reload(); await tara.page.waitForSelector('button.tab:has-text("Introduction") .badge');
 await t.tab(tara, 'Introduction'); await tara.page.click('button.update'); await tara.page.waitForSelector('[data-intro]:focus'); await t.shot(tara, '5-desktop'); await t.noSideScroll(tara, 'desktop updates');
-await t.tab(ria, 'Discover');
+await t.lookup(ria, 'colin.roy'); await ria.page.waitForSelector('.profile-card'); // on the same page, but with a person open: the updates are out of sight
 await tara.page.click('button[data-act=target_accept]'); await badge(tara, 'Introduction').waitFor({ state: 'detached' });
 await ria.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // what coming back to the app does
-await ria.page.waitForSelector('button.tab:has-text("Introduction") .badge.dot');
+await ria.page.waitForSelector('button.tab:has-text("Introduction") .badge.dot'); await ria.page.waitForTimeout(1000); assert.equal(await ria.page.locator('button.tab:has-text("Introduction") .badge.dot').count(), 1, 'not read while it could not be seen');
 await t.tab(ria, 'Introduction'); await t.see(ria, 'An introduction was accepted.');
 await ria.page.waitForSelector('button.tab:has-text("Introduction") .badge', { state: 'detached' });
 await ria.page.reload(); await t.tab(ria, 'Introduction'); await t.see(ria, 'An introduction was accepted.'); assert.equal(await ria.page.locator('.update.new').count(), 0, 'read stays read');
