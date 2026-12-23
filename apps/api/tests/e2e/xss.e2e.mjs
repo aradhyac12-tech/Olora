@@ -21,6 +21,8 @@ const clean = async (p, where) => {
 };
 // a stranger sees the name in the directory, in search, and on the locked card
 await t.tab(ana, 'Discover'); await ana.page.waitForSelector('[aria-label="Everyone on Olora"] .result'); await clean(ana, 'directory');
+const evilRow = ana.page.locator('[aria-label="Everyone on Olora"] .result:has-text("@evil.one")'), more = ana.page.locator('button[data-do=dirMore]'); // the list is A to Z, a page at a time: read on until she appears
+for (let i = 0; i < 20 && !(await evilRow.count()) && await more.count(); i++) { const n = await ana.page.locator('[aria-label="Everyone on Olora"] .result').count(); await more.click(); await ana.page.waitForFunction((x) => document.querySelectorAll('[aria-label="Everyone on Olora"] .result').length > x, n); }
 assert.ok((await ana.page.locator('[aria-label="Everyone on Olora"] .result:has-text("@evil.one")').innerText()).includes('<img src=x'), 'the hostile name is displayed literally, as text');
 await ana.page.click('[aria-label="Everyone on Olora"] .result:has-text("@evil.one") button[data-do=openProfile]'); await t.see(ana, 'This profile is locked'); await clean(ana, 'locked card');
 // after connecting, headline, place and note are shown: as text
