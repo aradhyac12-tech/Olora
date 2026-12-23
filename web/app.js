@@ -241,11 +241,13 @@
   function cap() { return window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; }
   function redirectUri() { return cap() ? (cfg.appScheme || 'olora') + '://auth/callback' : location.origin + location.pathname; }
   function oauthEnabled() { return !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.crypto && crypto.subtle); }
-  function startGoogle() {
+  /** Returns the access token of a Google sign-in made only to prove who is here (see google.confirm): nobody is signed in, out or switched by it. */
+  var googleConfirmed = null;
+  function startGoogle(purpose) {
     var verifier = randomVerifier(), stateVal = randomVerifier().slice(0, 24);
     try { if (apiBase()) fetchT(apiBase() + '/healthz', { method: 'GET' }, 60000).catch(function () {}); } catch (e) { /* the API wakes while Google asks */ }
     return crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function (d) {
-      localStorage.setItem(PKCE, JSON.stringify({ v: verifier, s: stateVal, t: Date.now() }));
+      localStorage.setItem(PKCE, JSON.stringify({ v: verifier, s: stateVal, t: Date.now(), p: purpose || '', u: purpose ? (load(KEY) || {}).userId : '' }));
       var u = cfg.supabaseUrl.replace(/\/+$/, '') + '/auth/v1/authorize?provider=google&flow_type=pkce&code_challenge=' + b64url(d) +
         '&code_challenge_method=s256&redirect_to=' + encodeURIComponent(redirectUri() + '?wcim_state=' + encodeURIComponent(stateVal));
       var c = cap();
@@ -263,8 +265,10 @@
       body: JSON.stringify({ auth_code: code, code_verifier: saved.v }) }, 20000)
       .catch(function () { throw { code: 'OAUTH_NETWORK' }; })
       .then(function (r) { if (!r.ok) { throw { code: 'OAUTH_EXCHANGE', status: r.status }; } return r.json(); })
-      .then(function (j) { var go = function () { return call('POST', '/v1/auth/oauth/supabase', { accessToken: j.access_token }, { anon: true }); }; var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); }; var again = function (e) { return e && (e.code === 'NETWORK' || e.code === 'TIMEOUT'); }; return go().catch(function (e) { if (!again(e)) throw e; return wait(1500).then(go).catch(function (e2) { if (!again(e2)) throw e2; return wait(4000).then(go); }); }); })
-      .then(signedIn);
+      .then(function (j) {
+        if (saved.p) { if (!googleConfirmed || (load(KEY) || {}).userId !== saved.u) throw { code: 'OAUTH_STATE' }; googleConfirmed(saved.p, j.access_token); return null; }
+        var go = function () { return call('POST', '/v1/auth/oauth/supabase', { accessToken: j.access_token }, { anon: true }); }; var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); }; var again = function (e) { return e && (e.code === 'NETWORK' || e.code === 'TIMEOUT'); }; return go().catch(function (e) { if (!again(e)) throw e; return wait(1500).then(go).catch(function (e2) { if (!again(e2)) throw e2; return wait(4000).then(go); }); }); })
+      .then(function (j) { if (j) signedIn(j); });
   }
   // Deep links: olora://introduction/<id> (also ?intro=<id> on the web) opens that introduction once signed in.
   function ss(fn) { try { return fn(window.sessionStorage); } catch (e) { return null; } }
@@ -1699,7 +1703,7 @@
   if (c0) document.body.classList.add('native');
   // The Google tab was closed and no callback arrived. Say so, instead of leaving a login screen that seems to ignore the person.
   if (c0 && c0.Browser && c0.Browser.addListener) c0.Browser.addListener('browserFinished', function () {
-    setTimeout(function () { if (!load(KEY) && localStorage.getItem(PKCE) && !isBusy('auth')) toast('Google sign-in did not return to the app. Try again.'); }, 1500);
+    setTimeout(function () { var g = load(PKCE); if (g && (!load(KEY) || g.p) && !isBusy('auth')) { if (g.p) localStorage.removeItem(PKCE); toast('Google sign-in did not return to the app. Try again.'); } }, 1500);
   });
   // A sleeping free-tier server is woken by wakeApi below, as soon as this script runs (also on the login screen).
   // Website download button: show the newest app file an administrator uploaded (the installed app has its own update card instead).
@@ -1719,7 +1723,8 @@
     state: state, cfg: cfg, call: call, explain: explain, esc: esc, uuid: uuid, load: load, save: save, run: run, act: act, toast: toast, render: render, spin: spin, isBusy: isBusy, val: val, clearDraft: clearDraft,
     haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
     refresh: refresh, calm: calm, phoneBlock: phoneBlock, root: root, setView: setView, signedIn: signedIn, signOutHere: function () { pushLocalClear(); localStorage.removeItem(KEY); wipe(); },
-    google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); } },
+    google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); },
+      /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },
     subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, KEY: KEY,
     views: views, hubs: hubs, accessHint: accessHint, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
    

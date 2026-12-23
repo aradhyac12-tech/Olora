@@ -1,6 +1,7 @@
 # UPDATE 2026-12-23 (passkeys in the Android app) — newest, read first
 - FOUND: the phone asked for passkey options and never came back (Render log, 2026-12-22 23:25Z sign-in, 2026-12-18 11:50Z add). `ANDROID_CERT_SHA256` was set neither in Vercel nor Render, so `/.well-known/assetlinks.json` did not exist (Android refuses) and the API would have refused the app's origin as well.
 - FIXED: the fingerprint is in `android-signing.json`, read by `scripts/assetlinks.mjs` (web build) and `auth/config.ts` (API). It equals the certificate printed by the APKForge build of 2026-12-22 23:22Z. Signing in never fails silently any more.
+- FIXED: "sign in again to add a passkey". An account without a password (Google) needs a sign-in from the last 24 hours, but sessions last 30 days, so it nearly always meant signing out. The card now offers "Confirm with Google": `POST /v1/account/passkeys/options` accepts `googleToken`, checked by `AuthService.confirmGoogle` against the same account's Google identity. No session is made, ended or switched.
 - EXECUTED: see the commit's CI run. NOT RUN: a passkey on a real phone. Android may keep the earlier refusal for a while.
 
 # UPDATE 2026-12-23 (Introduction Constellation kept, fixes underneath) — newest, read first

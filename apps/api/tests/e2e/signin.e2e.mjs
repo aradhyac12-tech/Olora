@@ -1,6 +1,7 @@
 // Browser e2e: email codes, forgotten password, passkeys (Chromium's virtual authenticator) and "Sign-in and security",
 // through the real UI, app and PostgreSQL. Usage: node signin.e2e.mjs <webDir> <baseUrl> <shotsDir>
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import * as t from './support.mjs';
 
 await t.start();
@@ -88,6 +89,23 @@ await back.page.route('**/v1/auth/oauth/supabase', (r) => r.fulfill({ status: 20
 await back.page.goto(`${t.base}/?wcim_state=state-1&code=returned`); await back.page.waitForSelector('.tabs'); assert.ok(!back.page.url().includes('code='), 'the one-time code leaves the address bar');
 const linked = await t.person('signinlink');
 await linked.page.goto(`${t.base}/?intro=11111111-1111-1111-1111-111111111111`); await linked.page.waitForSelector('#authForm');
+
+
+// ---- signed in with Google days ago: adding a passkey asks Google again IN PLACE. Nobody signs out, a different Google account is refused, and the right one adds the passkey.
+const gina = await t.person('signingina'), g = gina.page; let pick = 'other';
+await gina.ctx.route('**/config.js', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()).replace('"supabaseUrl":""', '"supabaseUrl":"https://google.stand-in.test"').replace('"supabaseAnonKey":""', '"supabaseAnonKey":"k"') }); });
+await gina.ctx.route('https://google.stand-in.test/auth/v1/authorize**', (r) => r.fulfill({ status: 302, headers: { location: new URL(r.request().url()).searchParams.get('redirect_to') + '&code=' + pick + Date.now() } }));
+await gina.ctx.route('https://google.stand-in.test/auth/v1/token**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }, body: JSON.stringify({ access_token: `google-${pick}-${'x'.repeat(30)}` }) }));
+const gKeys = await gina.ctx.newCDPSession(g); await gKeys.send('WebAuthn.enable');
+await gKeys.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+pick = 'gina'; await g.goto(t.base); await g.click('button.google'); await t.agree(gina); await t.chooseUsername(gina, 'gina.google');
+const token = () => g.evaluate(() => JSON.parse(localStorage.getItem('wcim.session')).token), mine = await token();
+const db = (q) => execFileSync('psql', [process.env.DATABASE_URL, '-X', '-q', '-t', '-A', '-c', q]).toString().trim(); db(`update auth_sessions set created_at = now() - interval '3 days' where user_id = (select id from users where email = 'gina@google.test')`);
+const toSecurity = async () => { await t.tab(gina, 'Profile'); await g.click('button.rowlink:has-text("Account & security")'); await g.waitForSelector('#passkeyForm'); };
+await toSecurity(); await g.click('#passkeyForm button[type=submit]'); await g.waitForSelector('button[data-do=keyGoogle]'); await t.see(gina, 'You stay signed in'); await t.noSideScroll(gina, 'confirm with Google'); await t.shot(gina, 'confirm-google');
+pick = 'other'; await g.click('button[data-do=keyGoogle]'); await t.see(gina, 'That is a different Google account'); assert.equal(await token(), mine, 'still the same person, still signed in'); assert.equal(await g.locator('.key-row').count(), 0);
+pick = 'gina'; await g.waitForSelector('button[data-do=keyGoogle]'); await g.click('button[data-do=keyGoogle]'); await t.see(gina, 'Passkey added'); await g.waitForSelector('.key-row'); assert.equal(await token(), mine, 'never signed out');
+assert.equal(db(`select count(*) from users where email = 'other@google.test'`), '0', 'the other Google account did not get an Olora account'); assert.ok(!g.url().includes('code='));
 
 await t.stop();
 t.done('E2E signin');

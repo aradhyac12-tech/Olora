@@ -263,6 +263,7 @@
       var add = !s.passkeysAvailable ? '<p class="meta">Passkeys are not switched on for this server.</p>'
         : !options ? '<p class="meta">Checking this device…</p>'
         : !here ? '<p class="meta">' + (O.cap() ? 'This version of the app cannot add passkeys. Add one at ' + esc(rp ? rp.rpId : 'the website') + '.' : 'This browser cannot add a passkey here.') + '</p>'
+        : ask4 && !s.password ? '<div class="inner" role="status"><p><strong>Confirm it’s you</strong></p><p class="meta">Choose the Google account you use for Olora. You stay signed in, then add the passkey.</p><button type="button" class="google" data-do="keyGoogle"' + (isBusy('auth') ? ' disabled' : '') + '>' + O.google.logo + 'Confirm with Google</button></div>'
         : '<form id="passkeyForm" class="inner">' + (s.password ? secret('kpw', 'Your password', 'autocomplete="current-password" required') : '') +
           submit('Add a passkey', 'passkeyAdd') + '</form>';
       return '<div class="card"><h2>Passkeys</h2><p class="sub">Sign in with your fingerprint, face or screen lock. Nothing to remember, and it cannot be typed into a fake site.</p>' + list + add + '</div>' +
@@ -274,19 +275,32 @@
   };
   function reload() { O.stale('security'); }
   function wipeSecrets() { secrets = Object.create(null); Array.prototype.forEach.call(O.root.querySelectorAll('[data-secret]'), function (e) { e.value = ''; }); }
-  O.FORMS.passkeyForm = function () {
-    var pw = O.val('kpw'), needs = !!document.getElementById('kpw');
-    if (needs && !pw) { toast('Enter your password first.'); return; }
+  // Adding a passkey needs fresh proof that it is you: the password, or a sign-in from the last day. Without either, Google confirms it here and nobody has to sign out.
+  var ask4 = false, proof = null; // ask4: show the Google step. proof: Google's answer, in memory only, so that a closed sheet can be tried again
+  O.resetHooks.push(function () { ask4 = false; proof = null; });
+  function freshProof() { return proof && Date.now() - proof.at < 10 * 60 * 1000 ? proof.token : null; }
+  function addPasskey(body) {
     run(function () {
-      return call('POST', '/v1/account/passkeys/options', needs ? { password: pw } : {}).then(function (a) {
+      return call('POST', '/v1/account/passkeys/options', body).then(function (a) {
         return device('create', a.options).then(function (response) { return call('POST', '/v1/account/passkeys', { ticket: a.ticket, response: response }); });
-      }).then(function () { wipeSecrets(); reload(); toast('Passkey added', true); }).catch(function (e) {
-        if (e && e.code === 'INVALID_CREDENTIALS') toast('That password is not right.');
-        else if (e && e.code === 'REAUTH_REQUIRED') toast('Sign in again (Google or email), then add the passkey from this page.');
+      }).then(function () { proof = null; ask4 = false; wipeSecrets(); reload(); toast('Passkey added', true); }).catch(function (e) {
+        if (e && e.code === 'INVALID_CREDENTIALS') { if (body.googleToken) { proof = null; ask4 = true; toast('That is a different Google account. Choose the one you use for Olora.'); } else toast('That password is not right.'); }
+        else if (e && e.code === 'REAUTH_REQUIRED') { if (O.google.enabled()) { ask4 = true; proof = null; } else toast('Sign out, sign in again, then add the passkey from this page.'); }
         else soft(e);
       });
     }, 'passkeyAdd');
+  }
+  O.FORMS.passkeyForm = function () {
+    var pw = O.val('kpw'), needs = !!document.getElementById('kpw'), g = freshProof();
+    if (needs && !pw) { toast('Enter your password first.'); return; }
+    addPasskey(needs ? { password: pw } : g ? { googleToken: g } : {});
   };
+  O.DO.keyGoogle = function () { O.google.confirm('passkey'); };
+  O.google.onConfirmed(function (purpose, token) {
+    if (purpose !== 'passkey') return;
+    proof = { token: token, at: Date.now() }; ask4 = false; O.go('security');
+    setTimeout(function () { addPasskey({ googleToken: token }); }, O.cap() ? 700 : 0); // in the app, the Google tab closes first
+  });
   O.FORMS.passForm = function () {
     var now = O.val('cpw'), next = O.val('npw2');
     if (!now || next.length < 10) { toast(!now ? 'Enter your current password.' : 'Use at least 10 characters for the new password.'); return; }
