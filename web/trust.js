@@ -12,7 +12,7 @@
   function pill(text, cls) { return '<span class="pill ' + (cls || 'mute') + '">' + esc(text) + '</span>'; }
   function opts(list, labels) { return list.map(function (k) { return '<option value="' + k + '">' + esc(labels[k] || k) + '</option>'; }).join(''); }
   function words(s) { return String(s || '').replace(/_/g, ' '); }
-  var ALIAS = { overview: 'verification', contact: 'verification', identity: 'verification', affiliation: 'verification', education: 'verification', community: 'verification', people: 'verification', privacy: 'verification', safety: 'help', history: 'help', report: 'help', decisions: 'help' }; // old section names still open the right one
+  var ALIAS = { photo: 'verification', age: 'verification', overview: 'verification', contact: 'verification', identity: 'verification', affiliation: 'verification', education: 'verification', community: 'verification', people: 'verification', privacy: 'verification', safety: 'help', history: 'help', report: 'help', decisions: 'help' }; // old section names still open the right one
   var REASON = { document_not_acceptable: 'The document could not be accepted.', person_mismatch: 'The person did not match the document.', name_mismatch: 'The name on the document did not match your profile name.', could_not_complete_check: 'The check could not be completed.',
     suspected_fraud: 'The reviewer suspected fraud.', schedule_live_check: 'The reviewer needs to arrange a live check with you.', name_clarification: 'The reviewer needs you to clarify your name.', new_evidence: 'New information came to light.', issued_in_error: 'It was issued in error.',
     impersonation_confirmed: 'An impersonation report was confirmed.', name_changed: 'Your display name changed, so the earlier check no longer applies.', not_confirmed: 'It could not be confirmed.', insufficient_information: 'There was not enough information.', no_longer_affiliated: 'The affiliation has ended.', other: 'See the reviewer’s decision.' };
@@ -30,7 +30,7 @@
 
   // ================================================================ sections
   var S = Object.create(null);
-  function restrictionNotice(t) { return t.access.restricted.length ? '<div class="notice" role="alert"><strong>Your account has a restriction.</strong> ' + button('See the decision and appeal', 'go', { to: 'trust', arg: 'decisions' }, 'sec') + '</div>' : ''; }
+  function restrictionNotice(t) { if (t.access.restricted.indexOf('age_hold') >= 0) return ''; return t.access.restricted.length ? '<div class="notice" role="alert"><strong>Your account has a restriction.</strong> ' + button('See the decision and appeal', 'go', { to: 'trust', arg: 'decisions' }, 'sec') + '</div>' : ''; }
 
   S.contact = function (t) {
     var c = t.contact, p = c.pendingCode, body;
@@ -169,6 +169,44 @@
     var head = '<span><strong>' + esc(label) + '</strong>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span>' + pill(st[0], st[1]);
     return '<li class="v-row' + (ok ? ' ok' : '') + '" data-v="' + k + '">' + (body ? '<button type="button" class="v-head" data-do="vRow" data-k="' + k + '" aria-expanded="' + open + '">' + head + '</button>' : '<div class="v-head">' + head + '</div>') + (open ? '<div class="v-body">' + body + '</div>' : '') + '</li>';
   }
+  // ------------------------------------------------------------------ photo, age and identity: four lines, one state and one action each
+  O.CHECK_WHY = {
+    no_face: 'We could not see a face in every picture. Hold the phone at eye level.', several_faces: 'There was more than one face. Do this alone.', too_far: 'You were too far away. Hold the phone closer.', too_dark: 'It was too dark. Face a window or a lamp.', bad_light: 'The light was too strong or too flat. Try another place.', blurred: 'The pictures were blurred. Hold the phone still.',
+    not_facing: 'Look straight at the camera when asked.', movement_missed: 'We could not see one of the movements. Turn your head a little further, and keep your eyes in the picture.', face_changed: 'The face was not the same in every picture.', profile_no_face: 'There is no clear face on your profile photo. Choose another photo.', profile_several_faces: 'There is more than one person on your profile photo. Choose a photo of only you.', profile_unclear: 'Your profile photo is not clear enough. Choose another photo.',
+    not_same_person: 'The live pictures did not match your profile photo. Use a recent photo of yourself.', not_sure: 'We could not tell with certainty. Try better light, or ask a person to look.', needs_a_person: 'A person has to look at this one.', picture_reused: 'Please use the live camera.', interrupted: 'The check was interrupted. Please try again.', try_later: 'Something went wrong on our side. Please try again in a few minutes.', busy: 'Many people are checking right now. Please try again in a few minutes.', photo_changed: 'You changed your photo, so it needs a new check.', too_old: 'The check is a year old. Please do it again.', removed_by_you: 'You removed it.', cancelled: 'You cancelled it.', not_finished: 'You did not finish it.', incomplete: 'You did not finish it.',
+    document_unreadable: 'The document picture could not be opened.', document_expired: 'This document has expired. Use one that is valid.', not_reviewed_in_time: 'Nobody could look at it in time, so the pictures were deleted. Please send it again.', picture_unclear: 'The picture was not clear enough.', part_missing: 'Part of the document was missing in the picture.', name_clarification: 'The name needs to be clearer. Check the name you typed.', under_18: 'The document shows that you are under 18.', document_not_acceptable: 'This document could not be accepted.', document_looks_altered: 'The document could not be accepted.', person_mismatch: 'The person did not match the document.', name_mismatch: 'The name did not match your profile name.', suspected_fraud: 'It could not be accepted.', new_evidence: 'New information came to light.', issued_in_error: 'It was given by mistake.', impersonation_confirmed: 'A report was confirmed.', name_changed: 'You changed your name, so it needs a new review.', other: 'It could not be confirmed.'
+  };
+  var CST = { not_started: ['Not started', 'mute'], pending: ['Not finished', 'warn'], processing: ['Working…', ''], needs_action: ['Try again', 'warn'], under_review: ['In review', ''], verified: ['Confirmed', 'ok'], rejected: ['Not accepted', 'bad'], expired: ['Needs renewing', 'warn'], revoked: ['Removed', 'mute'] };
+  var ckScript = null;
+  function openCheck(kind, appeal) { ckScript = ckScript || new Promise(function (ok, bad) { var s = document.createElement('script'); s.src = 'checks.js'; s.onload = ok; s.onerror = function () { ckScript = null; bad(new Error('offline')); }; document.head.appendChild(s); });
+    ckScript.then(function () { O.CHECK_RESET(kind); if (appeal) O.CHECK_APPEAL(); O.go('checks', kind); }, function () { O.toast('Could not load this page. Check your connection.'); }); }
+  O.DO.checkOpen = function (el) { openCheck(el.getAttribute('data-k'), el.getAttribute('data-appeal') === '1'); };
+  O.DO.checkRemove = function (el) { var k = el.getAttribute('data-k'); O.act(function () { return call('POST', '/v1/checks/remove', { dimension: k }).then(done(function () { O.stale('checks'); })); }, 'Removed', [], 'checks'); };
+  O.DO.checkShown = function (el) { O.act(function () { return call('PUT', '/v1/checks/shown', { dimension: el.getAttribute('data-k'), shown: el.checked }).then(done(function () { O.stale('checks'); })); }, 'Saved', [], 'checks'); };
+  O.DO.checkCancel = function () { O.act(function () { return call('POST', '/v1/checks/document/cancel', {}).then(done(function () { O.stale('checks'); })); }, 'Cancelled. The pictures were deleted.', [], 'checks'); };
+  function checkRow(k, label, x, about, action, doc) {
+    var st = x.status, why = x.reason && st !== 'verified' ? O.CHECK_WHY[x.reason] || '' : '', body = '<p class="meta">' + esc(about) + '</p>' + (why ? '<p class="sub">' + esc(why) + '</p>' : '');
+    if (st === 'verified') body += (k === 'identity' ? '' : '<label class="switch"><input type="checkbox" data-do="checkShown" data-k="' + k + '"' + (x.shown ? ' checked' : '') + '> <span>Others can see this</span></label>' + button('Remove', 'checkRemove', { k: k }, 'link', 'checks'));
+    else if (st === 'under_review') body += '<p class="sub">A person at Olora will look at it. You will get an email.</p>' + (k !== 'photo' ? button('Cancel and delete the pictures', 'checkCancel', {}, 'link', 'checks') : '');
+    else if (st === 'processing') body += '<p class="sub">The pictures are being read. This can take a minute.</p>' + button('Refresh', 'retry', { k: 'checks' }, 'sec');
+    else if (st === 'rejected' && doc) body += doc.canAppeal ? button('Ask for another look', 'checkOpen', { k: k, appeal: '1' }, 'sec') : '<p class="meta">You can send another document 24 hours after the decision.</p>' + button('Send another document', 'checkOpen', { k: k }, 'sec');
+    else body += button(action, 'checkOpen', { k: k });
+    return vRow(k, label, CST[st] || CST.not_started, st === 'verified' ? (x.verifiedAt ? 'Confirmed ' + O.when(x.verifiedAt) : '') : { photo: 'That your photo is really you', age: 'That you are 18 or older', identity: 'Your name, by a reviewer' }[k], body);
+  }
+  function accountRow(t, ph) {
+    var c = t.contact, p = ph && (ph.verified || ph.deliveryAvailable || ph.telegramAvailable), ok = c.verified || (ph && ph.verified);
+    var body = '<p class="meta">Shows that the email or number is yours. It does not show who you are.</p>' + (c.verified ? '<p class="sub">Email confirmed ' + esc(O.when(c.verifiedAt)) + '.</p>' : S.contact(t)) + (p ? '<h3>Mobile number</h3>' + (ph.verified ? '<p class="sub">Confirmed. Only you and Olora’s administrators see it.</p>' : O.phoneBlock(true)) : '');
+    return vRow('email', 'Account', ok ? ['Confirmed', 'ok'] : ['Not confirmed', 'mute'], c.verified && ph && ph.verified ? 'Email and mobile number' : c.verified ? 'Email' : ph && ph.verified ? 'Mobile number' : c.email, body);
+  }
+  function fourRows(t, ph, d) {
+    var i = t.identity, old = /^(requested|in_review|needs_info)$/.test(i.status) && !(d.document && d.document.wantsIdentity && d.document.status === 'under_review');
+    if (vOpen === 'phone') vOpen = 'email';
+    var rows = [accountRow(t, ph), checkRow('photo', 'Photo', d.photo, 'You follow a few movements in front of the camera and Olora compares your face with your profile photo. It does not confirm your name.', d.photo.status === 'not_started' ? 'Confirm my photo' : 'Try again')];
+    if (d.available.document || d.age.status !== 'not_started') rows.push(checkRow('age', 'Age', d.age, 'A reviewer looks at a passport or identity card. Your birth date is not kept.', d.age.status === 'not_started' ? 'Check my age' : 'Continue', d.document));
+    if (old) rows.push(vRow('identity', 'Identity', IST[i.status], 'Optional', S.identity(t)));
+    else if (d.available.document || d.identity.status !== 'not_started') rows.push(checkRow('identity', 'Identity', d.identity, 'A reviewer compares your document, your face and your name. It ends if you change your display name.', d.identity.status === 'not_started' ? 'Review my identity' : 'Continue', d.document));
+    return rows;
+  }
   S.verification = function (t) {
     var c = t.contact, i = t.identity, ph = O.res('phone', '/v1/contact/phone', 'contact'), rows = [];
     if (c.verified || c.deliveryAvailable) rows.push(vRow('email', 'Email', c.verified ? ['Verified', 'ok'] : ['Not verified', 'mute'], c.verified ? 'Confirmed ' + O.when(c.verifiedAt) : c.email, c.verified ? '' : S.contact(t)));
@@ -177,14 +215,23 @@
     var hosted = O.idvReal && O.idvReal();
     if (hosted && (hosted.st[1] === 'ok' || !/^(requested|in_review|needs_info|verified)$/.test(i.status))) rows.push(vRow('identity', 'Identity', hosted.st, 'Optional', O.idvCard()));
     else if (i.available || i.status !== 'none') rows.push(vRow('identity', 'Identity', IST[i.status] || ['Not verified', 'mute'], i.status === 'verified' ? 'Checked ' + O.when(i.verifiedAt) + ' · until ' + O.when(i.expiresAt) : 'Optional', S.identity(t)));
-    var shown = (t.claims || []).filter(function (x) { return x.status === 'verified' && x.visibility === 'shown' && x.type !== 'community'; }).map(function (x) { return x.title; });
+    var d = O.res('checks', '/v1/checks', 'checks'); if (d && d.available.photo) rows = fourRows(t, ph, d);
+    var shown = (t.claims || []).filter(function (x) { return x.status === 'verified' && x.visibility === 'shown' && x.type !== 'community'; }).map(function (x) { return x.title; }); if (d) [['photo', 'Photo'], ['age', 'Age']].forEach(function (k) { if (d[k[0]].status === 'verified' && d[k[0]].shown) shown.push(k[1]); });
     return restrictionNotice(t) + '<div class="card"><ul class="v-list">' + rows.join('') + '</ul></div>' +
       '<div class="card list"><button type="button" class="rowlink stack" data-do="go" data-to="privacy"><span><strong>What others see</strong><small>' + esc(shown.length ? shown.join(', ') : 'Nothing, unless you choose to show it') + '</small></span></button><button type="button" class="rowlink" data-do="trustSection" data-k="help">Report a problem, or see past decisions</button></div>';
   };
+  // ------------------------------------------------------------------ gender: only what a person says about themselves. Never checked, never guessed, never required.
+  O.genderBlock = function () {
+    var g = O.res('gender', '/v1/profile/gender', 'gender'); if (!g) return ''; var v = state.draft.gv !== undefined ? state.draft.gv : g.value || '';
+    return '<form class="card" id="genderForm"><h2>Gender (optional)</h2><p class="sub">Your own words. Olora never checks or guesses it.</p><label for="gv">I am</label><select id="gv">' + [['', 'Not filled in'], ['man', 'A man'], ['woman', 'A woman'], ['self_described', 'I describe it myself'], ['not_said', 'I prefer not to say']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+      (v === 'self_described' ? '<label for="gt">In my words</label><input id="gt" maxlength="40" required value="' + esc(g.selfText || '') + '">' : '') + (v && v !== 'not_said' ? '<label class="switch"><input type="checkbox" id="gs"' + (g.shown ? ' checked' : '') + '> <span>Show it to my connections</span></label>' : '') + submit('Save', 'gender', 'sec') + '</form>';
+  };
+  O.changeHooks.push(function (e) { if (e.id === 'gv') { state.draft.gv = e.value; O.render(); } if (e.getAttribute('data-do') === 'checkShown') O.DO.checkShown(e); });
+  O.FORMS.genderForm = function () { var v = val('gv') || null, b = { value: v, shown: checked('gs') }; if (v === 'self_described') b.selfText = val('gt').trim(); O.act(function () { return call('PUT', '/v1/profile/gender', b).then(function () { delete state.draft.gv; delete state.draft.gt; O.stale('gender'); }); }, 'Saved', [], 'gender'); };
   S.people = function (t) { return S.verification(t); };
   O.views.trust = function (section) {
     // "Confirm my email" and the like open that line at once, one time; after that the person opens and closes lines.
-    var first = { contact: 'email', identity: 'identity' }[section]; if (first) { vOpen = first; if (state.sub) state.sub.arg = 'verification'; }
+    var first = { contact: 'email', identity: 'identity', photo: 'photo', age: 'age' }[section]; if (first) { vOpen = first; if (state.sub) state.sub.arg = 'verification'; }
     section = ALIAS[section] || section; if (!S[section] || section === 'overview') section = 'verification';
     if (section === 'help') return '<button type="button" class="ghost back" data-do="trustSection" data-k="verification">← Verification</button>' + O.pageHead('Report a problem') + S.help();
     return O.subHeader('', 'Verification', 'Optional. It helps people trust that you are you.') + withTrust(S[section]);

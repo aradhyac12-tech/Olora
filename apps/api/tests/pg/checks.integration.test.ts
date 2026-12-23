@@ -1,0 +1,160 @@
+// Photo, age and document checks against the real API and PostgreSQL. The part that looks at pictures is replaced here, so that every rule around it can be attacked;
+// what it really sees is tested with real pictures in vision.real.test.ts.
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { closeDb, num, q, skip, world, type Member, type WorldOptions } from './trustHarness.ts';
+import type { DocumentFacts, LiveAnswer, Vision } from '../../src/vision/client.ts';
+import type { FrameFacts, Step } from '../../src/trust/checks/decide.ts';
+import { jpeg, segment } from '../jpegFixture.ts';
+import { checkDigit } from '../../src/trust/idv/passport.ts';
+after(closeDb);
+
+let seq = 0;
+/** A different file every time, like a camera. */
+const pic = (side = 480): string => { const b = jpeg({ side, scan: 1200 }); seq++; return Buffer.concat([b.subarray(0, 2), segment(0xdd, Buffer.from([seq >> 8, seq & 255])), b.subarray(2)]).toString('base64'); };
+const good: FrameFacts = { faces: 1, yaw: 0, eyes: 80, light: 130, contrast: 40, sharp: 12 }, at = (s: Step): FrameFacts => ({ ...good, yaw: s === 'left' ? 0.25 : s === 'right' ? -0.25 : 0, eyes: s === 'closer' ? 120 : 80 });
+class Eyes implements Vision {
+  configured = true; steps: Step[] = []; same = 0.8; change: Partial<LiveAnswer> = {}; frames: ((f: FrameFacts[]) => FrameFacts[]) | null = null; doc: Partial<DocumentFacts> = {}; hash = 'a1b2c3d4e5f60718'; hold: Promise<void> | null = null; boom = false;
+  async live(_f: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer> { if (this.hold) await this.hold; if (this.boom) throw new Error('secret text'); const f = this.steps.map(at); return { frames: this.frames ? this.frames(f) : f, profile: other ? good : null, toProfile: other ? this.same : null, toTurned: 0.7, toLast: 0.95, otherHash: other ? this.hash : null, ...this.change }; }
+  async document(): Promise<DocumentFacts> { return { readable: true, text: zone({}), portrait: true, toSelfie: 0.6, ...this.doc }; }
+}
+function zone(z: { dob?: string; exp?: string; number?: string; name?: string; spoil?: boolean }): string {
+  const n = (z.number ?? 'AC1234567').padEnd(9, '<'), d = z.dob ?? '900115', e = z.exp ?? '340101', x = '<'.repeat(14), D = (s: string) => s + checkDigit(s), body = `${D(n)}KGZ${D(d)}F${D(e)}${x}<`, comp = D(n) + D(d) + D(e) + x + '<';
+  return `P<KGZ${(z.name ?? 'MEMBER<<ANN').padEnd(39, '<')}\n${body}${z.spoil ? (checkDigit(comp) + 1) % 10 : checkDigit(comp)}`;
+}
+const KEY = Buffer.alloc(32, 9);
+async function start(o: WorldOptions = {}) { const eyes = new Eyes(); const w = await world({ policy: true, findable: true, vision: eyes, idv: { fingerprintKey: KEY, providers: {}, indiaAssessed: false }, ...o }); return { w, eyes, checks: w.trust.checks }; }
+type W = Awaited<ReturnType<typeof start>>;
+const photoOf = (m: Member, x: W, p = pic(200)) => x.w.expect(200, m, 'PUT', '/v1/profile/photo', { image: p });
+const state = async (m: Member, x: W) => (await x.w.expect(200, m, 'GET', '/v1/checks')).checks;
+/** Follows the movements the server asks for, one at a time. */
+async function live(m: Member, x: W, purpose: 'photo' | 'document' = 'photo', wait = true) {
+  let l = (await x.w.expect(201, m, 'POST', '/v1/checks/live', { purpose, consent: true })).live; const id = l.id, steps: Step[] = [];
+  while (l.status === 'open') { steps.push(l.step); x.eyes.steps = steps; l = (await x.w.expect(200, m, 'POST', `/v1/checks/live/${id}/frame`, { n: l.n, image: pic() })).live; }
+  if (wait) await x.checks.settled(); return { id, steps };
+}
+const send = (m: Member, x: W, more: object = {}) => x.w.expect(201, m, 'POST', '/v1/checks/document', { docType: 'passport', front: pic(700), consent: true, ...more });
+const caseOf = async (r: Member, x: W) => (await x.w.expect(200, r, 'GET', '/v1/review/checks')).review.cases;
+const yes = ['document_photo_reviewed', 'selfie_matches_document'];
+
+test('photo: a live match confirms this photo only; a new photo ends it at once, the same photo saved again does not', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Viewer');
+  assert.equal((await state(a, x)).photo.status, 'not_started'); assert.equal((await x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).json.error.code, 'NOT_ELIGIBLE', 'no photo, nothing to compare');
+  const mine = pic(200); await photoOf(a, x, mine); const s = await live(a, x);
+  assert.equal(s.steps.length, 5); assert.equal(s.steps[0], 'straight'); assert.equal(s.steps[4], 'straight');
+  const v = (await state(a, x)).photo; assert.equal(v.status, 'verified'); assert.ok(v.expiresAt);
+  const card = async () => (await x.w.expect(200, b, 'POST', '/v1/discovery/profile', { username: a.username })).profile.evidence.map((e: { kind: string }) => e.kind);
+  assert.ok((await card()).includes('photo')); assert.ok(!(await card()).includes('identity'), 'a photo never says who someone is');
+  await photoOf(a, x, mine); assert.equal((await state(a, x)).photo.status, 'verified', 'the same picture saved again');
+  await x.w.expect(200, a, 'PUT', '/v1/checks/shown', { dimension: 'photo', shown: false }); assert.ok(!(await card()).includes('photo')); await x.w.expect(200, a, 'PUT', '/v1/checks/shown', { dimension: 'photo', shown: true });
+  await photoOf(a, x); const n = (await state(a, x)).photo; assert.equal(n.status, 'expired'); assert.equal(n.reason, 'photo_changed'); assert.ok(!(await card()).includes('photo'));
+  assert.equal(await num(`SELECT count(*)::int AS n FROM integrity_signals WHERE kind = 'photo_changed_after_check'`), 1);
+  await live(a, x); assert.equal((await state(a, x)).photo.status, 'verified'); await x.w.expect(200, a, 'DELETE', '/v1/profile/photo'); assert.equal((await state(a, x)).photo.status, 'expired');
+});
+
+test('photo: another person, doubt, several faces, no face, darkness, missed movements and a changed face never confirm; nothing is ever rejected by software', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'); await photoOf(a, x);
+  const tries: Array<[string, () => void]> = [['not_same_person', () => { x.eyes.same = 0.2; }], ['not_sure', () => { x.eyes.same = 0.45; }], ['several_faces', () => { x.eyes.frames = (f) => f.map((v, i) => (i === 2 ? { ...v, faces: 2 } : v)); }], ['no_face', () => { x.eyes.frames = (f) => f.map((v, i) => (i === 1 ? { ...v, faces: 0 } : v)); }],
+    ['too_dark', () => { x.eyes.frames = (f) => f.map((v) => ({ ...v, light: 20 })); }], ['movement_missed', () => { x.eyes.frames = (f) => f.map((v) => ({ ...v, yaw: v.yaw * 0.1, eyes: 80 })); }], ['face_changed', () => { x.eyes.change = { toLast: 0.1 }; }], ['profile_no_face', () => { x.eyes.change = { profile: { ...good, faces: 0 }, toProfile: null }; }]];
+  for (const [code, set] of tries) { x.eyes.same = 0.8; x.eyes.frames = null; x.eyes.change = {}; set(); await live(a, x); const p = (await state(a, x)).photo; assert.equal(p.status, 'needs_action', code); assert.equal(p.reason, code); }
+  assert.equal(await num(`SELECT count(*)::int AS n FROM trust_checks WHERE status IN ('verified','rejected')`), 0); assert.equal(await num(`SELECT count(*)::int AS n FROM integrity_signals WHERE kind = 'repeated_failures'`), 1);
+});
+
+test('live pictures: secret order, one answer each, own session, no old files, no second session, time limits, and a daily limit', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Other'); await photoOf(a, x); await photoOf(b, x);
+  await x.w.expect(400, a, 'POST', '/v1/checks/live', { purpose: 'photo' }); // no consent, no camera
+  const r = await x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true }), l = r.json.live; assert.deepEqual(Object.keys(l).sort(), ['expiresAt', 'id', 'n', 'of', 'status', 'step']); assert.ok(!r.text.includes('steps'), 'the order is not told');
+  const url = `/v1/checks/live/${l.id}/frame`, first = pic();
+  assert.equal((await x.w.call(b, 'POST', url, { n: 1, image: pic() })).status, 404, 'someone else’s session'); assert.equal((await x.w.call(null, 'POST', url, { n: 1, image: pic() })).status, 401);
+  for (const bad of [{ n: 2, image: pic() }, { n: 1, image: Buffer.alloc(2000, 7).toString('base64') }, { n: 1, image: pic(100) }, { n: 1, image: 'x' }, { n: 1, image: pic(), status: 'verified' }]) assert.ok((await x.w.call(a, 'POST', url, bad)).status >= 400);
+  const both = await Promise.all([x.w.call(a, 'POST', url, { n: 1, image: first }), x.w.call(a, 'POST', url, { n: 1, image: pic() }), x.w.call(a, 'POST', url, { n: 1, image: pic() })]); assert.equal(both.filter((y) => y.status === 200).length, 1, 'a movement is answered once, also at the same moment');
+  // the same file again: in this session, in a later one, or on another account
+  const used = both[0]!.status === 200 ? first : null; if (used) { const z = await x.w.expect(200, a, 'POST', url, { n: 2, image: used }); assert.equal(z.live.step, null); assert.equal((await state(a, x)).photo.reason, 'picture_reused'); const lb = (await x.w.expect(201, b, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).live; await x.w.expect(200, b, 'POST', `/v1/checks/live/${lb.id}/frame`, { n: 1, image: used }); assert.equal((await state(b, x)).photo.reason, 'picture_reused'); }
+  // starting twice at once leaves one open; the older one stops answering
+  const [s1, s2] = await Promise.all([1, 2].map(() => x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true }))); assert.equal(await num(`SELECT count(*)::int AS n FROM live_sessions WHERE user_id = $1 AND status = 'open'`, [a.id]), 1); assert.ok(s1!.status === 201 || s2!.status === 201);
+  const open = (await q(`SELECT id FROM live_sessions WHERE user_id = $1 AND status = 'open'`, [a.id]))[0]!.id; await q(`UPDATE live_sessions SET step_deadline = now() - interval '1 second' WHERE id = $1`, [open]); assert.notEqual((await x.w.call(a, 'POST', `/v1/checks/live/${open}/frame`, { n: 1, image: pic() })).status, 200, 'too late');
+  assert.equal((await q(`SELECT status, result_code FROM live_sessions WHERE id = $1`, [open]))[0]!.result_code, 'too_slow');
+  let limited = false; for (let i = 0; i < 14 && !limited; i++) limited = (await x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).status === 429; assert.ok(limited);
+});
+
+test('photo: swapped while being looked at, a restart in the middle, a crash and an unusual camera never confirm; asking for a person does', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'); await photoOf(a, x);
+  let go!: () => void; x.eyes.hold = new Promise((r) => { go = r; }); await live(a, x, 'photo', false); assert.equal((await state(a, x)).photo.status, 'processing'); await photoOf(a, x); go(); await x.checks.settled(); x.eyes.hold = null; assert.notEqual((await state(a, x)).photo.status, 'verified'); assert.equal((await state(a, x)).photo.reason, 'photo_changed');
+  x.eyes.boom = true; await live(a, x); x.eyes.boom = false; assert.equal((await state(a, x)).photo.reason, 'try_later');
+  let l = (await x.w.expect(201, a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).live; const id = l.id; x.eyes.steps = []; while (l.status === 'open') { x.eyes.steps.push(l.step); l = (await x.w.expect(200, a, 'POST', `/v1/checks/live/${id}/frame`, { n: l.n, image: pic(), virtualCamera: true })).live; } await x.checks.settled();
+  const p = (await state(a, x)).photo; assert.equal(p.status, 'needs_action'); assert.equal(p.reason, 'needs_a_person'); assert.equal(p.canAskReview, true);
+  await x.w.expect(201, a, 'POST', '/v1/checks/photo/review', { consent: true }); assert.equal((await state(a, x)).photo.status, 'under_review'); assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE event_type = 'check_waiting'`), 1);
+  const [k] = await caseOf(rev, x); const d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.ok(d.images.selfie && d.images.profile && !d.images.document);
+  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['selfie_matches_profile'] }); assert.equal((await state(a, x)).photo.status, 'verified'); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files`), 0, 'pictures go with the decision');
+  assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE event_type = 'check_decided' AND recipient_user_id = $1`, [a.id]), 1);
+  await x.w.expect(200, rev, 'POST', `/v1/review/members/${a.id}/revoke-check`, { dimension: 'photo', reasonCode: 'issued_in_error' }); assert.equal((await state(a, x)).photo.status, 'revoked');
+});
+
+test('document: only a reviewer confirms age and identity; pictures and the typed name are sealed, seen by the reviewer alone, and gone with the decision', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Viewer'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), mod = await x.w.staff('Mo Moderator', 'moderator'), front = pic(700);
+  assert.ok((await x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'document', consent: true })).status >= 400, 'no document yet'); await send(a, x, { front, legalName: 'Member Ann' }); await live(a, x, 'document');
+  let s = await state(a, x); assert.equal(s.age.status, 'under_review'); assert.equal(s.identity.status, 'under_review'); assert.equal(s.age.verifiedAt, null);
+  const file = (await q(`SELECT blob, encode(blob, 'base64') AS t FROM case_files WHERE kind = 'document'`))[0]!; assert.ok(!(file.blob as Buffer).includes(Buffer.from(front, 'base64').subarray(100, 160)), 'encrypted'); const row = (await q(`SELECT report::text AS r, sealed_name FROM review_cases`))[0]!; assert.ok(!/1990|900115|AC1234567|MEMBER/i.test(String(row.r)), 'no personal data in the report'); assert.ok(!(row.sealed_name as Buffer).toString('utf8').includes('Ann'));
+  const [k] = await caseOf(rev, x); assert.equal(k.wantsIdentity, true);
+  for (const who of [a, b, mod]) { assert.equal((await x.w.call(who, 'GET', '/v1/review/checks')).status, 404); assert.equal((await x.w.call(who, 'POST', `/v1/review/checks/${k.id}/open`, {})).status, 404); assert.equal((await x.w.call(who, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' })).status, 404); }
+  assert.equal((await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' })).status >= 400, true, 'not without looking');
+  const o = await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/open`, {}), d = o.json.case; assert.match(String(o.headers['cache-control']), /no-store/); assert.equal(d.images.document, front); assert.equal(d.legalName, 'Member Ann'); assert.deepEqual([d.report.lines, d.report.adult, d.report.legalName, d.report.profileName, d.report.portrait, d.report.usedElsewhere], ['read', true, 'exact', 'exact', 'yes', false]);
+  assert.equal(await num(`SELECT count(*)::int AS n FROM trust_audit_events WHERE event_type = 'check_evidence_viewed' AND actor_id = $1`, [rev.id]), 1);
+  const dec = `/v1/review/checks/${k.id}/decision`; assert.ok((await x.w.call(rev, 'POST', dec, { decision: 'approve', confirmed: ['document_photo_reviewed'], dateOfBirth: '1990-01-15' })).status >= 400); assert.ok((await x.w.call(rev, 'POST', dec, { decision: 'approve', confirmed: yes })).status >= 400);
+  const two = await Promise.all([1, 2].map(() => x.w.call(rev, 'POST', dec, { decision: 'approve', confirmed: [...yes, 'name_matches_profile'], dateOfBirth: '1990-01-15', identity: true, expectedName: 'Ann Member' }))); assert.deepEqual(two.map((r) => r.status === 200).sort(), [false, true]);
+  s = await state(a, x); assert.equal(s.age.status, 'verified'); assert.equal(s.identity.status, 'verified'); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files`), 0); assert.equal((await q(`SELECT sealed_name FROM review_cases`))[0]!.sealed_name, null);
+  assert.equal((await q(`SELECT method FROM identity_checks`))[0]!.method, 'document_photo_review'); await q(`UPDATE users SET show_identity_check = true WHERE id = $1`, [a.id]);
+  const pub = await x.w.call(b, 'POST', '/v1/discovery/profile', { username: a.username }); assert.ok(pub.text.includes('Age checked') && pub.text.includes('Identity reviewed')); assert.ok(!/1990|AC1234567|birthDate/i.test(pub.text));
+  const dump = JSON.stringify([await q('SELECT * FROM trust_checks'), await q('SELECT * FROM review_cases'), await q('SELECT * FROM verification_events'), await q('SELECT * FROM trust_audit_events'), await q('SELECT * FROM live_sessions'), await q('SELECT * FROM document_prints')]); assert.ok(!/AC1234567|1990-01-15|900115/.test(dump), 'nothing from the document is kept');
+  await assert.rejects(q(`UPDATE verification_events SET to_status = 'x' WHERE dimension = 'age'`)); // history cannot be rewritten
+  await assert.rejects(q(`UPDATE review_cases SET status = 'under_review'`));
+});
+
+test('document: under 18 closes everything that involves other members at once, on every route, until a person says otherwise', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Viewer'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'); x.eyes.doc = { text: zone({ dob: '120301' }) };
+  assert.ok((await x.w.call(b, 'POST', '/v1/discovery/profile', { username: a.username })).status === 200); await send(a, x); await live(a, x, 'document');
+  assert.equal((await state(a, x)).age.hold, true); assert.equal((await x.w.call(b, 'POST', '/v1/discovery/profile', { username: a.username })).status, 404, 'not visible to others');
+  for (const [m, u, body] of [['POST', '/v1/discovery/search', { q: 'Bob' }], ['GET', '/v1/connections', undefined], ['POST', '/v1/connections/request', { username: b.username }], ['POST', '/v1/introductions', {}], ['POST', '/v1/invites', {}], ['GET', '/v1/finding/nearby', undefined], ['POST', '/v1/discovery/profile', { username: b.username }]] as const) { const r = await x.w.call(a, m, u, body); assert.equal(r.status, 403, `${m} ${u} ${r.status}`); assert.equal(r.json.error.code, 'ACCOUNT_RESTRICTED'); }
+  assert.deepEqual((await x.w.expect(200, a, 'GET', '/v1/trust')).trust.access.restricted, ['age_hold']);
+  const [k] = await caseOf(rev, x); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {});
+  assert.ok((await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' })).status >= 400, 'a reviewer cannot overrule the printed lines alone');
+  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '2012-03-01' }); let s = await state(a, x); assert.equal(s.age.status, 'rejected'); assert.equal(s.age.reason, 'under_18'); assert.equal(s.age.hold, true); assert.equal(s.document.canAppeal, true);
+  // changing the account's own statements does not help; an appeal with an adult document, decided by someone else, does
+  x.eyes.doc = {}; assert.ok((await x.w.call(a, 'POST', '/v1/checks/document', { docType: 'passport', front: pic(700), consent: true })).status >= 400); await send(a, x, { appeal: 'The earlier document was my sister’s.' }); await live(a, x, 'document'); assert.equal((await state(a, x)).age.hold, true, 'still closed while waiting');
+  const [k2] = await caseOf(rev, x); assert.equal(k2.appeal, true); const other = await x.w.staff('Olga Other', 'admin'); assert.ok((await x.w.call(rev, 'POST', `/v1/review/checks/${k2.id}/open`, {})).status >= 400, 'not the same reviewer'); await x.w.expect(200, other, 'POST', `/v1/review/checks/${k2.id}/open`, {});
+  await x.w.expect(200, other, 'POST', `/v1/review/checks/${k2.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' }); s = await state(a, x); assert.equal(s.age.status, 'verified'); assert.equal(s.age.hold, false); await x.w.expect(200, a, 'GET', '/v1/connections');
+});
+
+test('document: 18 today is adult, tomorrow is not; expired, unreadable, unread, altered lines, wrong face and other spellings each get their own honest result', { skip }, async () => {
+  const x = await start(), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), now = new Date(), ymd = (add: number) => { const d = new Date(Date.UTC(now.getUTCFullYear() - 18, now.getUTCMonth(), now.getUTCDate() + add)); return `${String(d.getUTCFullYear() % 100).padStart(2, '0')}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`; };
+  let n = 0; const run = async (doc: Partial<DocumentFacts>, name = 'Ann Member') => { const m = await x.w.member('Ann Member'); x.eyes.doc = doc; await send(m, x, { legalName: name }); await live(m, x, 'document'); n++; const s = await state(m, x), k = (await caseOf(rev, x)).find((c: { username: string }) => c.username === m.username), report = k ? (await q('SELECT report FROM review_cases WHERE id = $1', [k.id]))[0]!.report as Record<string, unknown> : null; return { s, report }; };
+  const num9 = () => `AD${1000000 + n}`; let r = await run({ text: zone({ dob: ymd(0), number: num9() }) }); assert.equal(r.report!.adult, true); r = await run({ text: zone({ dob: ymd(1), number: num9() }) }); assert.equal(r.report!.adult, false); assert.equal(r.s.age.hold, true);
+  r = await run({ text: zone({ exp: '200101', number: num9() }) }); assert.equal(r.s.age.reason, 'document_expired'); assert.equal(r.report, null); r = await run({ readable: false, text: '' }); assert.equal(r.s.age.reason, 'document_unreadable');
+  r = await run({ text: zone({ spoil: true, number: num9() }) }); assert.equal(r.report!.lines, 'unclear'); assert.equal(r.report!.adult, null, 'a wrong check digit gives no age'); r = await run({ text: 'HELLO' }); assert.equal(r.report!.lines, 'none');
+  r = await run({ toSelfie: 0.1, text: zone({ number: num9() }) }); assert.equal(r.report!.portrait, 'no'); r = await run({ portrait: false, toSelfie: null, text: zone({ number: num9() }) }); assert.equal(r.report!.portrait, 'none');
+  r = await run({ text: zone({ number: num9() }) }, 'Анн Member'); assert.equal(r.report!.legalName, 'exact'); r = await run({ text: zone({ number: num9(), name: 'SMITH<<JOHN' }) }); assert.equal(r.report!.legalName, 'mismatch');
+  assert.equal(await num(`SELECT count(*)::int AS n FROM trust_checks WHERE dimension = 'age' AND status IN ('verified','rejected')`), 0, 'software decided nothing');
+});
+
+test('document: one document cannot confirm two accounts, and nobody is told about the other one; reviewers cannot decide their own case', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), dec = { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' };
+  await send(a, x); await live(a, x, 'document'); let [k] = await caseOf(rev, x); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {}); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, dec);
+  await send(b, x); await live(b, x, 'document'); [k] = await caseOf(rev, x); const o = await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/open`, {}); assert.equal(o.json.case.report.usedElsewhere, true); assert.ok(!o.text.includes(a.username)); assert.ok(o.json.case.signals.includes('document_on_other_account'));
+  assert.ok((await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/decision`, dec)).status >= 400); const own = await x.w.call(b, 'GET', '/v1/checks'); assert.ok(!/elsewhere|other_account|duplicate/i.test(own.text)); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'reject', reasonCode: 'suspected_fraud' }); assert.equal((await state(b, x)).age.status, 'rejected'); assert.equal((await state(b, x)).age.hold, false);
+  x.eyes.doc = { text: zone({ number: 'ZZ7654321' }) }; await send(rev, x); await live(rev, x, 'document'); const mine = (await q(`SELECT id FROM review_cases WHERE user_id = $1`, [rev.id]))[0]!.id; assert.equal((await caseOf(rev, x)).length, 0); assert.equal((await x.w.call(rev, 'POST', `/v1/review/checks/${mine}/open`, {})).json.error.code, 'CONFLICT_OF_INTEREST');
+});
+
+test('same photo on two accounts is noted for a person, never told to either, and blocks nobody', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Copy'), c = await x.w.member('Cy Near'), p = pic(200); await photoOf(a, x, p); await live(a, x); await photoOf(b, x, p); await live(b, x); x.eyes.hash = 'a1b2c3d4e5f60719'; await photoOf(c, x); await live(c, x);
+  assert.deepEqual((await q(`SELECT kind FROM integrity_signals ORDER BY id`)).map((r) => r.kind), ['same_photo_file', 'similar_photo']); assert.equal((await state(b, x)).photo.status, 'verified');
+  for (const m of [a, b]) assert.ok(!/same_photo|similar/i.test((await x.w.call(m, 'GET', '/v1/checks')).text)); const rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), s = (await x.w.expect(200, rev, 'GET', '/v1/review/checks')).review.signals; assert.equal(s.length, 2); await x.w.expect(200, rev, 'POST', '/v1/review/signals/seen', { id: s[0].id }); assert.equal((await x.w.call(a, 'POST', '/v1/review/signals/seen', { id: s[1].id })).status, 404);
+});
+
+test('time limits, deletion, export and gender', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'); await photoOf(a, x); await live(a, x); await send(a, x, { legalName: 'Ann Member' }); await live(a, x, 'document');
+  await q(`UPDATE review_cases SET delete_images_at = now() - interval '1 second'`); assert.equal((await caseOf(rev, x)).length, 0); await x.checks.maintain(); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files`), 0); assert.equal((await state(a, x)).age.reason, 'not_reviewed_in_time');
+  await q(`UPDATE trust_checks SET expires_at = now() - interval '1 second' WHERE dimension = 'photo'`); assert.equal((await state(a, x)).photo.status, 'expired');
+  const e = await x.w.call(a, 'GET', '/v1/account/export'); assert.ok(e.json.photoAndAgeChecks.length === 2 && e.json.reviewCases.length === 1); assert.ok(!/blob|fingerprint|frame_hashes/.test(e.text));
+  assert.deepEqual((await x.w.expect(200, a, 'GET', '/v1/profile/gender')).gender, { value: null, selfText: null, shown: false }); await x.w.expect(200, a, 'PUT', '/v1/profile/gender', { value: 'woman', shown: true }); assert.ok((await x.w.call(a, 'PUT', '/v1/profile/gender', { value: 'self_described', shown: true })).status >= 400); await x.w.expect(200, a, 'PUT', '/v1/profile/gender', { value: 'not_said', shown: true }); assert.equal((await x.w.expect(200, a, 'GET', '/v1/profile/gender')).gender.shown, false);
+  await send(a, x); await live(a, x, 'document'); await x.w.expect(200, a, 'POST', '/v1/account/delete', { password: 'correct horse battery', confirm: 'delete my account' }); for (const t of ['trust_checks', 'live_sessions', 'review_cases', 'case_files', 'document_prints', 'photo_prints', 'profile_gender', 'integrity_signals']) assert.equal(await num(`SELECT count(*)::int AS n FROM ${t}`), 0, t);
+});

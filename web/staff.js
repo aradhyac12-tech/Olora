@@ -25,7 +25,8 @@
     ['members', 'Members', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['reports', 'Reports', function (a) { return has(a, 'moderator'); }],
     ['appeals', 'Appeals', function (a) { return has(a, 'moderator') || has(a, 'identity_reviewer'); }],
-    ['identity', 'Identity checks', function (a) { return has(a, 'identity_reviewer'); }],
+    ['checks', 'Photo, age and identity', function (a) { return has(a, 'identity_reviewer'); }],
+    ['identity', 'Live meetings', function (a) { return has(a, 'identity_reviewer'); }],
     ['directory', 'University directory', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['communities', 'Communities', function (a) { return has(a, 'admin'); }],
     ['updates', 'App updates', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
@@ -137,7 +138,7 @@
       return facts + action + notes;
     });
   };
-  O.changeHooks.push(function (e) { if (e.id === 'ma' || e.id === 'ir-d') { state.draft[e.id] = e.value; O.render(); } });
+  O.changeHooks.push(function (e) { if (e.id === 'ma' || e.id === 'ir-d' || e.id === 'ck-d') { state.draft[e.id] = e.value; O.render(); } });
   O.FORMS.noteForm = function (f) { var id = f.getAttribute('data-id'); send('POST', '/v1/moderation/reports/' + id + '/notes', { note: val('mn').trim() }, 'modnote', 'Note saved', ['mr:'], function () { O.clearDraft('mn'); }); };
   O.FORMS.actionForm = function (f) {
     var id = f.getAttribute('data-id'), a = val('ma') || 'dismiss', body = { action: a, reason: val('mr').trim() };
@@ -186,6 +187,46 @@
       }).join('');
     });
   };
+  // ------------------------------------------------------------------ photo, age and document cases
+  var R_REJECT = [['document_not_acceptable', 'Document not acceptable'], ['document_looks_altered', 'Document looks altered'], ['person_mismatch', 'Not the same person'], ['name_mismatch', 'Name does not match'], ['under_18', 'Under 18'], ['suspected_fraud', 'Suspected fraud'], ['other', 'Other']];
+  var R_AGAIN = [['picture_unclear', 'Picture not clear'], ['part_missing', 'Part of it is missing'], ['document_expired', 'Document has expired'], ['name_clarification', 'Name needs to be clearer'], ['other', 'Other']];
+  var SIG = { same_photo_file: 'Same photo file as another account', similar_photo: 'Photo very similar to another account’s', document_on_other_account: 'Document also used on another account', repeated_failures: 'Many failed live checks', replayed_picture: 'Sent an old picture instead of the live camera', photo_changed_after_check: 'Changed the photo right after confirming it', virtual_camera: 'Used a camera program' };
+  function fact(label, v, good, bad) { return '<li><span>' + esc(label) + '</span><strong class="' + (v === good ? 'ok' : v === bad ? 'bad' : '') + '">' + esc({ read: 'Read, all check digits agree', unclear: 'Not readable', none: 'None found', yes: 'Looks the same', no: 'Looks different', unsure: 'Not certain', exact: 'Same', potential: 'Close, please compare', mismatch: 'Different', 'true': 'Yes', 'false': 'No' }[String(v)] || 'Not known') + '</strong></li>'; }
+  S.checks = function () {
+    var cur = state.data.ckCase;
+    if (cur) return caseView(cur);
+    return O.loaded('Checks', [['ckq', '/v1/review/checks', 'review']], function (r) {
+      if (!r) return empty('Checks are not set up on this server yet.');
+      return (r.cases.length ? r.cases.map(function (k) { return '<article class="card"><div class="row"><h3>' + who(k) + '</h3><span class="pill mute">' + esc(k.kind === 'photo' ? 'Photo' : k.wantsIdentity ? 'Age and identity' : 'Age') + '</span></div><p class="meta">' + esc(O.when(k.submittedAt)) + (k.appeal ? ' · asks for another look' : '') + (k.escalated ? ' · passed to an administrator' : '') + (k.taken && !k.mine ? ' · with another reviewer' : '') + '</p>' + button(k.mine ? 'Continue' : 'Open', 'ckOpen', { id: k.id }, 'sec', 'cko:' + k.id) + '</article>'; }).join('') : empty('No checks are waiting.')) +
+        (r.signals.length ? '<div class="card"><h2>Worth a look</h2><p class="meta">Reasons to look, not proof. Nobody is told or blocked.</p><ul class="evidence">' + r.signals.map(function (s) { return '<li><strong>' + who(s) + '</strong><span>' + esc(SIG[s.kind] || s.kind) + (s.n > 1 ? ' · ' + s.n + ' times' : '') + '</span>' + button('Seen', 'ckSeen', { id: s.id }, 'link', 'cks:' + s.id) + '</li>'; }).join('') + '</ul></div>' : '') +
+        (r.approved.length ? '<details class="card"><summary>Confirmed lately</summary><ul class="evidence">' + r.approved.map(function (a) { return '<li><strong>' + who(a) + '</strong><span>' + (a.dimension === 'photo' ? 'Photo' : 'Age') + ' · ' + esc(O.when(a.at)) + '</span>' + button('Take back', 'ckRevoke', { id: a.userId, k: a.dimension }, 'link', 'ckr:' + a.userId) + '</li>'; }).join('') + '</ul></details>' : '');
+    });
+  };
+  function caseView(k) {
+    var img = function (key, label) { return k.images[key] ? '<figure class="ck-ev"><img alt="' + esc(label) + '" src="data:image/jpeg;base64,' + k.images[key] + '"><figcaption>' + esc(label) + '</figcaption></figure>' : ''; }, r = k.report || {}, doc = k.kind === 'document', d = state.draft['ck-d'] || 'approve', c = function (id, t) { return '<label class="switch"><input type="checkbox" id="ck-' + id + '"> <span>' + t + '</span></label>'; };
+    var pick = function (list) { return '<label for="ck-r">Reason</label><select id="ck-r">' + list.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select>'; };
+    return button('← All checks', 'ckClose', {}, 'ghost back') + '<article class="card"><h3>' + who(k) + '</h3>' + (k.appealNote ? '<div class="msg"><span class="meta">Asks for another look:</span><br>' + esc(k.appealNote) + '</div>' : '') + '<div class="ck-evs">' + img('document', 'Document') + img('document_back', 'Back') + img('selfie', 'Live picture') + img('profile', 'Profile photo') + '</div>' +
+      (doc ? '<ul class="ck-report">' + fact('Printed lines', r.lines, 'read', 'none') + fact('18 or older, by the lines', r.adult, true, false) + fact('Face: document and live', r.portrait, 'yes', 'no') + (k.legalName ? fact('Name typed (' + k.legalName + ') and document', r.legalName, 'exact', 'mismatch') + fact('Profile name and document', r.profileName, 'exact', 'mismatch') : '') + fact('Used on another account', r.usedElsewhere, false, true) + '</ul><p class="meta">The computer only reads and compares. It cannot tell whether a document is genuine: look at the print, the edges, the photo and the font.</p>' : '') +
+      (k.signals.length ? '<p class="notice" role="note">' + k.signals.map(function (s) { return esc(SIG[s] || s); }).join('. ') + '.</p>' : '') +
+      '<form data-form="ckDecide" id="ckDecide"><label for="ck-d">Result</label><select id="ck-d">' + [['approve', 'Confirm'], ['again', 'Ask for new pictures'], ['reject', 'Do not accept']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === d ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+      (d === 'approve' ? (doc ? c('document_photo_reviewed', 'I looked at the document and it looks genuine') + c('selfie_matches_document', 'The live picture and the document show the same person') + '<label for="ck-b">Date of birth on the document (used once, never saved)</label><input id="ck-b" type="date" required>' +
+        (k.wantsIdentity ? c('identity', 'Also confirm the identity: the name on the document is the profile name, “' + esc(k.displayName) + '”') : '') : c('selfie_matches_profile', 'Both pictures show the same person')) : pick(d === 'again' ? R_AGAIN : doc ? R_REJECT : R_REJECT.filter(function (x) { return !/document|under/.test(x[0]); }))) +
+      submit('Save', 'ckd') + '</form>' + (k.escalated ? '' : button('Not sure: pass to an administrator', 'ckEscalate', {}, 'link', 'cke')) + '<p class="meta">The pictures are deleted with your decision, or on ' + esc(O.when(k.deleteAt)) + '.</p></article>';
+  }
+  function ckForget() { state.data.ckCase = null; delete state.draft['ck-d']; delete state.draft['ck-b']; Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ck-') === 0) delete state.checks[k]; }); }
+  O.DO.ckOpen = function (el) { var id = el.getAttribute('data-id'); ckForget(); O.act(function () { return O.call('POST', '/v1/review/checks/' + id + '/open', {}).then(function (j) { state.data.ckCase = j.case; }); }, '', [], 'cko:' + id); };
+  O.DO.ckClose = function () { ckForget(); O.stale('ckq'); O.render(); };
+  O.DO.ckSeen = function (el) { var id = Number(el.getAttribute('data-id')); send('POST', '/v1/review/signals/seen', { id: id }, 'cks:' + id, 'Done', ['ckq']); };
+  O.DO.ckRevoke = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/review/members/' + id + '/revoke-check', { dimension: el.getAttribute('data-k'), reasonCode: 'issued_in_error' }, 'ckr:' + id, 'Taken back', ['ckq']); };
+  O.DO.ckEscalate = function () { send('POST', '/v1/review/checks/' + state.data.ckCase.id + '/escalate', {}, 'cke', 'Passed on', ['ckq'], ckForget); };
+  O.FORMS.ckDecide = function () {
+    var k = state.data.ckCase, d = val('ck-d') || 'approve', b = { decision: d };
+    if (d !== 'approve') b.reasonCode = val('ck-r');
+    else if (k.kind === 'photo') { if (!checked('ck-selfie_matches_profile')) return O.toast('Confirm that it is the same person, or choose another result.'); b.confirmed = ['selfie_matches_profile']; }
+    else { b.confirmed = ['document_photo_reviewed', 'selfie_matches_document'].filter(function (x) { return checked('ck-' + x); }); if (b.confirmed.length !== 2) return O.toast('Confirm both, or choose another result.'); b.dateOfBirth = val('ck-b'); if (k.wantsIdentity && checked('ck-identity')) { b.identity = true; b.expectedName = k.displayName; b.confirmed.push('name_matches_profile'); } }
+    send('POST', '/v1/review/checks/' + k.id + '/decision', b, 'ckd', 'Saved. The pictures were deleted.', ['ckq'], ckForget);
+  };
+
   O.DO.idClaim = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/review/identity/' + id + '/claim', {}, 'idc:' + id, 'Assigned to you', ['idq']); };
   O.DO.idPick = function (el) { state.data.idPick = el.getAttribute('data-id') || null; delete state.draft['ir-d']; ['ir-n', 'ir-e'].forEach(function (k) { delete state.draft[k]; }); Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ir-') === 0) delete state.checks[k]; }); O.render(); };
   O.FORMS.idDecisionForm = function (f) {
@@ -229,7 +270,7 @@
   // Related tools share one entry and a switch at the top, so the home page stays short: Reports+Appeals, the three verification queues, and the two university lists.
   var CLUSTERS = [
     ['Reports and appeals', 'Open reports, decisions and appeals', ['reports', 'appeals']],
-    ['Verification', 'Identity checks', ['identity']],
+    ['Verification', 'Photo, age and identity checks', ['checks', 'identity']],
     ['Universities', 'Requests for missing universities', ['directory']],
   ];
   var ADMIN_GROUPS = [
@@ -238,7 +279,7 @@
     ['Community and product', ['communities', 'updates', 'analytics']],
   ];
   var clusterOf = function (k) { return CLUSTERS.filter(function (c) { return c[2].indexOf(k) >= 0; })[0]; };
-  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', identity: 'Identity check queue', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
+  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', identity: 'Checks done in a live meeting', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
   O.addHub('profile', function () {
     var a = access() || O.accessHint();
     return a && (a.staffRoles.length) ? '<div class="card list admin-entry"><button type="button" class="rowlink stack" data-do="go" data-to="staff" data-arg="home"><span><strong>Admin</strong><small>Members, reports, reviews, communities, updates</small></span></button></div>' : '';
@@ -337,6 +378,6 @@
     }, 'release');
   };
   O.DO.otaRefresh = function () { OTA.m = null; OTA.err = ''; OTA.busy = false; otaLoad(); O.render(); };
-  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
+  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], checks: ['ckq'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
   O.DO.staffSection = function (el) { var k = el.getAttribute('data-k'); if (state.sub) { state.sub.arg = k; state.data.idPick = null; state.data.newCode = null; O.staleLike.apply(null, FRESH[k] || []); O.render(); } };
 }(window.Olora));

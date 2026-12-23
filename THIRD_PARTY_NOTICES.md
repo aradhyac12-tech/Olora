@@ -35,3 +35,9 @@ Phone number parsing and validation (server and browser). MIT licence (catamphet
 
 - **qrcode-generator 2.0.4** (Kazuhiko Arase), MIT licence, vendored unchanged as `web/qr-gen.js`. Draws the Tap QR code in the browser. "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
 - **jsQR 1.4.0** (Cosmo Wolfe), Apache License 2.0, vendored unchanged as `web/qr-scan.js`. Reads a QR code from the camera on browsers that have no built-in `BarcodeDetector`. Loaded only when the person taps "Scan their code" on such a browser. Licence text: https://www.apache.org/licenses/LICENSE-2.0
+
+## Photo and document checks (`apps/api`)
+
+- **YuNet** face detection model (Shiqi Yu, OpenCV Zoo), MIT licence, input size changed. **SFace** face recognition model (Yaoyao Zhong, OpenCV Zoo), Apache License 2.0, unchanged. **ocrb_int** reading model (Shreeshrii), Apache License 2.0, unchanged. Licence texts are in `apps/api/models`.
+- **onnxruntime-web** (Microsoft), MIT. **jpeg-js** (Eugene Ware and contributors), BSD-3-Clause. **tesseract.js-core** (Tesseract authors, tesseract.js contributors), Apache License 2.0.
+- Test portraits `apps/api/tests/fixtures/face-a.jpg` and `face-b.jpg`: official portraits by the United States government, public domain. The people shown have no connection to Olora.

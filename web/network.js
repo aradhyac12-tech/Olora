@@ -159,7 +159,7 @@
   function profileCard() {
     var f = state.found; if (!f) return '';
     if (f.error) return '<div class="card"><p class="empty" role="alert">' + esc(f.error) + '</p>' + (f.retryId ? button('Try again', 'openProfile', { id: f.retryId, from: f.retryList ? 'list' : '' }, 'sec', 'profileCard:' + f.retryId) : '') + '</div>' + (f.none ? alternatives() : '');
-    var facts = [f.headline, f.location].filter(Boolean).join(' · ');
+    var facts = [f.headline, f.location, f.gender].filter(Boolean).join(' · ');
     var head = '<div class="who">' + O.avatar(f) + '<div><h2 tabindex="-1" data-heading>' + esc(f.displayName) + '</h2><p class="meta">' + O.handleOf(f) + (facts ? ' · ' + esc(facts) : '') + '</p></div></div>' +
       (f.distinguishingNote ? '<div class="msg"><span class="meta">In their words:</span><br>' + esc(f.distinguishingNote) + '</div>' : '') +
       (f.universities && f.universities.length ? '<p class="meta">' + f.universities.map(esc).join(' · ') + '</p>' : '') +

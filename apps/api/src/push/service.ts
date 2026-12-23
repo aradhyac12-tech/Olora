@@ -67,6 +67,7 @@ export class PushService {
                  AND ((n.event_type = 'connection_requested' AND rel.revoked_at IS NULL AND rel.verification_status <> 'confirmed' AND mine.confirmation_status = 'pending')
                    OR (n.event_type = 'connection_confirmed' AND rel.revoked_at IS NULL AND rel.verification_status = 'confirmed')
                    OR (n.event_type = 'connection_declined')))
+            OR (n.request_id IS NULL AND n.event_type IN ('check_decided','check_waiting'))
             OR (n.event_type LIKE 'community\\_%' AND ${COMMUNITY_OK}))
         ORDER BY n.id LIMIT ${Math.max(1, Math.min(200, limit))} FOR UPDATE OF n SKIP LOCKED)
         RETURNING id::text AS id, event_type, recipient_user_id::text AS uid, attempts`, [ACTIONABLE, NEVER_PUSHED]);

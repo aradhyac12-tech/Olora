@@ -21,7 +21,7 @@ const COLUMN: Record<keyof TrustPrivacyPatch, string> = { findableByName: 'disco
   showMutualConnections: 'show_mutual_connections', showAccountAge: 'show_account_age', allowOffnetRequests: 'allow_offnet_requests' };
 
 export interface CommunityConfirmation { mutuallyConfirmed: number; signalActive: boolean; shownToOthers: boolean; minCounterpartAgeDays: number }
-export interface HistoryEntry { dimension: 'contact' | 'identity'; event: string; from: string | null; to: string; reasonCode: string | null; byYou: boolean; at: string }
+export interface HistoryEntry { dimension: 'contact' | 'identity' | 'photo' | 'age'; event: string; from: string | null; to: string; reasonCode: string | null; byYou: boolean; at: string }
 
 export class TrustService extends BaseService {
   constructor(pool: SocialPool, logger?: Logger) { super(pool, logger); }
@@ -78,6 +78,8 @@ export class TrustService extends BaseService {
       const a = await this.pool.query(`SELECT EXISTS (SELECT 1 FROM institution_admins WHERE user_id = $1) AS inst,
         EXISTS (SELECT 1 FROM community_members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = $1 AND m.role = 'admin' AND m.status = 'active' AND c.status = 'approved') AS comm`, [userId]);
       const restricted: string[] = [];
+      const held = await this.pool.query('SELECT wcim_age_held($1::uuid) AS h', [userId]).then((x) => x.rows[0]?.h === true, () => false); // no such function before migration 0058
+      if (held) return ok({ staffRoles: roles, institutionAdmin: false, communityAdmin: false, restricted: ['age_hold'] });
       for (const k of ['restrict_profile', 'suspend_introductions', 'suspend_temporary', 'suspend_permanent'] as const) if (await hasRestriction(this.pool, userId, [k])) restricted.push(k);
       return ok({ staffRoles: roles, institutionAdmin: a.rows[0]!.inst === true, communityAdmin: a.rows[0]!.comm === true, restricted });
     });

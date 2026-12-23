@@ -34,6 +34,7 @@ const ELIGIBLE = `(u.account_status = 'active' AND n.read_at IS NULL AND n.creat
     OR (n.request_id IS NULL AND n.event_type = 'connection_requested'
       AND EXISTS (SELECT 1 FROM relationships x JOIN relationship_confirmations me ON me.relationship_id = x.id AND me.confirming_user_id = n.recipient_user_id AND me.confirmation_status = 'pending'
         WHERE x.id = (n.payload->>'ref')::uuid AND x.revoked_at IS NULL AND x.verification_status <> 'confirmed' AND NOT wcim_users_blocked(x.source_user_id, x.target_user_id)))
+    OR (n.request_id IS NULL AND n.event_type IN ('check_decided','check_waiting'))
     OR (n.event_type = 'community_approved' AND ${COMMUNITY_OK})
   ))`;
 const FROM = `FROM notification_outbox n JOIN users u ON u.id = n.recipient_user_id LEFT JOIN introduction_requests r ON r.id = n.request_id`;
@@ -55,6 +56,8 @@ export class EmailDispatchService {
       case 'introduction_accepted': return T.introductionAccepted(this.base, name, stop);
       case 'connection_requested': return T.connectionRequested(this.base, name, stop);
       case 'connection_confirmed': return T.connectionConfirmed(this.base, name, stop);
+      case 'check_decided': return T.checkDecided(this.base, name, stop);
+      case 'check_waiting': return T.checkWaiting(this.base, name, stop);
       case 'community_approved': return T.communityApproved(this.base, name, stop);
       default: return null;
     }

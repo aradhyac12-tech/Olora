@@ -1,0 +1,57 @@
+// The API's side of the picture worker: one job at a time, a short queue, a time limit, and a process that is started when needed and stopped when idle.
+import { fork, type ChildProcess } from 'node:child_process';
+import { setPriority } from 'node:os';
+import type { LiveFacts } from '../trust/checks/decide.ts';
+
+export interface DocumentFacts { readable: boolean; /** What was read from the printed lines. Used at once and never stored or logged. */ text: string; portrait: boolean; toSelfie: number | null }
+export type LiveAnswer = LiveFacts & { /** Picture hash of the profile photo. */ otherHash: string | null };
+export type Job = { id: number; kind: 'live'; frames: Uint8Array[]; other: Uint8Array | null } | { id: number; kind: 'read'; front: Uint8Array; back: Uint8Array | null } | { id: number; kind: 'compare'; front: Uint8Array; selfie: Uint8Array } | { id: number; kind: 'memory' };
+export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
+/** Anything that can look at pictures. Replace it to move the work to another machine. */
+export interface Vision {
+  readonly configured: boolean;
+  live(frames: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer>;
+  document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array): Promise<DocumentFacts>;
+}
+export class VisionBusy extends Error { constructor() { super('busy'); this.name = 'VisionBusy'; } }
+const no = async (): Promise<never> => { throw new Error('vision is off'); };
+export const noVision: Vision = { configured: false, live: no, document: no };
+
+const LIMIT_MS = 240_000, IDLE_MS = 15_000, QUEUE = 6; // a free server has a tenth of a processor
+type Waiting = { job: Job; yes(v: unknown): void; bad(e: Error): void };
+type NewJob = Job extends infer J ? J extends Job ? Omit<J, 'id'> : never : never;
+export class LocalVision implements Vision {
+  readonly configured = true;
+  private child: ChildProcess | null = null; private loaded: 'faces' | 'reader' | null = null; private readonly queue: Waiting[] = []; private now: Waiting | null = null; private n = 0;
+  private limit: NodeJS.Timeout | null = null; private idle: NodeJS.Timeout | null = null;
+  live(frames: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer> { return this.ask({ kind: 'live', frames, other }) as Promise<LiveAnswer>; }
+  /** Two jobs, two processes: the reader and the face models are never in memory together. */
+  async document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array): Promise<DocumentFacts> {
+    const r = await this.ask({ kind: 'read', front, back }) as { readable: boolean; text: string }, c = await this.ask({ kind: 'compare', front, selfie }) as { portrait: boolean; toSelfie: number | null }; return { ...r, ...c };
+  }
+  memory(): Promise<{ rss: number }> { return this.ask({ kind: 'memory' }) as Promise<{ rss: number }>; }
+  stop(): void { if (this.idle) clearTimeout(this.idle); if (this.limit) clearTimeout(this.limit); const c = this.child; this.child = null; c?.kill('SIGKILL'); }
+  private ask(job: NewJob): Promise<unknown> {
+    if (this.queue.length >= QUEUE) return Promise.reject(new VisionBusy());
+    return new Promise((yes, bad) => { this.queue.push({ job: { ...job, id: ++this.n } as Job, yes, bad }); this.next(); });
+  }
+  private next(): void {
+    if (this.now || !this.queue.length) return; this.now = this.queue.shift()!; if (this.idle) { clearTimeout(this.idle); this.idle = null; }
+    const kind = this.now.job.kind, needs = kind === 'read' ? 'reader' : kind === 'memory' ? this.loaded : 'faces';
+    if (this.child && this.loaded && needs !== this.loaded) this.stop();
+    this.loaded = needs;
+    if (!this.child) {
+      const c = fork(new URL('./worker.ts', import.meta.url), [], { serialization: 'advanced', env: { NODE_ENV: 'production' }, execArgv: ['--max-old-space-size=96', '--optimize-for-size', '--single-threaded', '--disable-warning=ExperimentalWarning'], stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+      if (c.pid) try { setPriority(c.pid, 10); } catch { /* the API still goes first where this is allowed */ }
+      this.child = c; c.unref(); c.channel?.unref();
+      c.on('message', (a: Answer) => { if (c === this.child && this.now?.job.id === a.id) this.end(a.ok ? null : new Error(a.error), a.ok ? a.value : null); });
+      const gone = () => { if (c === this.child) { this.child = null; if (this.now) this.end(new Error('worker stopped'), null); } }; c.on('exit', gone); c.on('error', gone);
+    }
+    this.limit = setTimeout(() => { this.stop(); this.end(new Error('timeout'), null); }, LIMIT_MS); this.limit.unref();
+    this.child.send(this.now.job, (e) => { if (e) { this.stop(); this.end(new Error('worker stopped'), null); } });
+  }
+  private end(e: Error | null, v: unknown): void {
+    const w = this.now; this.now = null; if (this.limit) clearTimeout(this.limit); if (e) w?.bad(e); else w?.yes(v);
+    if (this.queue.length) this.next(); else { this.idle = setTimeout(() => this.stop(), IDLE_MS); this.idle.unref(); }
+  }
+}

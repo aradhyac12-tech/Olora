@@ -1,0 +1,94 @@
+# Photo, age and identity checks
+
+## What was there before, and what was missing
+| Part | Before | State now |
+|---|---|---|
+| Account | Email codes, SMS or Telegram for the number (`contact_verifications`, `user_contacts`) | unchanged, reused |
+| Identity | `identity_checks` with a state machine; a reviewer meets the person live; optional paid provider (Didit, off) | same table; new method `document_photo_review` |
+| Photo | nothing. A stolen photo was only found by a report | `trust_checks` (`photo`) |
+| Age | a tick box ("I am 18") | `trust_checks` (`age`), decided by a reviewer |
+| Evidence | university upload was removed; its encryption (`trust/sealed.ts`) was still there | reused, `case_files` |
+
+**Weak spots found:** age rested on a statement alone; nothing tied a profile photo to a person; one document could be reviewed for two accounts; a member under 18 could not be kept out by evidence. All four are addressed here.
+
+## States
+`not_started → pending → processing → under_review → verified`, with `needs_action`, `rejected`, `expired`, `revoked`. The database refuses "verified" from anywhere but `processing` or `under_review`, refuses it for age without a document review, and refuses moving a verified photo check to another photo. `verification_events` is append-only and records every change with actor and reason.
+
+| | Who may confirm | What it means | What it does not mean |
+|---|---|---|---|
+| Account | code | controls the email or number | who they are |
+| Photo confirmed | software, or a reviewer when asked | a live person looked like this exact profile photo | name, age, honesty |
+| Age checked | **reviewer only** | a document showing 18+ and a matching live face | that the document is genuine |
+| Identity reviewed | **reviewer only** | as above, and the name matches the profile name | that the document is genuine, or that the person is trustworthy |
+
+There is no combined badge. Doubt never becomes "verified", and software never rejects anybody.
+
+## Live pictures
+Five pictures: front, three movements (left, right, closer; 12 possible orders from a secure random source), front. The next movement is told only after the last picture arrived; 25 seconds each, 4 minutes in all, each answered once (row lock), one open session per account. The SHA-256 of every picture is kept for 30 days, so the same file is refused everywhere.
+
+The turn is measured by the nose leaving the middle between the eyes. A photograph held and turned keeps its nose in the middle.
+
+**What it stops (tested with real pictures and the real models):** a printed photograph, one still sent five times, a different person, a second person taking over, movements in the wrong order, darkness, several faces, no face.
+**What it does not stop, honestly:** a live deepfake, a very good mask, a program that feeds pictures into the browser in place of the camera and reacts to the instructions, a willing look-alike or twin. Known camera programs are recognised by name only, and those cases go to a person. This is not certified presentation-attack detection.
+
+## Limits and evidence for them (`trust/checks/decide.ts`)
+Measured on 25 public photographs, 253 pairs, with exactly the files in `apps/api/models`:
+
+| Likeness limit | same person accepted (30 pairs) | different person accepted (223 pairs) |
+|---|---|---|
+| 0.36 | 30 | 1 |
+| **0.50 (used)** | **30** | **0** |
+| 0.60 | 29 | 0 |
+
+Different people scored 0.39 at most, the same person 0.54 at least. Below 0.38 = "does not match", between = "not sure" (offers a reviewer). The set is **small** and mostly well-lit adults: it does not show equal accuracy for every skin tone, age or camera. The published result of the model is 99.3 % on the LFW benchmark. Measure again with real use before trusting it further. Turn limit 0.12: a flat photo moved 0.03 at most, the simulated heads 0.13 to 0.21. **Not measured with real people turning in front of a phone.**
+
+## Documents
+Passport, or national card (both sides). The printed lines (ICAO 9303: TD1, TD2, TD3) are read on our server; every check digit must agree. Age uses the full calendar date. Names are compared in any order, without accents, Cyrillic transliterated. The reviewer sees the pictures and these results, types the birth date once, and decides.
+
+- Correct check digits show that the characters were read correctly. Anyone can compute them: they do **not** show that a document is genuine.
+- If the lines say **under 18**, the account is closed to other members at once (`age_hold`): search, suggestions, nearby, paths, requests, invitations and the profile. A reviewer cannot overrule the lines alone; an administrator can.
+- A photograph cannot prove a document genuine. Only a chip check could (below).
+- One document confirms one account. Kept for that: an HMAC of country and number, with a key outside the database.
+
+## Kept, and for how long
+| What | Where | How long |
+|---|---|---|
+| Live pictures | server memory | until the comparison ends; one picture up to 10 minutes after a failure, so a person can be asked |
+| Face numbers | memory of a separate process | never stored; the process ends 15 seconds after its last job |
+| Document pictures, one live picture, typed name | `case_files`, `review_cases`, AES-256-GCM, each bound to its case | until the decision (a database trigger deletes them), 14 days at most |
+| Result, date, coded reasons | `trust_checks`, `verification_events` | with the account; history 2 years |
+| Session facts (no pictures) | `live_sessions` | 30 days |
+| Document fingerprint, photo hash | `document_prints`, `photo_prints` | with the account |
+
+Birth date, document number and names from a document are never written anywhere, including logs and errors. Every opening of a case is written to `trust_audit_events`. Deleting the account deletes all of it. Database backups follow the provider's schedule.
+
+## Signals
+`integrity_signals`: same photo file, very similar photo, document on another account, many failures, an old picture sent again, a photo changed within a day of confirming, a camera program. They only appear to reviewers, never say which other account, and never restrict anybody. A picture hash finds the same picture, not the same person. There is no face search of any kind.
+
+## Running it
+- **Database:** apply `database/migrations/0058_trust_checks.sql` (includes its row level security). Until then the app shows the old Verification page.
+- **Settings:** `EVIDENCE_ENCRYPTION_KEY` and `IDV_FINGERPRINT_KEY` (both already set in production). `PHOTO_CHECKS=false` switches the photo and document checks off without a new release.
+- **Reviewers:** staff role `identity_reviewer` or `admin`. Admin > Verification. Emails tell them when a case waits. An appeal goes to somebody else when there is somebody else.
+- **Load:** pictures are read in a separate process with low priority, one job at a time, up to 6 waiting. Measured here: at most 238 MB and 3.5 seconds of processor time for a photo check. The API used 98 to 177 MB on Render on 2026-12-23, so both fit in 512 MB, without much room. Render's free plan gives 0.15 of a processor: expect roughly **25 seconds for a photo check, up to a minute for a document**, during which the rest of the API is slower. **Not measured on Render.** If the service runs out of memory, switch it off with `PHOTO_CHECKS=false`, or run it elsewhere: `vision/client.ts` has a small interface (`Vision`) for that.
+
+## Models and libraries
+| Part | Licence of code | Licence of the model | Note |
+|---|---|---|---|
+| YuNet (finds a face) | MIT | MIT | input made smaller, 640 to 320 |
+| SFace, int8 (compares) | Apache-2.0 | Apache-2.0 | the paper trains on collections of celebrity photos (MS1MV2, VGGFace2, CASIA-WebFace). Those collections have research terms, and whether that reaches a model trained on them is legally unsettled |
+| Tesseract, `ocrb_int` (reads the lines) | Apache-2.0 | Apache-2.0 | |
+| onnxruntime-web, jpeg-js, tesseract.js-core | MIT, BSD-3-Clause, Apache-2.0 | | versions pinned |
+
+Rejected: InsightFace models, because their weights are for non-commercial research only. Files are in the repository, checked by SHA-256 at start, and nothing is downloaded while running.
+
+## Passport chip (not built)
+`trust/checks/nfc.ts` is only the boundary: reading a chip and proving it authentic are separate results. Still needed: an Android reader (BAC and PACE), Passive Authentication on the server (hashes, the signed list, the signer against the country's certificate), a source for country certificates and revocation lists (ICAO PKD or a national master list) and its regular update, and real passports to test with. No screen offers it.
+
+## Before a public launch
+- Kyrgyz Republic: the Digital Code (No. 178 of 31 July 2025) replaced the 2008 personal data law in February 2026, and Cabinet Resolution No. 384 of 2 June 2026 sets protection requirements. **Nobody has assessed Olora against them.** Ask a lawyer about face images as sensitive data, the form of consent, storage abroad (Render in Singapore, Supabase) and any notification duty. Members elsewhere bring their own country's rules.
+- Consent in the app is recorded (`consent_version`), but consent alone may not settle these questions.
+- Try it on real phones with people of different ages and skin tones, in poor light.
+- Write down who reviews, how they are trained, and what they do with a suspected forgery.
+
+## Gender
+Optional words a person chooses about themselves (`profile_gender`), hidden unless they show it to their connections. Nothing checks, guesses or uses it.

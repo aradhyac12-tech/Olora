@@ -1,4 +1,12 @@
-# UPDATE 2026-12-23 (Telegram answers, new emails) — newest, read first
+# UPDATE 2026-12-24 (photo, age and identity checks) — newest, read first
+- **Verification has four lines:** Account, Photo, Age, Identity, each with one state and one action. Everything about it, including limits and what is NOT proven: `docs/TRUST_CHECKS.md`.
+- Photo: live movements compared with the profile photo on our own server (open models in `apps/api/models`, separate process `src/vision/worker.ts`). Age and identity: document picture plus live pictures, **always decided by a reviewer** (Admin > Verification). Pictures are encrypted and deleted with the decision.
+- A document that says "under 18" closes the account to other members at once, through `wcim_has_restriction`.
+- **MIGRATION 0058 must be applied by hand** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
+- Rule: never let software set age or identity to verified, never store birth dates or document numbers, never add a face search.
+- NOT RUN: a real phone camera, a real person's turning head, a real passport, the picture worker on Render, real email.
+
+# UPDATE 2026-12-23 (Telegram answers, new emails)
 - **Telegram bot was silent.** Its messages reached us, our replies did not: `fetch failed` from Singapore, consistent with Node's 0.25 s limit per connection attempt. The reply is now the body of the webhook response, so Olora makes no call to Telegram at all (`trust/telegram.ts`, `admin/contacts.ts`). `main.ts` also raises the limit to 3 s for every other service (mail, Google, push).
 - The bot never stays silent: a bare Start, an old link, a wrong number (it names the last two digits of both) and any other message each get a clear answer. A second link no longer breaks the open chat; the newest link a Telegram account opens wins.
 - The bot remembers: the Telegram account that verified a number is kept (`telegram_links`, `expires_at = infinity`), so a bare Start or an old link is answered "already verified". A number verified earlier is recognised after one share. Forgotten when the number is changed or removed, or the account is deleted; included in the data export and in `web/privacy.html`.

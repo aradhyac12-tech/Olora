@@ -45,6 +45,8 @@ services:
         sync: false            # your Google address (comma-separated for more than one). Kept out of the repository on purpose.
       - key: EVIDENCE_ENCRYPTION_KEY
         generateValue: true    # seals identity-verification data at rest (university verification no longer exists). NEVER delete or regenerate it
+      - key: PHOTO_CHECKS
+        value: "true"           # photo, age and document checks (docs/TRUST_CHECKS.md). "false" switches them off at once.
       - key: IDENTITY_MANUAL_REVIEW
         value: "true"           # $0 manual identity review by people YOU appoint (staff role identity_reviewer, granted by an admin). No provider, no stored documents. See docs/IDENTITY_MANUAL_REVIEW.md.
       - key: API_HOST

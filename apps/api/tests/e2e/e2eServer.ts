@@ -1,6 +1,7 @@
 // TEST-ONLY server for browser e2e. One origin: static files from the web app, and every API call forwarded into the REAL Fastify app
 // (real AuthService, routes, services and PostgreSQL). The only fake is the outbound mailer, which keeps messages in memory so the test
 // can read one-time codes from /__test/mail. Never deploy this file.
+import { LocalVision, type Vision } from '../../src/vision/client.ts';
 import { noTelegram } from '../../src/trust/telegram.ts';
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
@@ -44,7 +45,9 @@ const limiter = { hit: (key: string, max: number, windowMs: number) => real.hit(
 // Ceilings are raised so one browser run is not throttled; the limits themselves are covered by the PostgreSQL tests.
 const limits = { mutateUser: 10_000, lookupUser: 10_000, lookupIp: 10_000, lookupFailUser: 10_000, lookupFailIp: 10_000, requestUser: 10_000, instagramStart: 10_000, safetyUser: 10_000 };
 const texter = { name: 'e2e-capture', configured: true, send: async (to: string, code: string) => { outbox.push({ to, subject: 'text', text: `Your Olora verification code is ${code}` }); } };
-const trust = buildTrust(pool, { contactKeys: parseMatchKeys(undefined, false).keys, mailer, texter, telegram: noTelegram, evidenceKey: Buffer.alloc(32, 5), identityManualReview: true, requireVerifiedContact: true, requireAccountSetup: process.env.E2E_REQUIRE_SETUP === '1', webPusher: webPushFromEnv(process.env) }, { connections, safety, intro, search });
+// The real picture worker, switched on by the one journey that uses it: the others see an installation without photo checks.
+let seeingOn = false; const eyes = new LocalVision(), seeing: Vision = { get configured() { return seeingOn; }, live: (f, o) => eyes.live(f, o), document: (f, b, s) => eyes.document(f, b, s) };
+const trust = buildTrust(pool, { vision: seeing, idv: { fingerprintKey: Buffer.alloc(32, 6), providers: {}, indiaAssessed: false }, contactKeys: parseMatchKeys(undefined, false).keys, mailer, texter, telegram: noTelegram, evidenceKey: Buffer.alloc(32, 5), identityManualReview: true, requireVerifiedContact: true, requireAccountSetup: process.env.E2E_REQUIRE_SETUP === '1', webPusher: webPushFromEnv(process.env) }, { connections, safety, intro, search });
 const auth = new AuthService(pool, { oauthVerifier: async (tok: string) => { const who = /^google-([a-z]+)-/.exec(tok)?.[1]; return who ? { subject: `e2e-${who}`, email: `${who}@google.test`, emailVerified: true, displayName: `${who[0]!.toUpperCase()}${who.slice(1)} Google`, viaGoogle: true } : null; } /* stand-in for Google */ }), accountSecurity = new AccountSecurityService(pool, mailer, auth);
 // "localhost" is the one host browsers allow passkeys on without https.
 const security = { security: accountSecurity, passkeys: new PasskeyService(accountSecurity, auth, { rpId: 'localhost', origins: [`http://localhost:${port}`] }) };
@@ -71,6 +74,7 @@ http.createServer((req, res) => {
       await pool.query('DELETE FROM user_credentials WHERE user_id IN (SELECT id FROM users WHERE lower(email) = lower($1))', [u.searchParams.get('email')]);
       res.writeHead(204); return res.end();
     }
+    if (u.pathname === '/__test/seeing') { seeingOn = u.searchParams.get('on') === '1'; res.writeHead(204); return res.end(); }
     if (u.pathname === '/__test/setup') { trust.capabilities.requireAccountSetup = u.searchParams.get('on') === '1'; res.writeHead(204); return res.end(); } // the required steps after sign-in, switched on for one journey
     if (u.pathname === '/healthz' || u.pathname.startsWith('/v1/')) {
       const headers: Record<string, string> = {};

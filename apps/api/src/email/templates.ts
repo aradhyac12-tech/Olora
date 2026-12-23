@@ -67,6 +67,13 @@ export function communityApproved(base: string, name: string | null, stop: strin
   return render({ subject: 'You are in: a community accepted your request', preheader: 'You are now a member.', heading: 'You are now a member', stop,
     paragraphs: [hello(name), 'A community you asked to join has accepted you. You can leave it at any time.'], cta: { label: 'Open the community', url: base + '/?open=communities' } }, base);
 }
+/** Says that there is news, never what it is: an inbox may be read by someone else. */
+export function checkDecided(base: string, name: string | null, stop: string | null = null): Rendered {
+  return render({ subject: 'News about your verification', preheader: 'Open Olora to see it.', heading: 'There is news about your verification', stop, paragraphs: [hello(name), 'Someone at Olora has looked at your check. Open Olora to see the result.'], cta: { label: 'Open verification', url: base + '/?open=verification' } }, base);
+}
+export function checkWaiting(base: string, name: string | null, stop: string | null = null): Rendered {
+  return render({ subject: 'A verification is waiting for you', preheader: 'A member asked for a check.', heading: 'A verification is waiting', stop, paragraphs: [hello(name), 'A member asked for a check and it needs a reviewer. The pictures are deleted after 14 days if nobody decides.'], cta: { label: 'Open Olora', url: base + '/?open=reviews' } }, base);
+}
 /** Account security notice (password changed, and the like). `lines` are fixed sentences chosen by our code, never user input. */
 export function securityNotice(base: string, subject: string, lines: string[]): Rendered {
   return render({ subject, preheader: lines[0] ?? subject, heading: subject, paragraphs: lines, note: 'If this was not you, reset your password right away from the sign-in screen.' }, base);

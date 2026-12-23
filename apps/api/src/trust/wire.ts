@@ -24,6 +24,8 @@ import { AdminMembersService } from '../admin/members.ts';
 import { AppReleaseService } from '../admin/appRelease.ts';
 import { PushService } from '../push/service.ts';
 import { OwnContactService } from '../admin/contacts.ts';
+import { ChecksService } from './checks/service.ts';
+import { noVision } from '../vision/client.ts';
 import { TapService } from '../tap/service.ts';
 import { IdentityVerificationService } from './idv/service.ts';
 import { keyringOf } from './sealed.ts';
@@ -40,7 +42,8 @@ export function buildTrust(pool: SocialPool, cfg: TrustConfig, d: { connections:
     invites: new InviteService(pool, d.connections, { logger, requireVerifiedContact }), offnet: new OffnetService(pool, d.intro, { logger, requireVerifiedContact }),
     communities: new CommunityService(pool, { logger, requireVerifiedContact }),
     onboarding: new OnboardingService(pool, { logger, contactVerificationAvailable: cfg.mailer.configured }), outcomes: new OutcomeService(pool, logger), analytics: new AnalyticsService(pool, logger),
-    idv: new IdentityVerificationService(pool, { cfg: cfg.idv ?? IDV_NONE, keyring: cfg.evidenceKeyring ?? (cfg.evidenceKey ? keyringOf(new Map([[1, cfg.evidenceKey]])) : null), logger, http: cfg.idvHttp }), gate: restrictionGate(pool), tap: new TapService(pool, d.connections, logger),
+    idv: new IdentityVerificationService(pool, { cfg: cfg.idv ?? IDV_NONE, keyring: cfg.evidenceKeyring ?? (cfg.evidenceKey ? keyringOf(new Map([[1, cfg.evidenceKey]])) : null), logger, http: cfg.idvHttp }), gate: restrictionGate(pool),
+    checks: new ChecksService(pool, { vision: cfg.vision ?? noVision, keyring: cfg.evidenceKeyring ?? (cfg.evidenceKey ? keyringOf(new Map([[1, cfg.evidenceKey]])) : null), fingerprintKey: cfg.idv?.fingerprintKey ?? null, logger }), tap: new TapService(pool, d.connections, logger),
     members: new AdminMembersService(pool, logger), releases: new AppReleaseService(pool, cfg.apkStorage ?? null, logger), email: new EmailDispatchService(pool, cfg.mailer, { baseUrl: cfg.appBaseUrl ?? 'https://heyolora.com', logger, apiUrl: process.env.RENDER_EXTERNAL_URL ?? null, webhookSecret: cfg.mailWebhookSecret ?? null }), push: new PushService(pool, cfg.pusher ?? { configured: false, send: async () => 'retry' }, logger, cfg.webPusher), phone: new OwnContactService(pool, cfg.texter, cfg.mailer, cfg.telegram, logger),
     capabilities: { emailDelivery: cfg.mailer.configured, phoneDelivery: cfg.texter.configured, telegramSecret: cfg.telegram.secret, identityReview: identity.reviewMode, requireVerifiedContact, requireAccountSetup: cfg.requireAccountSetup },
   };

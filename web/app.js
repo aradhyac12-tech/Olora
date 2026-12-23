@@ -871,7 +871,14 @@
     need('mine');
     var m = state.moderation; if (!m) return null;
     var live = m.restrictions.filter(function (r) { return r.kind === 'suspend_temporary' || r.kind === 'suspend_permanent'; });
-    if (!live.length) return null;
+    if (!live.length) { // a document said this person is under 18
+      var tr = res('trust', '/v1/trust', 'trust'); if (!tr || tr.access.restricted.indexOf('age_hold') < 0) return null;
+      if (state.consentManage) return '<div class="view-shell solo">' + views.account() + '</div>'; if (state.sub && state.sub.name === 'checks' && views.checks) return '<div class="view-shell solo">' + views.checks(state.sub.arg) + '</div>';
+      var ck = res('checks', '/v1/checks', 'checks'), dc = ck && ck.document, st = ck && ck.age.status;
+      return '<div class="auth blocked"><img class="logo-lg" src="logo.svg" alt="olora"><h1 tabindex="-1" data-heading>Olora is for people aged 18 and over</h1><p class="tag">Your document shows that you are under 18, so your account is closed to other members.</p>' +
+        '<div class="card"><p>' + (st === 'under_review' ? 'A person at Olora is looking at it. You will get an email.' : 'If this is wrong, you can ask for another look.') + '</p>' + (st === 'under_review' || !dc ? '' : '<button type="button" class="sec" data-do="checkOpen" data-k="age"' + (dc.canAppeal ? ' data-appeal="1"' : '') + '>Send another document</button>') + '</div>' +
+        '<button type="button" class="sec" data-do="checkAccount">Check again</button><button type="button" class="link" data-do="consentManage">Download my data or delete my account</button><button type="button" class="link quiet" data-do="out">Sign out</button></div>';
+    }
     if (state.consentManage) return '<div class="view-shell solo">' + views.account() + '</div>';
     var lasting = live.some(function (r) { return r.kind === 'suspend_permanent'; }), until = live.map(function (r) { return r.endsAt; }).filter(Boolean).sort().pop();
     return '<div class="auth blocked"><img class="logo-lg" src="logo.svg" alt="olora"><h1 tabindex="-1" data-heading>Your account is blocked</h1>' +
@@ -996,7 +1003,7 @@
       (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
   }
   /** Where a notice, an email button or a link leads. Unknown places open Home. */
-  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
+  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
   /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
   function awaiting() { return (state.list || []).length > 0 || (state.conns || []).some(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }); }
   /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
@@ -1162,7 +1169,7 @@
       (p.usernameChangeableAt ? '<p class="meta">You can change it again after ' + esc(when(p.usernameChangeableAt)) + '.</p>' :
         '<label for="nu">New username</label><input id="nu" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username" required><div id="unHint">' + unameHint() + '</div>' +
         '<button type="submit" class="sec" id="unGo"' + (isBusy('username') || !unameReady() ? ' disabled' : '') + '>' + spin(isBusy('username'), 'Change username') + '</button><p class="meta">Your old username becomes available to others. You can change it once a week.</p>') + '</form>' +
-      (window.Olora.universityBlock ? window.Olora.universityBlock() : '') +
+      (window.Olora.universityBlock ? window.Olora.universityBlock() : '') + (window.Olora.genderBlock ? window.Olora.genderBlock() : '') +
       '<div class="card"><h2>Other accounts</h2><p class="sub">Self-declared, shown only to you, and not verified.</p>' +
       (other.length ? other.map(function (x) { return '<div class="route"><div><strong>' + esc(x.platform) + '</strong> ' + esc(x.username) + '<p class="meta">Self-declared · not verified</p></div><button class="ghost" data-do="rmId" data-id="' + esc(x.id) + '">Remove</button></div>'; }).join('') : '<p class="empty">None added.</p>') +
       '<form id="idForm"><div class="two"><div><label for="ip">Platform</label><select id="ip"><option>linkedin</option><option>x</option><option>github</option><option>website</option><option>other</option></select></div><div><label for="iu">Handle</label><input id="iu" maxlength="100" autocapitalize="off" required></div></div><button type="submit" class="sec">Add</button></form></div>' +
