@@ -1,4 +1,11 @@
-# UPDATE 2026-12-23 (simpler, and notices that arrive) — newest, read first
+# UPDATE 2026-12-23 (one place to find people) — newest, read first
+- **Introduction is the one place to find people.** Search on top, then the Constellation (design unchanged), your requests, other ways to find people, everyone. An opened person or result takes the place of the page; Back returns to it. There is no "Find people" screen: `data-k="search"` buttons and `?open=search` lead to Introduction with the search field ready.
+- **Removed from the app, at the owner's request:** Network insights, Explore your network, starting a request to reach someone who is not on Olora. Outside-Olora requests that already exist keep their cards until they end. The server addresses (`/v1/network/explore`, `/v1/insights/network`, `/v1/offnet`) are still there and tested.
+- **Tap to meet** is opened from Settings only (not Home, not the Orb).
+- Choosing a person in the Constellation scrolls the ask button into view when it would be behind the bottom bar.
+- **Production database:** at 14:53 (Bishkek) 0051 and 0057 were missing. Apply both (see docs/MIGRATIONS.md); all migrations are additive.
+
+# UPDATE 2026-12-23 (simpler, and notices that arrive)
 - **Goal: easier, not bigger.** Sign-up 4 to 3 steps (the last one skippable). Home shows one first step to a person with no connections. Find people has one search box. Verification is one list with one state and one action per line. Communities: join in one press. University is profile information only. The Introduction page, the Home Thread and the Connections Orb are untouched.
 - **Identity:** the form that only checks how a passport number is written is no longer offered when no provider is connected (it could never verify anyone). The manual check is the one identity line.
 - **Notices:** one list of events (`account/events.ts`) for push and email. See `docs/NOTIFICATIONS.md`, `docs/EMAIL.md`.

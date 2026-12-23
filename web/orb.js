@@ -552,7 +552,7 @@
       : { kind: 'mine', me: me(), people: [], title: waiting ? plural(waiting, 'person is', 'people are') + ' waiting for your answer' : 'Your orb starts with one person',
         hint: waiting ? 'Open Connections to confirm.' : 'Only people who confirm you appear here.', action: waiting ? null : { tab: 'search', label: 'Find people' } };
     data.mode = mode || 'all'; // a different mode never inherits the previous selection (see update)
-    return '<section class="orb-hero" aria-label="Your connection orb">' + O.orbSlot('mine', data) + '<div class="actions"><button type="button" class="sec" data-do="tapOpen">Meet someone in person</button></div></section>';
+    return '<section class="orb-hero" aria-label="Your connection orb">' + O.orbSlot('mine', data) + '</section>';
   };
   /** The written alternative to the canvas: the same people, in the same order, each with the same action. */
   O.orbList = function (connections, mode) {

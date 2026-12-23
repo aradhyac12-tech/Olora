@@ -17,5 +17,5 @@ await t.tab(hal, 'Discover'); await t.moreWays(hal);
 assert.equal(await hal.page.locator('section.card:has-text("People on Olora"), section.card:has-text("Recent activity")').count(), 0, 'not repeated in Discover');
 await t.see(hal, 'By what you need');
 await hal.page.click('nav.tabs button:has-text("Home")'); await hal.page.waitForSelector('.home-moment');
-await hal.page.click('button:has-text("Find someone")'); await t.see(hal, 'Find people');
+await hal.page.click('button:has-text("Find someone")'); await hal.page.waitForSelector('#findForm'); assert.equal(await hal.page.evaluate(() => document.activeElement.id), 'un', 'ready to type');
 await t.stop(); t.done('E2E home');

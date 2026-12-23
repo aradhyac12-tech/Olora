@@ -49,9 +49,9 @@ export const see = (p, text) => p.page.waitForSelector(`:text("${text}") >> visi
 export const click = (p, label) => label === 'Yes, this is them' ? p.page.waitForSelector('button[data-do=directOpen], button[data-do=routeSearch], .profile-card') : p.page.click(`button:has-text("${label}")`);
 /** Answer "yes" on the confirmation sheet. */
 export const yes = (p) => p.page.click('dialog.sheet button[data-sheet=yes]');
-// Finding people is a section of Connections now: 'Discover' keeps meaning that screen, reached the way a person reaches it (Connections, then Find people).
+// Finding people is the top of the Introduction page: 'Discover' keeps meaning that search, opened empty.
 export const tab = async (p, label) => {
-  if (label === 'Discover') { await p.page.click('button.tab:has-text("Connections")'); await p.page.click('.connnav button:has-text("Find people")'); return; }
+  if (label === 'Discover') { await p.page.click('button.tab:has-text("Introduction")'); await p.page.waitForSelector('#findForm'); return; }
   await p.page.click(`button.tab:has-text("${label}")`);
 };
 const HELP = ['Report', 'Decisions', 'History', 'Help'];
@@ -139,7 +139,7 @@ export async function noSideScroll(p, label) {
 export function done(name) { assert.deepEqual(errors, [], 'no page errors, console errors or server errors'); console.log(`${name} PASSED`); }
 
 /** Opens "More ways to connect" (a screen under Connections, not a fold). */
-export async function moreWays(p) { if (!(await p.page.$('#findForm'))) await p.page.click('.connnav button:has-text("Find people")'); await p.page.click('button.rowlink[data-to=more]'); }
+export async function moreWays(p) { if (!(await p.page.$('#introRest:not([hidden])'))) await p.page.click('button.tab:has-text("Introduction")'); await p.page.click('button.rowlink[data-to=more]'); }
 
 /** Onboarding "people can find me" turns on discoverable (look-up by username). Being listed or found by NAME is a separate, opt-in setting (findable_by_name defaults to false), so journeys that need to appear in the directory switch it on here. */
 export async function listable(p) {

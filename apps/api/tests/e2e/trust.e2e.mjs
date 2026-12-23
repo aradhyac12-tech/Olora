@@ -26,14 +26,10 @@ await t.tab(priya, 'Connections'); await priya.page.click('button[data-do=confir
 
 step('search with no result, off-network request');
 await t.tab(arjun, 'Discover'); await arjun.page.fill('#un', 'Rahul Sharma'); await arjun.page.click('#findForm button[type=submit]'); await t.see(arjun, 'No one found');
-await t.click(arjun, 'Reach someone who is not on Olora yet'); await t.see(arjun, 'Step 1 of 4');
-const next = async () => { await arjun.page.click('#offStepForm button[type=submit]'); };
-await arjun.page.selectOption('#ofC', { index: 1 }); await next(); await t.see(arjun, 'Step 2 of 4');
-await arjun.page.fill('#ofN', 'Rahul Sharma'); await arjun.page.fill('#ofX', 'rahul@private.test'); await next(); await t.see(arjun, 'Step 3 of 4');
-await arjun.page.fill('#ofM', 'I would like to ask about solar inverters.'); await next(); await arjun.page.waitForSelector('#offnetForm'); await t.see(arjun, 'The connector decides whether to help, then'); await t.shot(arjun, '03a-offnet-summary');
-await arjun.page.click('#offnetForm button[type=submit]'); await t.see(arjun, 'Email addresses and phone numbers are not allowed');
-await arjun.page.click('button[data-do=offStep]'); await arjun.page.click('button[data-do=offStep]'); await arjun.page.waitForSelector('#ofN'); assert.equal(await arjun.page.inputValue('#ofN'), 'Rahul Sharma');
-await arjun.page.fill('#ofX', 'Works on solar inverters'); await next(); await next(); await arjun.page.waitForSelector('#offnetForm'); await arjun.page.click('#offnetForm button[type=submit]'); await t.see(arjun, 'Waiting for connection'); await t.shot(arjun, '03-offnet-requested');
+assert.equal(await arjun.page.locator(':text("Reach someone who is not")').count(), 0); await t.see(arjun, 'Invite someone you know');
+// a request like this can no longer be started from the app; one that already exists must still run to its end
+await arjun.page.evaluate(async () => { const O = window.Olora, c = await O.call('GET', '/v1/offnet/connectors'); await O.call('POST', '/v1/offnet', { connectionId: c.connectors[0].connectionId, targetName: 'Rahul Sharma', targetContext: 'Works on solar inverters', message: 'I would like to ask about solar inverters.' }, { idem: O.uuid() }); });
+await t.tab(arjun, 'Introduction'); await t.see(arjun, 'Waiting for connection'); await t.shot(arjun, '03-offnet-requested');
 
 step('connector accepts and creates a private link');
 await t.tab(priya, 'Introduction'); await t.see(priya, 'Arjun Mehta asks you'); await t.click(priya, 'Accept'); await priya.page.waitForSelector('button:has-text("Invite the person")');

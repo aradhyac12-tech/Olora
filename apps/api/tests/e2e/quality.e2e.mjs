@@ -59,7 +59,7 @@ await t.noSideScroll(ana, 'introduction states');
 
 // ---- Find people: a failed list says so and offers a retry; the retry works
 let fail = true; await ana.page.route('**/v1/discover/directory', (r) => (fail ? r.abort('failed') : r.continue()));
-await t.tab(ana, 'Discover'); await ana.page.waitForSelector('[aria-label="Everyone on Olora"] [role=alert]'); await t.see(ana, 'Try again');
+await ana.page.reload(); await ana.page.waitForSelector('.tabs'); await t.tab(ana, 'Discover'); await ana.page.waitForSelector('[aria-label="Everyone on Olora"] [role=alert]'); await t.see(ana, 'Try again');
 fail = false; await ana.page.click('button[data-do=dirRetry]'); await ana.page.waitForSelector('[aria-label="Everyone on Olora"] .result'); assert.equal(await ana.page.locator('[aria-label="Everyone on Olora"] [role=alert]').count(), 0, 'the error is gone after a good retry');
 await ana.page.unroute('**/v1/discover/directory');
 

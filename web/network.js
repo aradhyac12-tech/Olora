@@ -119,7 +119,7 @@
     if (!r.list) return '';
     if (!r.list.length) return '<div class="card"><h2>No one found for “' + esc(r.query) + '”</h2><p class="empty">Check the spelling, or try their @username. Some people choose not to be findable.</p></div>' + alternatives();
     return '<section class="card fres" aria-label="Search results"><h2>' + (r.list.length === 1 ? 'One match' : r.list.length + ' possible matches') + '</h2><p class="sub">Check the username to be sure it is the right person.</p><ul class="frows">' +
-      r.list.map(findRow).join('') + '</ul>' + (r.more ? '<p class="meta">There are more matches. Type more of the name or use the @username.</p>' : '') + '</section>' + alternatives();
+      r.list.map(findRow).join('') + '</ul>' + (r.more ? '<p class="meta">There are more matches. Type more of the name or use the @username.</p>' : '') + '</section>';
   }
   /** One person as a compact tappable row: who they are, and what you can do about it right now (stated honestly, from the server's own route answer). */
   function findRow(p) {
@@ -129,9 +129,8 @@
       '<span class="fr-body"><span class="fr-name">' + esc(p.displayName) + '</span><span class="fr-handle">@' + esc(p.username) + '</span>' + (line ? '<span class="fr-line">' + esc(line) + '</span>' : '') + '</span>' +
       (st ? '<span class="pill ' + st[1] + ' fr-st">' + esc(st[0]) + '</span>' : '') + '<span class="fr-go" aria-hidden="true">›</span></button></li>';
   }
-  function alternatives() {
-    return '<div class="card"><h2>Not who you were looking for?</h2>' + button('Reach someone who is not on Olora yet', 'go', { to: 'offnet' }, 'sec') + '</div>';
-  }
+  /** Nobody matched: the one useful next step is to bring them here. */
+  function alternatives() { return '<div class="card"><h2>Not on Olora yet?</h2>' + button('Invite someone you know', 'go', { to: 'invites' }, 'sec') + '</div>'; }
   function moreWays() { return '<div class="card list"><button type="button" class="rowlink stack" data-do="go" data-to="more"><span><strong>Other ways to find people</strong><small>Communities, contacts, nearby, or by what you need</small></span></button></div>'; }
   // ---- everyone who is available, A to Z. Profiles stay locked until the two people are connected.
   var dir = { list: null, next: null, err: '', q: '', started: false };
@@ -147,7 +146,7 @@
   O.DO.dirMore = function () { dirLoad(true); };
   O.DO.dirRetry = function () { dir.err = ''; dir.list = null; dirLoad(false); };
   function directoryBlock() {
-    if (!dir.started) { dir.started = true; setTimeout(function () { dirLoad(false); }, 0); }
+    if (!dir.started) { dir.started = true; dir.at = Date.now(); setTimeout(function () { dirLoad(false); }, 0); }
     var rows = (dir.list || []).map(function (p) {
       var tag = p.existing === 'confirmed' ? 'Connected' : p.existing === 'pending' ? 'Request sent' : '';
       return O.personCard({ person: p, line: p.headline || '', tags: tag ? [tag] : [], action: button('View profile', 'openProfile', { id: p.username, from: 'list' }, 'sec pc-go', 'profileCard:' + p.username) });
@@ -184,7 +183,7 @@
     return '<article class="card profile-card">' + head + actions + button('Back', 'notPerson', {}, 'link') + button('Report impersonation', 'go', { to: 'report', arg: f.username }, 'link') + '</article>';
   }
   function openProfile(username, fromList) {
-    state.tab = state.introNew ? 'introductions' : 'search'; state.sub = null; state.search = null; state.compose = null; state.found = null; // started from Introduction: stay there
+    state.tab = 'introductions'; state.sub = null; state.search = null; state.compose = null; state.found = null;
     O.run(function () {
       return call('POST', '/v1/discovery/profile', { username: username }).then(function (j) { state.found = j.profile; state.found.confirmed = true; /* no separate "is this them" step: the card shows the username and details, and the duplicate-name notice still shows */ }, function (e) {
         state.found = e && (e.code === 'NOT_FOUND' || e.code === 'INVALID_INPUT') ? { error: 'No one with that username can be found. They may not exist, or may have chosen not to be findable.', none: true } : { error: O.explain(e), retryId: username, retryList: !!fromList };
@@ -193,8 +192,11 @@
   }
   // Find by university: only people who chose to show it can match. It is a filter on the same search, never a list of everyone.
   var UNI = { list: null, busy: false, mode: 'all', q: '', country: '' };
-  O.addHub('search', function () { return findForm() + '<div id="findOut" aria-live="polite">' + resultsBlock() + '</div>' + profileCard() + (state.found && state.found.confirmed ? O.routeBlock() : '') +
-    (!state.results && !state.found ? moreWays() + directoryBlock() : ''); });
+  // The Introduction page is built from these: the search on top, what it found (a person takes the place of the list), and the other ways underneath.
+  O.findBar = findForm;
+  O.findOut = function () { if (state.compose) return ''; return '<div id="findOut" aria-live="polite">' + (state.found ? '' : resultsBlock()) + '</div><div id="findCard">' + profileCard() + (state.found && state.found.confirmed ? O.routeBlock() : '') + '</div>'; };
+  O.findMore = function () { return moreWays() + directoryBlock(); };
+  O.findReset = function () { clearTimeout(live.t); live.n++; UNI.mode = 'all'; UNI.list = null; UNI.q = ''; if (Date.now() - dir.at > 60000) dir.started = false; }; // the list on screen stays until the fresh one arrives
   O.FORMS.findForm = function () {
     var md = UNI.mode || 'all';
     var raw = val('un').trim(); if (!raw) return; clearTimeout(live.t); live.n++; // a search made by hand replaces any live one still on its way
@@ -211,7 +213,7 @@
   };
   // Search as you type (name or @username): after a short pause, from three characters. Only the results area is redrawn, so the field keeps focus and the caret. Enter or the arrow still searches at once.
   var live = { t: 0, n: 0 };
-  function showResults() { var out = document.getElementById('findOut'); if (out) out.innerHTML = resultsBlock(); var c = document.querySelector('.fclear'), i = document.getElementById('un'); if (c && i && !i.value) c.remove(); }
+  function showResults() { var rest = document.getElementById('introRest'), card = document.getElementById('findCard'); if (rest) rest.hidden = !!(state.results || state.found || state.compose); if (card && !state.found) card.innerHTML = ''; if (rest && !rest.hidden && !rest.querySelector('[aria-label="Everyone on Olora"]')) { O.render(); return; } var out = document.getElementById('findOut'); if (out) out.innerHTML = resultsBlock(); var c = document.querySelector('.fclear'), i = document.getElementById('un'); if (c && i && !i.value) c.remove(); }
   document.addEventListener('input', function (ev) {
     var t = ev.target; if (!t || t.id !== 'un') return; var md = UNI.mode || 'all'; if (md !== 'all' && md !== 'user') return;
     clearTimeout(live.t); var raw = t.value.trim(), bar = t.closest('.fbar'); if (bar) { var c = bar.querySelector('.fclear'); if (!c && raw) { c = document.createElement('button'); c.type = 'button'; c.className = 'fclear'; c.setAttribute('data-do', 'findClear'); c.setAttribute('aria-label', 'Clear search'); c.textContent = '×'; bar.insertBefore(c, bar.querySelector('.fgo')); } else if (c && !raw) c.remove(); }
@@ -320,48 +322,7 @@
   O.DO.inviteRevoke = function (el) { var id = el.getAttribute('data-id'); O.act(function () { return call('POST', '/v1/invites/' + id + '/revoke', {}).then(function () { if (fresh.personal && fresh.personal.id === id) delete fresh.personal; }); }, 'Link revoked', ['invites'], 'revoke:' + id); };
 
   // ================================================================ off-network introductions
-  function dv(id) { var e = document.getElementById(id); return e ? e.value : (state.draft[id] || ''); }
-  var OFFSTEPS = ['Who might know them?', 'Who would you like to meet?', 'Why would you like to meet them?', 'Check and send'];
-  O.views.offnet = function () {
-    var at = state.data.offStep || 1;
-    return O.subHeader('', 'Reach someone who is not on Olora yet', 'Ask one of your own connections to invite them. Nothing is sent to that person unless your connection agrees and sends it.') +
-      O.loaded('Your connections', [['offnetConnectors', '/v1/offnet/connectors', 'connectors']], function (list) {
-        if (!list.length) return '<div class="card"><h2>No one to ask yet</h2><p class="empty">You need a confirmed connection who accepts introductions. Invite someone you know, or look them up on Discover.</p>' + button('Invite someone I know', 'go', { to: 'invites' }) + '</div>';
-        var chosen = list.filter(function (c) { return c.connectionId === dv('ofC'); })[0];
-        var head = '<p class="meta" role="status">Step ' + at + ' of 4: ' + esc(OFFSTEPS[at - 1]) + '</p><div class="flow-line" aria-hidden="true"><span class="at-' + at + '"></span></div>';
-        var back = at > 1 ? button('Back', 'offStep', { k: String(at - 1) }, 'sec') : '';
-        if (at === 1) return head + '<form class="card" id="offStepForm"><label for="ofC">Who might know this person?</label><select id="ofC" required><option value="">Choose a connection</option>' +
-          list.map(function (c) { return '<option value="' + esc(c.connectionId) + '"' + (c.connectionId === dv('ofC') ? ' selected' : '') + '>' + esc(c.displayName) + (c.username ? ' (@' + esc(c.username) + ')' : '') + '</option>'; }).join('') + '</select>' +
-          '<p class="meta">Only people you confirmed who allow introductions.</p><button type="submit">Next</button></form>';
-        if (at === 2) return head + '<form class="card" id="offStepForm"><label for="ofN">Name of the person</label><input id="ofN" maxlength="80" minlength="2" required autocomplete="off" value="' + esc(dv('ofN')) + '">' +
-          '<label for="ofX">What helps your connection tell who you mean (optional)</label><input id="ofX" maxlength="160" placeholder="e.g. Works on solar inverters in Pune" autocomplete="off" value="' + esc(dv('ofX')) + '">' +
-          '<p class="meta">Do not enter an email address or phone number.</p><div class="actions"><button type="submit">Next</button>' + back + '</div></form>';
-        if (at === 3) return head + '<form class="card" id="offStepForm"><label for="ofM">Why would you like to meet them?</label><textarea id="ofM" rows="4" maxlength="1000" required>' + esc(dv('ofM')) + '</textarea>' +
-          '<p class="meta">Only you and your chosen connection can see this.</p><div class="actions"><button type="submit">Next</button>' + back + '</div></form>';
-        return head + '<form class="card" id="offnetForm"><h2>Your request</h2><dl class="sum"><dt>Person you want to meet</dt><dd>' + esc(dv('ofN')) + (dv('ofX') ? '<br><span class="meta">' + esc(dv('ofX')) + '</span>' : '') + '</dd>' +
-          '<dt>Connection you are asking</dt><dd>' + esc(chosen ? chosen.displayName : '') + '</dd><dt>Your message</dt><dd>' + esc(dv('ofM')) + '</dd></dl>' +
-          '<h3>What happens next</h3><p class="meta">The connector decides whether to help, then the person you want to reach decides. Nothing is sent unless both agree.</p><div class="actions">' + submit('Send to my connection', 'offnet') + back + '</div></form>';
-      });
-  };
-  O.DO.offStep = function (el) { state.data.offStep = Number(el.getAttribute('data-k')); O.render(); O.focusHeading(); };
-  O.FORMS.offStepForm = function () {
-    var at = state.data.offStep || 1;
-    if (at === 1 && !dv('ofC')) { O.toast('Choose a connection.'); return; }
-    if (at === 2 && dv('ofN').trim().length < 2) { O.toast('Enter their name.'); return; }
-    if (at === 3 && !dv('ofM').trim()) { O.toast('Say why you would like to meet them.'); return; }
-    ['ofC', 'ofN', 'ofX', 'ofM'].forEach(function (id) { var e = document.getElementById(id); if (e) state.draft[id] = e.value; });
-    state.data.offStep = at + 1; O.render(); O.focusHeading();
-  };
-  O.FORMS.offnetForm = function () {
-    var body = { connectionId: dv('ofC'), targetName: dv('ofN').trim(), message: dv('ofM').trim() }; if (dv('ofX').trim()) body.targetContext = dv('ofX').trim();
-    if (!body.connectionId) { O.toast('Choose a connection.'); return; }
-    var key = state.data.offnetKey && state.data.offnetKey.body === JSON.stringify(body) ? state.data.offnetKey.key : O.uuid();
-    state.data.offnetKey = { body: JSON.stringify(body), key: key }; // a retry of the same request cannot create two
-    O.run(function () { return call('POST', '/v1/offnet', body, { idem: key }).then(function () { O.clearDraft('ofC', 'ofN', 'ofX', 'ofM'); state.data.offnetKey = null; state.data.offStep = 1; state.sub = null; state.tab = 'introductions'; O.staleLike('offnet'); O.toast('Sent. Your connection decides whether to invite them.', true); }, function (e) {
-      if (e && e.code === 'INVALID_INPUT') O.toast('Check the fields. Email addresses and phone numbers are not allowed in the name or description.');
-      else if (e && e.code === 'COOLDOWN') O.toast('This connection recently declined a request about this person.'); else throw e;
-    }); }, 'offnet');
-  };
+  // New ones can no longer be started (removed 2026-12-23). Requests that already exist keep their cards in Your requests until they end.
   var OFF = { pending_connector: ['Waiting for connection', ''], connector_accepted: ['Agreed to invite', ''], target_joined: ['Joined Olora', 'ok'], introduced: ['Introduction started', 'ok'], connector_declined: ['Declined', 'bad'], target_declined: ['Closed', 'mute'], cancelled: ['Cancelled', 'mute'], expired: ['Expired', 'mute'] };
   function offCard(r) {
     var s = OFF[r.status] || [r.status, 'mute'], mine = r.role === 'requester', key = 'off:' + r.id, a = '';

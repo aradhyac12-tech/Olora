@@ -241,7 +241,13 @@
   function choose(id, via) {
     const w = who(id); T.fail = null; T.sel = w ? id : null; T.via = null;
     if (w && id[0] === 'd') { const l = latest(id); T.via = l && (LIVE.test(l.state) || l.state === 'accepted') ? l.introducerId : via || (ways(w)[0] || {}).introducerId; }
-    aimAt(false, false); show();
+    aimAt(false, false); show(); if (T.sel) reveal();
+  }
+  /** Someone was chosen: what you can do about them comes into view by itself, if it is behind the bottom bar. */
+  function reveal() {
+    const p = T.el && T.el.querySelector('.cs-panel'), bar = document.querySelector('nav.tabs'); if (!p || p.hidden || !p.offsetHeight) return;
+    const b = bar && bar.getBoundingClientRect(), edge = b && b.top > innerHeight / 2 ? b.top : innerHeight, over = p.getBoundingClientRect().bottom - edge + 8;
+    if (over > 0) window.scrollBy({ top: over, behavior: O.calm() ? 'auto' : 'smooth' });
   }
 
   // ---------------------------------------------------------------- words around the picture

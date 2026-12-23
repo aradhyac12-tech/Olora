@@ -34,7 +34,7 @@ const area = async (key, open) => { try { await open(); await page.waitForTimeou
 
 await area('home', async () => { await t.tab(ana, 'Home'); });
 await area('connections', async () => { await t.tab(ana, 'Connections'); });
-await area('connectionsFind', async () => { await t.tab(ana, 'Connections'); await page.click('.connnav button:has-text("Find people")'); await page.waitForSelector('h1:text("Find people"), .connnav button.on, .connnav button[aria-current]').catch(() => {}); });
+await area('connectionsFind', async () => { await t.tab(ana, 'Discover'); await page.waitForSelector('[aria-label="Everyone on Olora"]'); });
 await area('introduction', async () => { await t.tab(ana, 'Introduction'); });
 await area('profile', async () => { await t.tab(ana, 'Profile'); });
 await area('trustCenter', async () => { await t.tab(ana, 'Profile'); await page.click('button.rowlink:has-text("Verification")'); await page.waitForSelector('h1:text("Verification")'); });

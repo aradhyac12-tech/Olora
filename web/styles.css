@@ -258,9 +258,6 @@ button.chip.on{color:var(--on-ink);background:var(--ink)}
 @media(min-width:720px){.chips.segmented{display:flex;flex-wrap:nowrap}.segmented button.chip{flex:1 1 0}}
 @media(max-width:340px){.segmented button.chip{padding:6px;font-size:.75rem}}
 /* Connections: two sections, side by side at every width (no wrapping at 200% text: the labels may break onto two lines) */
-.connnav{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2);margin:0 0 var(--s4)}
-.connnav button.chip,.connnav button.chip:not(.on){width:100%;min-height:44px;justify-content:center;white-space:normal;line-height:1.25;background:var(--fill)}
-.connnav button.chip.on{background:var(--ink)}
 /* Trust Center sections: four labels, two columns on phones, four from 720px */
 nav.chips{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 nav.chips button.chip{width:100%;min-height:44px;padding:4px 6px;white-space:normal;line-height:1.25;border-radius:var(--r-m);background:var(--fill)}

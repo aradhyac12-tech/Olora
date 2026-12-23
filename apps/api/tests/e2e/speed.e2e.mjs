@@ -28,7 +28,7 @@ for (const other of [dev, noor]) {
   await t.requestConnection(mira, other);
   await other.page.reload(); await t.tab(other, 'Connections'); await other.page.click('button[data-do=confirm]'); await t.see(other, 'Connected');
 }
-await mira.page.reload(); await t.tab(mira, 'Connections'); await t.see(mira, 'Noor Ali'); await t.tab(mira, 'Introduction'); await mira.page.waitForSelector('.empty-state'); await t.tab(mira, 'Profile'); await t.see(mira, 'Mira Das');
+await mira.page.reload(); await t.tab(mira, 'Connections'); await t.see(mira, 'Noor Ali'); await t.tab(mira, 'Introduction'); await mira.page.waitForSelector('.constel'); await t.tab(mira, 'Profile'); await t.see(mira, 'Mira Das');
 await mira.page.waitForFunction(() => { const c = JSON.parse(localStorage.getItem('olora.cache') || '{}'); return c.data && c.data.profile && c.data.conns; });
 let saved = await cache(mira);
 assert.deepEqual(Object.keys(saved.data).filter((k) => !['profile', 'conns'].includes(k)), [], 'only the profile and connections are written to the device: never introduction messages or updates');
@@ -40,7 +40,7 @@ let began = Date.now(); await mira.page.reload(); await mira.page.waitForSelecto
 const withSaved = Date.now() - began;
 assert.match(await text(mira), /Dev Menon/); assert.equal(await mira.page.locator('.skeleton').count(), 0);
 await t.tab(mira, 'Introduction'); await mira.page.waitForSelector('.skeleton[role=status]'); // introduction content is never saved on the device, so it waits for the server
-await release(); await mira.page.waitForSelector('.empty-state');
+await release(); await mira.page.waitForSelector('.constel');
 // ---- nothing saved yet: placeholder shapes, announced as loading
 await settle(mira); await mira.page.evaluate(() => localStorage.removeItem('olora.cache'));
 release = await hold(mira); await mira.page.reload(); await mira.page.waitForSelector('.skeleton[role=status]'); await mira.page.waitForTimeout(400); await t.shot(mira, '1-skeleton'); await t.noSideScroll(mira, 'skeleton');
