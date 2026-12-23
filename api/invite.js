@@ -14,14 +14,14 @@ export function photoUrl(v, api = API) {
 export function page(card, origin, path, api = API) {
   const name = card ? card.displayName : '', photo = card ? photoUrl(card.avatarUrl, api) : '';
   const title = card ? `${name} invited you to Olora` : card === null ? 'This invitation is no longer open' : 'You are invited to Olora';
-  const about = 'Olora introduces you to people through someone you both know. Nobody is introduced until everyone agrees.';
-  const desc = card && card.headline ? `${card.headline} · ${about}` : about, image = photo || `${origin}/icon-512.png`;
+  const short = 'Get introduced by someone you both know.', about = 'Olora introduces you to people through someone you both know. Nobody is introduced until everyone agrees.';
+  const desc = card && card.headline ? `${card.headline} · ${short}` : short, image = photo || `${origin}/link-card.jpg`;
   const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => [...w][0] || '').join('').toUpperCase();
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#06050e">
-<meta property="og:type" content="profile"><meta property="og:site_name" content="Olora"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(origin + path)}"><meta property="og:image" content="${esc(image)}"><meta property="og:image:alt" content="${esc(photo ? name : 'Olora')}">
-<meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(image)}">
+<meta property="og:type" content="profile"><meta property="og:site_name" content="Olora"><meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(origin + path)}"><meta property="og:image" content="${esc(image)}"><meta property="og:image:alt" content="${esc(photo ? name : 'Olora')}">${photo ? '' : '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'}
+<meta name="twitter:card" content="${photo ? 'summary' : 'summary_large_image'}"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}"><meta name="twitter:image" content="${esc(image)}">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/invite.css"><script src="/invite.js" defer></script></head>
 <body><main>
 <a class="brand" href="/"><img src="/logo.svg" alt="" width="28" height="28">olora</a>
