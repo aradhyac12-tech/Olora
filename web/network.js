@@ -73,7 +73,7 @@
     var body = { token: p.token, decision: decision };
     if (decision === 'accept') { body.knowsInviter = checked('ivKnow'); body.relationshipType = val('ivType'); if (checked('ivFind')) body.makeDiscoverable = true; }
     O.run(function () { return call('POST', '/v1/invites/redeem', body).then(function (j) {
-      var r = j.result;
+      var r = j.result; try { sessionStorage.removeItem(INVITE); } catch (e) { /* none */ } // answered: a reload must not bring the invitation back
       p.done = r.outcome === 'declined' ? 'You declined. Nothing was shared.' :
         r.connection === 'pending' ? 'Accepted. A connection request was sent; it counts only after ' + p.data.invitedBy + ' confirms it.' :
           r.connection === 'existing' ? 'Accepted. You are already connected or have a pending request.' : 'Accepted. No connection was created.';

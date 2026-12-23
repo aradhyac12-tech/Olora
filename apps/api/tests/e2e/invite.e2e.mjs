@@ -24,4 +24,17 @@ await t.tab(ina, 'Connections'); await P.click('button[data-do=confirm]'); await
 
 // used up: the page says so and shows nobody
 await N.goto(link); await N.waitForSelector('h1:has-text("no longer open")'); assert.equal(await N.locator('text=Ina').count(), 0);
+
+// ---- the page behind "Copy code" in an email: one tap copies, and the code is requested from nobody
+const cp = await t.person('incopy', t.PHONE, { permissions: ['clipboard-read', 'clipboard-write'] }), C = cp.page, seen = []; C.on('request', (r) => seen.push(r.url())); await C.goto(t.base + '/code.html#217284');
+await C.waitForSelector('#digits:has-text("217284")'); assert.ok(!C.url().includes('217284')); assert.deepEqual(await C.evaluate(audit, true), []); await C.click('#copy'); await C.waitForSelector('#copy:has-text("Copied")');
+assert.equal(await C.evaluate(() => navigator.clipboard.readText()), '217284'); assert.ok(!seen.some((u) => u.split('#')[0].includes('217284')));
+
+// ---- confirming a number with Telegram: one press opens the bot, and coming back shows the result by itself (the bot itself is covered by the API tests)
+let verified = false; const own = () => ({ contact: { phone: '+996555123456', verified, deliveryAvailable: false, telegramAvailable: true, pendingCode: null } });
+await N.route('**/v1/contact/phone', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: own() }) : r.continue()));
+await N.route('**/v1/contact/phone/telegram', (r) => r.fulfill({ status: 201, json: { telegram: { url: t.base + '/robots-tg?start=abc', expiresAt: new Date(Date.now() + 1.8e6).toISOString() } } }));
+await N.goto(t.base + '/'); await N.waitForSelector('.tabs'); await t.trust(nia); await N.click('button.v-head[data-k=phone]');
+const [bot] = await Promise.all([N.context().waitForEvent('page'), N.click('button:has-text("Confirm with Telegram")')]); await bot.close(); await t.see(nia, 'This page updates by itself');
+verified = true; await N.waitForSelector('.v-row.ok[data-v=phone]', { timeout: 8000 });
 await t.stop(); t.done('E2E invite');

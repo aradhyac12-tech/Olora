@@ -7,7 +7,7 @@ import { isContactVerified } from '../trust/common.ts';
 import { goodPassword } from '../auth/security.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { Texter } from '../trust/texter.ts';
-import type { TelegramApi, TgUpdate } from '../trust/telegram.ts';
+import type { TelegramApi, TgReply, TgUpdate } from '../trust/telegram.ts';
 import type { PgQueryable } from '../graph/pgStore.ts';
 
 export interface SetupState { email: { required: boolean; done: boolean; hint: string }; phone: { required: boolean; done: boolean; hasNumber: boolean }; password: { required: boolean; done: boolean }; complete: boolean }
@@ -51,7 +51,7 @@ export class OwnContactService extends BaseService {
       const u = await this.pool.query(`SELECT u.email, (SELECT count(*) FROM user_credentials c WHERE c.user_id = u.id)::int AS has FROM users u WHERE u.id = $1 AND u.account_status = 'active'`, [userId]);
       if (!u.rows[0]) return fail('NOT_FOUND');
       if (Number(u.rows[0].has) > 0) return fail('ALREADY_EXISTS');
-      return this.codes.send(userId, 'password_add', asStr(u.rows[0].email), null, 'Your Olora code to add a password');
+      return this.codes.send(userId, 'password_add', asStr(u.rows[0].email), null);
     });
   }
 
@@ -134,14 +134,13 @@ export class OwnContactService extends BaseService {
       const { rows } = await this.pool.query('SELECT phone, verified_at FROM user_contacts WHERE user_id = $1', [userId]);
       if (!rows[0] || rows[0].verified_at !== null) return fail('INVALID_INPUT');
       if (await this.takenByAnother(userId, asStr(rows[0].phone))) return fail('ALREADY_EXISTS');
-      await this.pool.query('DELETE FROM telegram_links WHERE user_id = $1', [userId]);
+      await this.pool.query('DELETE FROM telegram_links WHERE user_id = $1 AND expires_at <= now()', [userId]); // links still open stay valid: asking twice must not break the chat that is already open
       const token = newToken().slice(0, 40);
       const r = await this.pool.query(`INSERT INTO telegram_links (token_hash, user_id, expires_at) VALUES ($1,$2, now() + interval '30 minutes') RETURNING expires_at`, [sha256(token), userId]);
       return ok({ url: `https://t.me/${this.tg.botUsername}?start=${token}`, expiresAt: new Date(String(r.rows[0]!.expires_at)).toISOString() });
     });
   }
 
-  /** One update from Telegram. Never throws: Telegram retries anything but a 200, and a retry would change nothing. */
   /**
    * The ONE place a phone number becomes verified, for SMS and for Telegram alike. Runs inside the caller's transaction:
    * locks the row, sets verified_at, drops any pending Telegram link, and writes ONE history event, and only when the number was not already verified,
@@ -158,41 +157,48 @@ export class OwnContactService extends BaseService {
     return true;
   }
 
-  /** Returns the id of the member whose phone was just confirmed (so the caller can rebuild their matching token), or null. */
-  async onTelegramUpdate(u: TgUpdate): Promise<string | null> {
-    const m = u.message, chat = m?.chat?.id, from = m?.from?.id;
-    if (!m || m.chat?.type !== 'private' || typeof chat !== 'number' || typeof from !== 'number') return null;
-    const say = (text: string, extra: Record<string, unknown> = {}) => this.tg.call('sendMessage', { chat_id: chat, text, ...extra }).catch((e) => { this.log.warn('contact.phone.telegram.send', { message: e instanceof Error ? e.message : 'unknown' }); });
+  /**
+   * One update from Telegram. Never throws. Returns the member whose number was just confirmed (so the caller can rebuild their matching token), or null, and the one message to answer with.
+   * The answer goes back as the body of Telegram's own request (https://core.telegram.org/bots/api#making-requests-when-getting-updates): no second connection, so nothing that can time out or be refused.
+   */
+  async onTelegramUpdate(u: TgUpdate): Promise<{ confirmed: string | null; reply: TgReply | null }> {
+    const m = u.message, chat = m?.chat?.id, from = m?.from?.id, nothing = { confirmed: null, reply: null };
+    if (!m || m.chat?.type !== 'private' || typeof chat !== 'number' || typeof from !== 'number') return nothing;
+    const say = (text: string, markup?: Record<string, unknown>) => ({ confirmed: null, reply: { method: 'sendMessage' as const, chat_id: chat, text, ...(markup ? { reply_markup: markup } : {}) } });
+    const remove = { remove_keyboard: true }, share = { keyboard: [[{ text: '📱 Share my number', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true };
+    const again = 'Open Olora, go to Profile → Verification → Mobile number, and tap “Confirm with Telegram”.\n\nheyolora.com';
+    const open = (id: number) => this.pool.query(`SELECT l.user_id, u.phone FROM telegram_links l JOIN user_contacts u ON u.user_id = l.user_id WHERE l.telegram_user_id = $1 AND l.expires_at > now() LIMIT 1`, [id]);
     try {
-      const start = typeof m.text === 'string' ? /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{20,64}))?$/.exec(m.text.trim()) : null;
-      if (start) {
-        const token = start[1];
-        // One link belongs to the first Telegram account that opens it; a second account (or a replay) cannot take it over.
-        let hit: { rows: unknown[] } = { rows: [] };
-        if (token) {
-          await this.pool.query(`DELETE FROM telegram_links WHERE telegram_user_id = $1 AND token_hash <> $2 AND expires_at <= now()`, [from, sha256(token)]); // an old, expired claim by this account must not block a new one
-          try { hit = await this.pool.query(`UPDATE telegram_links SET telegram_user_id = $2 WHERE token_hash = $1 AND expires_at > now() AND (telegram_user_id IS NULL OR telegram_user_id = $2) RETURNING user_id`, [sha256(token), from]); }
-          catch (e) { if ((e as { code?: string }).code === '23505') { await say('This Telegram account is already linked to another Olora confirmation. Finish or wait for that one to expire.'); return null; } throw e; }
-        }
-        if (!hit.rows[0]) { await say('This link has expired. Open Olora and choose "Confirm with Telegram" again.'); return null; }
-        await say('Tap the button to share your phone number with Olora. Olora only checks it against the number you saved.', { reply_markup: { keyboard: [[{ text: 'Share my number', request_contact: true }]], one_time_keyboard: true, resize_keyboard: true } });
-        return null;
+      const text = typeof m.text === 'string' ? m.text.trim() : '', start = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{20,64}))?$/.exec(text);
+      if (start?.[1]) {
+        const token = sha256(start[1]);
+        // One link belongs to the first Telegram account that opens it; a second account (or a replay) cannot take it over. The newest link a person opens replaces their earlier one, so nobody has to wait for an old one to run out.
+        await this.tx<true>('contact.phone.telegram.claim', async (c) => {
+          const live = await c.query(`SELECT 1 FROM telegram_links WHERE token_hash = $1 AND expires_at > now() AND (telegram_user_id IS NULL OR telegram_user_id = $2) FOR UPDATE`, [token, from]);
+          if (!live.rows[0]) return ok(true as const);
+          await c.query(`DELETE FROM telegram_links WHERE telegram_user_id = $1 AND token_hash <> $2`, [from, token]);
+          await c.query(`UPDATE telegram_links SET telegram_user_id = $2 WHERE token_hash = $1`, [token, from]);
+          return ok(true as const);
+        });
+        const mine = await this.pool.query(`SELECT 1 FROM telegram_links WHERE token_hash = $1 AND telegram_user_id = $2 AND expires_at > now()`, [token, from]);
+        if (!mine.rows[0]) return say(`This link was already used or has run out. If Olora says your number is verified, you are done.\n\nIf not: ${again}`, remove);
       }
-      const c = m.contact;
-      if (!c) return null;
-      const remove = { reply_markup: { remove_keyboard: true } };
-      if (c.user_id !== from) { await say('Please share your own number with the button, not a contact card.', remove); return null; } // someone else's contact proves nothing
-      const link = await this.pool.query(`SELECT l.user_id, l.token_hash, u.phone FROM telegram_links l JOIN user_contacts u ON u.user_id = l.user_id WHERE l.telegram_user_id = $1 AND l.expires_at > now() ORDER BY l.created_at DESC LIMIT 1`, [from]);
-      if (!link.rows[0]) { await say('This link has expired. Open Olora and choose "Confirm with Telegram" again.', remove); return null; }
-      const shared = normalizePhone(`+${String(c.phone_number ?? '').replace(/^\+/, '')}`);
-      if (shared === null || shared !== asStr(link.rows[0].phone)) { await say('That is not the number saved in your Olora account, so nothing was confirmed.', remove); return null; }
-      const uid = asStr(link.rows[0].user_id);
+      if (!m.contact) { // a bare Start, or any other message: carry on if a link is open, otherwise say how to begin
+        const link = (await open(from)).rows[0];
+        return link ? say(`Tap the button below to confirm the number ending in ${asStr(link.phone).slice(-2)}.\n\nOlora only compares it with the number you saved.`, share) : say(`Hi! This bot confirms your mobile number for Olora.\n\n${again}`, remove);
+      }
+      if (m.contact.user_id !== from) return say('Please use the “Share my number” button. A contact card cannot confirm a number.', share); // someone else's contact proves nothing
+      const link = (await open(from)).rows[0];
+      if (!link) return say(`This link was already used or has run out. If Olora says your number is verified, you are done.\n\nIf not: ${again}`, remove);
+      const digits = String(m.contact.phone_number ?? '').replace(/\D/g, ''), shared = normalizePhone(`+${digits}`), saved = asStr(link.phone), uid = asStr(link.user_id);
+      const differs = `This Telegram account uses the number ending in ${digits.slice(-2)}, but the one saved in Olora ends in ${saved.slice(-2)}.\n\nChange the number in Olora to match, or use the Telegram account of the saved number.`;
+      if (shared === null || shared !== saved) return say(differs, remove);
+      if (await this.takenByAnother(uid, shared)) return say('This number is already verified on another Olora account, so it cannot be used here.', remove);
       // The confirmation and its history entry commit together; a repeat of the same message adds no second event.
       const done = await this.tx<boolean>('contact.phone.telegram.verify', async (c) => ok(await this.completePhone(c, uid, shared, 'telegram')));
-      if (!done.ok || !done.value) { await say('That is not the number saved in your Olora account, so nothing was confirmed.', remove); return null; }
-      await say('Your number is confirmed. You can go back to Olora.', remove);
-      return uid;
-    } catch (e) { this.log.error('contact.phone.telegram.update', { message: e instanceof Error ? e.message : 'unknown' }); return null; }
-    return null;
+      if (!done.ok) return done.code === 'ALREADY_EXISTS' ? say('This number is already verified on another Olora account, so it cannot be used here.', remove) : say('Something went wrong on our side. Please tap the button once more.', share);
+      if (!done.value) return say(differs, remove);
+      return { ...say('✅ Your number is verified. You can go back to Olora.', remove), confirmed: uid };
+    } catch (e) { this.log.error('contact.phone.telegram.update', { message: e instanceof Error ? e.message : 'unknown' }); return say('Something went wrong on our side. Please try again in a minute.'); }
   }
 }

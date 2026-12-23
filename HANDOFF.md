@@ -1,4 +1,11 @@
-# UPDATE 2026-12-23 (invitation link = the inviter's page) — newest, read first
+# UPDATE 2026-12-23 (Telegram answers, new emails) — newest, read first
+- **Telegram bot was silent.** Its messages reached us, our replies did not: `fetch failed` from Singapore, consistent with Node's 0.25 s limit per connection attempt. The reply is now the body of the webhook response, so Olora makes no call to Telegram at all (`trust/telegram.ts`, `admin/contacts.ts`). `main.ts` also raises the limit to 3 s for every other service (mail, Google, push).
+- The bot never stays silent: a bare Start, an old link, a wrong number (it names the last two digits of both) and any other message each get a clear answer. A second link no longer breaks the open chat; the newest link a Telegram account opens wins.
+- In the app, one press opens Telegram; the result is looked up every 2.5 s and at once on coming back.
+- **Emails** (`email/templates.ts`): the moving Olora thread on top (`web/mail-thread.gif`), a large code, a Copy code button. Mail apps run no scripts, so the button opens `/code.html#<code>`, where one tap copies; the code stays after the `#`. Every email now has HTML, and codes open the subject line.
+- No migration.
+
+# UPDATE 2026-12-23 (invitation link = the inviter's page)
 - A personal invitation link is `https://heyolora.com/@name/<ref>#<token>`. `<ref>` is the link id (22 characters): it shows the inviter's name, photo, username and headline, and nothing else. The token stays after the `#`, so it reaches no server and no log; answering needs it.
 - The page is drawn by `api/invite.js` (a Vercel function, routed in `vercel.json`) because chat apps read the preview without running scripts. It asks `GET /v1/invites/card/:ref`; after 4 seconds without an answer it shows the page without the profile. Its look: `web/invite.css`, `web/invite.js`. Used, expired and revoked links show nobody.
 - Links made in the Android app were `olora://…`, which no chat makes tappable (`publicUrl` is empty in the live build). They are website links now (`Olora.siteUrl`). Tap to meet pointed to olora.app, which is not ours; it points to heyolora.com now.
