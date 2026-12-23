@@ -47,6 +47,7 @@ export class AccountService {
       appeals: `SELECT subject_type, reason, status, decision_note, created_at, decided_at FROM appeals WHERE user_id=$1 ORDER BY created_at`,
       offNetworkInvitationsYouAccepted: `SELECT status, created_at, closed_at FROM offnet_requests WHERE target_user_id=$1 ORDER BY created_at`,
       contactNumber: `SELECT phone, updated_at FROM user_contacts WHERE user_id=$1`,
+      telegramAccount: `SELECT telegram_user_id, created_at FROM telegram_links WHERE user_id=$1 AND telegram_user_id IS NOT NULL`,
       passkeys: `SELECT name, created_at, last_used_at, backed_up FROM passkeys WHERE user_id=$1 ORDER BY created_at`,
       profilePhoto: `SELECT encode(image, 'base64') AS jpeg_base64, updated_at FROM user_avatars WHERE user_id=$1`,
       termsAccepted: `SELECT version, adult_confirmed, accepted_at FROM policy_acceptances WHERE user_id=$1 ORDER BY accepted_at`,

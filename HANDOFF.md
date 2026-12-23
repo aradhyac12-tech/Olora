@@ -1,6 +1,7 @@
 # UPDATE 2026-12-23 (Telegram answers, new emails) — newest, read first
 - **Telegram bot was silent.** Its messages reached us, our replies did not: `fetch failed` from Singapore, consistent with Node's 0.25 s limit per connection attempt. The reply is now the body of the webhook response, so Olora makes no call to Telegram at all (`trust/telegram.ts`, `admin/contacts.ts`). `main.ts` also raises the limit to 3 s for every other service (mail, Google, push).
 - The bot never stays silent: a bare Start, an old link, a wrong number (it names the last two digits of both) and any other message each get a clear answer. A second link no longer breaks the open chat; the newest link a Telegram account opens wins.
+- The bot remembers: the Telegram account that verified a number is kept (`telegram_links`, `expires_at = infinity`), so a bare Start or an old link is answered "already verified". A number verified earlier is recognised after one share. Forgotten when the number is changed or removed, or the account is deleted; included in the data export and in `web/privacy.html`.
 - In the app, one press opens Telegram; the result is looked up every 2.5 s and at once on coming back.
 - **Emails** (`email/templates.ts`): the moving Olora thread on top (`web/mail-thread.gif`), a large code, a Copy code button. Mail apps run no scripts, so the button opens `/code.html#<code>`, where one tap copies; the code stays after the `#`. Every email now has HTML, and codes open the subject line.
 - No migration.
