@@ -12,7 +12,7 @@ await t.start();
 const me = await t.person('perfme'); await t.register(me, 'Perf Person', 'perf.person'); await t.confirmEmail(me);
 const state = await me.ctx.storageState();
 const html = await (await me.page.request.get(t.base + '/')).text();
-const LIST = ['config.js', 'build.js', 'app.js', 'signin.js', 'phone-lib.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'gestures.js'];
+const LIST = ['config.js', 'build.js', 'app.js', 'signin.js', 'phone-lib.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'feedback.js', 'gestures.js'];
 const tags = (extra) => LIST.map((f) => `<script src="${f}"${extra}></script>`).join('\n');
 const OLD = html.replace('<script src="load.js"></script>', tags('')); // before this pass: blocking scripts, phone library up front
 const NEW = html;

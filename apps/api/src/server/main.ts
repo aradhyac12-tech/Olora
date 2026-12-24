@@ -75,13 +75,16 @@ const emailLoop = setInterval(() => { void social.trust?.email?.dispatch(); }, 2
 const pushLoop = setInterval(() => { void social.trust?.push?.dispatch(); }, 15_000); pushLoop.unref(); // new updates reach phones that are closed
 // A new build on an old database fails in confusing ways ("a problem on our side"). Say so plainly in the log at start-up.
 void (async () => {
-  const need: Array<[string, string, string]> = [['people_finding', 'by_phone', '0031_contact_match_tokens'], ['notification_prefs', 'email_updates', '0057_notification_channels'], ['notification_outbox', 'push_outcome', '0032_push_outcome'], ['notification_prefs', 'quiet_start', '0036_web_push'], ['affiliation_evidence', 'status', '0038_university_connect'], ['users', 'discovery_notice_pending', '0039_discovery_defaults'], ['education_records', 'department_id', '0040_education_hierarchy'], ['evidence_download_grants', 'grant_hash', '0041_evidence_single_use_grants']];
+  const need: Array<[string, string, string]> = [['people_finding', 'by_phone', '0031_contact_match_tokens'], ['notification_prefs', 'email_updates', '0057_notification_channels'], ['trust_checks', 'age_hold', '0058_trust_checks'], ['review_cases', 'member_note', '0059_live_person'], ['app_feedback', 'stars', '0060_app_feedback'], ['chip_trust', 'country', '0061_passport_chip'], ['chip_crl', 'key_sha256', '0062_document_tilt'], ['chip_updates', 'tried_at', '0063_chip_updates'], ['notification_outbox', 'push_outcome', '0032_push_outcome'], ['notification_prefs', 'quiet_start', '0036_web_push'], ['affiliation_evidence', 'status', '0038_university_connect'], ['users', 'discovery_notice_pending', '0039_discovery_defaults'], ['education_records', 'department_id', '0040_education_hierarchy'], ['evidence_download_grants', 'grant_hash', '0041_evidence_single_use_grants']];
   try { const f = await pool.query(`SELECT 1 FROM pg_proc WHERE proname = 'wcim_norm_text'`); if (!f.rows.length) logger.error('db.migration_missing', { migration: '0037_search_text_normalize', function: 'wcim_norm_text', hint: 'apply database/migrations/0037_search_text_normalize.sql (or database/apply-0037.sql), then restart; people search fails until then' }); } catch (e) { logger.warn('db.migration_check_failed', errFields(e)); }
   for (const [t, c, m] of need) {
     try { const r = await pool.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`, [t, c]); if (!r.rows.length) logger.error('db.migration_missing', { migration: m, table: t, column: c, hint: 'apply database/migrations/' + m + '.sql, then restart' }); }
     catch (e) { logger.warn('db.migration_check_failed', errFields(e)); }
   }
 })();
+const checksUpkeep = () => { void social.trust?.checks?.maintain(); };
+setTimeout(checksUpkeep, 40_000).unref(); setInterval(checksUpkeep, 5 * 60_000).unref(); // evidence pictures never outlive their time
+if (process.env.CHIP_UPDATES !== 'false') { const lists = () => { void social.trust?.checks?.updateLists(); }; setTimeout(lists, 3 * 60_000).unref(); setInterval(lists, 6 * 60 * 60_000).unref(); } // official certificates for passport chips
 const upkeep = () => { void social.trust?.finding?.maintain().catch((e) => logger.error('finding.upkeep.failed', errFields(e))); };
 setTimeout(upkeep, 20_000).unref(); setInterval(upkeep, 5 * 60_000).unref(); // contact tokens and expired places: off the request path
 const sweep = setInterval(() => { void connections.expireOverduePending(); }, 10 * 60_000); sweep.unref();

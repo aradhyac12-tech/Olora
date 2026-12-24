@@ -871,7 +871,14 @@
     need('mine');
     var m = state.moderation; if (!m) return null;
     var live = m.restrictions.filter(function (r) { return r.kind === 'suspend_temporary' || r.kind === 'suspend_permanent'; });
-    if (!live.length) return null;
+    if (!live.length) { // a document said this person is under 18
+      var tr = res('trust', '/v1/trust', 'trust'); if (!tr || tr.access.restricted.indexOf('age_hold') < 0) return null;
+      if (state.consentManage) return '<div class="view-shell solo">' + views.account() + '</div>'; if (state.sub && state.sub.name === 'checks' && views.checks) return '<div class="view-shell solo">' + views.checks(state.sub.arg) + '</div>';
+      var ck = res('checks', '/v1/checks', 'checks'), dc = ck && ck.document, st = ck && ck.age.status;
+      return '<div class="auth blocked"><img class="logo-lg" src="logo.svg" alt="olora"><h1 tabindex="-1" data-heading>Olora is for people aged 18 and over</h1><p class="tag">Your document shows that you are under 18, so your account is closed to other members.</p>' +
+        '<div class="card"><p>' + (st === 'under_review' ? 'A person at Olora is looking at it. You will get an email.' : 'If this is wrong, you can ask for another look.') + '</p>' + (st === 'under_review' || !dc ? '' : '<button type="button" class="sec" data-do="checkOpen" data-k="age"' + (dc.canAppeal ? ' data-appeal="1"' : '') + '>Send another document</button>') + '</div>' +
+        '<button type="button" class="sec" data-do="checkAccount">Check again</button><button type="button" class="link" data-do="consentManage">Download my data or delete my account</button><button type="button" class="link quiet" data-do="out">Sign out</button></div>';
+    }
     if (state.consentManage) return '<div class="view-shell solo">' + views.account() + '</div>';
     var lasting = live.some(function (r) { return r.kind === 'suspend_permanent'; }), until = live.map(function (r) { return r.endsAt; }).filter(Boolean).sort().pop();
     return '<div class="auth blocked"><img class="logo-lg" src="logo.svg" alt="olora"><h1 tabindex="-1" data-heading>Your account is blocked</h1>' +
@@ -996,7 +1003,7 @@
       (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
   }
   /** Where a notice, an email button or a link leads. Unknown places open Home. */
-  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
+  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'feedback') { stale('afb'); go('staff', 'feedback'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
   /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
   function awaiting() { return (state.list || []).length > 0 || (state.conns || []).some(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }); }
   /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
@@ -1141,7 +1148,7 @@
       group('pgYou', 'Your profile', [row('Edit profile', 'editProfile'), row('Communities', 'communities'), row('Nearby and contacts', 'finding')]) +
       group('pgPriv', 'Privacy and trust', [row('Privacy', 'privacy'), row('Verification', 'trust'), row('Blocked people', 'blocked')]) +
       group('pgAcct', 'Account and settings', [row('Account & security', 'security'), row('Settings', 'settings'), row('Download my data or delete my account', 'account')]) +
-      group('pgHelp', 'Help and support', [row('Help and support', 'help'), '<a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>']) +
+      group('pgHelp', 'Help and support', (window.Olora.feedbackRows ? window.Olora.feedbackRows() : []).concat([row('Help and support', 'help'), '<a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>'])) +
       '<div class="card list"><button type="button" class="rowlink signout" data-do="out">Sign out</button></div>';
   }
   views.editProfile = function () {
@@ -1162,7 +1169,7 @@
       (p.usernameChangeableAt ? '<p class="meta">You can change it again after ' + esc(when(p.usernameChangeableAt)) + '.</p>' :
         '<label for="nu">New username</label><input id="nu" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@username" required><div id="unHint">' + unameHint() + '</div>' +
         '<button type="submit" class="sec" id="unGo"' + (isBusy('username') || !unameReady() ? ' disabled' : '') + '>' + spin(isBusy('username'), 'Change username') + '</button><p class="meta">Your old username becomes available to others. You can change it once a week.</p>') + '</form>' +
-      (window.Olora.universityBlock ? window.Olora.universityBlock() : '') +
+      (window.Olora.universityBlock ? window.Olora.universityBlock() : '') + (window.Olora.genderBlock ? window.Olora.genderBlock() : '') +
       '<div class="card"><h2>Other accounts</h2><p class="sub">Self-declared, shown only to you, and not verified.</p>' +
       (other.length ? other.map(function (x) { return '<div class="route"><div><strong>' + esc(x.platform) + '</strong> ' + esc(x.username) + '<p class="meta">Self-declared · not verified</p></div><button class="ghost" data-do="rmId" data-id="' + esc(x.id) + '">Remove</button></div>'; }).join('') : '<p class="empty">None added.</p>') +
       '<form id="idForm"><div class="two"><div><label for="ip">Platform</label><select id="ip"><option>linkedin</option><option>x</option><option>github</option><option>website</option><option>other</option></select></div><div><label for="iu">Handle</label><input id="iu" maxlength="100" autocapitalize="off" required></div></div><button type="submit" class="sec">Add</button></form></div>' +
@@ -1235,7 +1242,7 @@
     var mail = cfg.contactEmail ? '<a href="mailto:' + esc(cfg.contactEmail) + '">' + esc(cfg.contactEmail) + '</a>' : '';
     return subHeader('', 'Help and support') +
       '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>1. Connect with people you know.</strong> You are connected once you both confirm.</p><p class="sub"><strong>2. Find someone you would like to meet.</strong> Open Introduction and search by name, or look at who Olora suggests.</p><p class="sub"><strong>3. Ask for an introduction.</strong> Someone you both know decides whether to pass it on, and then the other person decides. Nobody is introduced until everyone agrees.</p></div>' +
-      '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="help">Report impersonation or a problem account</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
+      '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="help">Report impersonation or a problem account</button><button type="button" class="rowlink" data-do="feedback" data-k="bug">Report a bug</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
   };
   views.account = function () {
     return subHeader('', 'Your data and account') +
@@ -1653,10 +1660,12 @@
     var s = load(KEY), who = s && (s.token || s.cookie) ? s.userId : null;
     if (who !== state.owner) { if (state.owner !== null) wipe(); state.owner = who; if (who !== null) hydrate(who); }
     if (who === null) forget();
+    var openNow = Array.prototype.map.call(root.querySelectorAll('details[open]:not([id]) > summary'), function (e) { return e.textContent; });
     document.body.classList.toggle('signed-in', who !== null); document.documentElement.classList.remove('boot-in');
     if (who !== null) mainView(); else { window.Olora.signedOut.view(); flush(); }
     var vk = who === null ? 'out' : state.tab + '/' + (state.sub || ''); // a new screen eases in; a redraw of the same screen does not
     if (vk !== lastViewKey) { lastViewKey = vk; root.classList.remove('enter'); void root.offsetWidth; root.classList.add('enter'); }
+    else if (openNow.length) Array.prototype.forEach.call(root.querySelectorAll('details:not([open]):not([id]) > summary'), function (e) { if (openNow.indexOf(e.textContent) >= 0) e.parentNode.open = true; }); // a redraw never closes what someone just opened
     Object.keys(state.draft).forEach(function (id) { var e = document.getElementById(id); if (e && e.type !== 'checkbox' && e.type !== 'password' && e.value !== state.draft[id]) e.value = state.draft[id]; });
     Object.keys(state.checks).forEach(function (id) { var e = document.getElementById(id); if (e) e.checked = state.checks[id]; });
     syncBack();
@@ -1704,11 +1713,11 @@
   window.Olora = {
     orbListOpen: function () { return !!state.orbListOpen; }, openConnection: function (id) { state.connOpen = id; DO.tab({ getAttribute: function (k) { return k === 'data-k' ? 'connections' : null; } }); }, warmGet: warmGet, warmSet: warmSet,
     state: state, cfg: cfg, call: call, explain: explain, esc: esc, uuid: uuid, load: load, save: save, run: run, act: act, toast: toast, render: render, spin: spin, isBusy: isBusy, val: val, clearDraft: clearDraft,
-    haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
+    holdSheet: function (f) { if (closeSheet && closeSheet !== f) closeSheet(); closeSheet = f; syncBack(); }, dropSheet: function (f) { if (closeSheet === f) { closeSheet = null; syncBack(); } }, haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
     refresh: refresh, calm: calm, phoneBlock: phoneBlock, root: root, setView: setView, signedIn: signedIn, signOutHere: function () { pushLocalClear(); localStorage.removeItem(KEY); wipe(); },
     google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); },
       /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },
-    subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, KEY: KEY,
+    subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, apiBase: apiBase, KEY: KEY,
     siteUrl: function () { return cfg.publicUrl ? cfg.publicUrl.replace(/#.*$/, '') : cap() ? 'https://heyolora.com/' : location.origin + '/'; }, // links made in the Android app must lead to the website, not to the app's own inner address
     views: views, hubs: hubs, accessHint: accessHint, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
    

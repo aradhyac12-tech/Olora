@@ -47,6 +47,7 @@ export async function closeDb() { await pool?.end(); pool = null; }
 export interface Member { id: string; token: string; email: string; name: string; username: string }
 export interface Reply { status: number; json: any; text: string; headers: Record<string, unknown> }
 export interface WorldOptions {
+  /** Looks at pictures (photo and document checks). Default: none, so those checks are not offered. */ vision?: import('../../src/vision/client.ts').Vision;
   /** Identity verification providers (idv/config.ts). Default: none configured. */ idv?: import('../../src/trust/idv/config.ts').IdvConfig; idvHttp?: import('../../src/trust/idv/didit.ts').Http;
   /** Run every service on this pool (a restricted, non-owner login) instead of the owner pool. Setup and assertions still use the owner. */ appPool?: unknown;
   /** University evidence encryption key: undefined = a fixed test key, null = evidence upload off. */ evidenceKey?: Buffer | null; /** A versioned keyring (the current key is the highest version). */ evidenceKeyring?: import('../../src/trust/sealed.ts').Keyring;
@@ -65,7 +66,7 @@ export async function world(o: WorldOptions = {}) {
   const texts: Array<{ to: string; code: string }> = [];
   const texter: Texter = { name: 'capture', configured: o.text !== false, send: async (to, code) => { texts.push({ to, code }); } };
   const telegram: TelegramApi = o.tg ? { configured: true, botUsername: 'olora_test_bot', secret: 'test_secret_0123456789' } : noTelegram;
-  const cfg: TrustConfig = { idv: o.idv, idvHttp: o.idvHttp, mailer: o.mail === false ? noMailer : capture, texter, telegram, identityManualReview: o.manualReview ?? true, requireVerifiedContact: o.requireVerifiedContact ?? false, requireAccountSetup: true, evidenceKey: o.evidenceKeyring ? o.evidenceKeyring.get(o.evidenceKeyring.current) : o.evidenceKey === undefined ? Buffer.alloc(32, 7) : o.evidenceKey, evidenceKeyring: o.evidenceKeyring ?? null, contactKeys: o.contactKeys === undefined ? parseMatchKeys(undefined, false).keys : o.contactKeys };
+  const cfg: TrustConfig = { vision: o.vision, idv: o.idv, idvHttp: o.idvHttp, mailer: o.mail === false ? noMailer : capture, texter, telegram, identityManualReview: o.manualReview ?? true, requireVerifiedContact: o.requireVerifiedContact ?? false, requireAccountSetup: true, evidenceKey: o.evidenceKeyring ? o.evidenceKeyring.get(o.evidenceKeyring.current) : o.evidenceKey === undefined ? Buffer.alloc(32, 7) : o.evidenceKey, evidenceKeyring: o.evidenceKeyring ?? null, contactKeys: o.contactKeys === undefined ? parseMatchKeys(undefined, false).keys : o.contactKeys };
   const intro = new IntroductionService(p), search = new SearchService(pgSearchDeps(p)), connections = new ConnectionService(p), safety = new SafetyService(p);
   const auth = new AuthService(p, { oauthVerifier: o.oauth, adminEmails: o.adminEmails });
   const limiter = new PgRateLimiter(p);

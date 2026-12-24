@@ -64,7 +64,7 @@ step('staff: identity check');
 await t.register(admin, 'Asha Admin', 'asha.admin'); grant(admin.email, 'admin');
 await t.register(second, 'Sana Second', 'sana.second'); grant(second.email, 'admin');
 await t.trust(priya, 'Identity'); await t.click(priya, 'Request an identity check'); await t.see(priya, 'Under review');
-await adm(admin, 'Identity checks'); await t.click(admin, 'Take this check'); await t.click(admin, 'Record result'); await admin.page.waitForSelector('#ir-m');
+await adm(admin, 'Identity checks'); await t.click(admin, 'Live meetings'); await t.click(admin, 'Take this check'); await t.click(admin, 'Record result'); await admin.page.waitForSelector('#ir-m');
 for (const k of ['document_viewed_live', 'person_matches_document', 'name_matches_profile', 'dob_matches_document', 'age_at_least_18']) await admin.page.check(`#ir-${k}`);
 await admin.page.fill('#ir-b', '1990-01-01');
 await admin.page.fill('#ir-n', 'Priya Nair'); await t.click(admin, 'Save'); await admin.page.waitForSelector('.pill:has-text("Verified")'); await t.shot(admin, '10-identity-review');

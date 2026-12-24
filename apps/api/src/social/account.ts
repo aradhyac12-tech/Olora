@@ -56,7 +56,15 @@ export class AccountService {
       staffRoles: `SELECT role, granted_at FROM staff_roles WHERE user_id=$1`,
     };
     const out: Record<string, unknown> = {};
+    const later: Record<string, string> = { // tables of migration 0058: left out, not failed, on an older database
+      photoAndAgeChecks: `SELECT dimension, status, reason_code, method, age_hold, shown, verified_at, expires_at, created_at FROM trust_checks WHERE user_id=$1 ORDER BY dimension`,
+      reviewCases: `SELECT kind, status, doc_type, wants_identity, reason_code, appeal_note, member_note, created_at, submitted_at, decided_at FROM review_cases WHERE user_id=$1 ORDER BY created_at`,
+      livePictureSessions: `SELECT purpose, status, result_code, created_at, finished_at FROM live_sessions WHERE user_id=$1 ORDER BY created_at`,
+      genderYouEntered: `SELECT value, self_text, shown FROM profile_gender WHERE user_id=$1`,
+    };
+    if ((await q(`SELECT 1 WHERE $1::uuid IS NOT NULL AND to_regclass('public.app_feedback') IS NOT NULL`) as unknown[]).length) out.starsAndBugReports = await q(`SELECT kind, stars, body, place, device, status, created_at, updated_at FROM app_feedback WHERE user_id=$1 ORDER BY created_at`);
     for (const [name, sql] of Object.entries(parts)) out[name] = await q(sql);
+    if ((await q(`SELECT 1 WHERE $1::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'review_cases' AND column_name = 'member_note')`) as unknown[]).length) for (const [name, sql] of Object.entries(later)) out[name] = await q(sql);
     return out;
   }
 

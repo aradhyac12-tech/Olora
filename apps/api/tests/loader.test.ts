@@ -13,7 +13,7 @@ test('loader lists real files in dependency order, without the lazily loaded pho
   assert.equal(new Set(ORDER).size, ORDER.length, 'no file twice');
   const at = (f: string) => ORDER.indexOf(f);
   assert.ok(at('config.js') < at('app.js') && at('build.js') < at('app.js'), 'configuration before the application');
-  for (const f of ['signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'gestures.js']) assert.ok(at('app.js') < at(f), `app.js before ${f}`);
+  for (const f of ['signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'feedback.js', 'gestures.js']) assert.ok(at('app.js') < at(f), `app.js before ${f}`);
   assert.ok(!ORDER.includes('phone-lib.js'), 'phone-lib.js loads on demand');
 });
 
@@ -130,4 +130,8 @@ test('loader: without preload support it still loads in order and fails safely',
 test('service worker registration does not depend on a load event that may already have happened', () => {
   const app = readFileSync(web('app.js'), 'utf8');
   assert.match(app, /document\.readyState === 'complete'\) regSw\(\); else window\.addEventListener\('load', regSw\)/);
+});
+
+test('offline: every script the app needs to start is kept on the device', async () => {
+  const { SHELL } = (await import(new URL('../../../scripts/offline-shell.mjs', import.meta.url).href)) as { SHELL: string[] }; assert.deepEqual(ORDER.filter((f) => !SHELL.includes(f)), [], 'one missing file would stop the whole app without internet');
 });

@@ -159,14 +159,14 @@
   function profileCard() {
     var f = state.found; if (!f) return '';
     if (f.error) return '<div class="card"><p class="empty" role="alert">' + esc(f.error) + '</p>' + (f.retryId ? button('Try again', 'openProfile', { id: f.retryId, from: f.retryList ? 'list' : '' }, 'sec', 'profileCard:' + f.retryId) : '') + '</div>' + (f.none ? alternatives() : '');
-    var facts = [f.headline, f.location].filter(Boolean).join(' · ');
+    var facts = [f.headline, f.location, f.gender].filter(Boolean).join(' · ');
     var head = '<div class="who">' + O.avatar(f) + '<div><h2 tabindex="-1" data-heading>' + esc(f.displayName) + '</h2><p class="meta">' + O.handleOf(f) + (facts ? ' · ' + esc(facts) : '') + '</p></div></div>' +
       (f.distinguishingNote ? '<div class="msg"><span class="meta">In their words:</span><br>' + esc(f.distinguishingNote) + '</div>' : '') +
       (f.universities && f.universities.length ? '<p class="meta">' + f.universities.map(esc).join(' · ') + '</p>' : '') +
       (f.locked ? '<div class="notice lock" role="note"><strong>This profile is locked.</strong> Their details open when you are connected.</div>' : '') +
       (f.locked && !f.evidence.length ? '' : '<h3 class="sect">What is known</h3>') + (f.evidence.length ? '<ul class="evidence">' + f.evidence.map(function (e) {
         return '<li class="ev ' + esc(e.kind) + '"><strong>' + esc(e.label) + (e.kind === 'affiliation' ? ' · ' + esc(e.detail) : '') + '</strong>' + (e.at ? '<span class="meta">' + esc(O.when(e.at)) + '</span>' : '') + (e.detail && e.kind !== 'affiliation' ? '<span class="meta">' + esc(e.detail) + '</span>' : '') + '</li>';
-      }).join('') + '</ul>' : (f.locked ? '' : '<p class="empty">Nothing about this account has been checked or shared. The name and picture were chosen by the account owner.</p>')) +
+      }).join('') + '</ul><p class="meta">Each line confirms one thing. None of them says that a person is safe or honest.</p>' : (f.locked ? '' : '<p class="empty">Nothing about this account has been checked or shared. The name and picture were chosen by the account owner.</p>')) +
       (f.similarNames > 0 ? '<p class="notice" role="note">' + f.similarNames + ' other findable account' + (f.similarNames > 1 ? 's use' : ' uses') + ' this name. Check the username and details.</p>' : '');
     var actions;
     if (!f.confirmed) actions = '<fieldset class="ask"><legend>Is this the person you are looking for?</legend><p class="meta">Check the username and details above. Olora has not verified this is the person you mean.</p><div class="actions">' + button('Yes, this is them', 'confirmPerson', {}, '', 'confirmPerson') + button('No, not this person', 'notPerson', {}, 'sec') + '</div></fieldset>';

@@ -17,7 +17,7 @@
   /** POST/PUT/PATCH, then mark the named resources stale. Conflicts of interest get a plain explanation. */
   function send(method, url, body, key, msg, prefixes, after) {
     O.run(function () { return call(method, url, body || {}).then(function (j) { O.staleLike.apply(null, (prefixes || []).concat(['trust'])); if (after) after(j); if (msg) O.toast(msg, true); }, function (e) {
-      if (e && e.code === 'CONFLICT_OF_INTEREST') O.toast('Someone else has to decide this one: you are involved in it.'); else if (e && e.code === 'INVALID_STATE') { O.staleLike.apply(null, prefixes || []); O.toast('This changed since you opened it. Please check again.'); } else throw e; }); }, key);
+      if (e && e.code === 'CONFLICT_OF_INTEREST') O.toast('Someone else has to decide this one: you are involved in it.'); else if (e && e.code === 'DATES_DIFFER') O.toast('This date is not the one in the printed lines. Check it again. If they really differ, do not confirm: ask for new pictures.'); else if (e && e.code === 'IDENTITY_TAKEN') O.toast('This document already confirmed another account.'); else if (e && e.code === 'INVALID_STATE') { O.staleLike.apply(null, prefixes || []); O.toast('This changed since you opened it. Please check again.'); } else throw e; }); }, key);
   }
   function access() { var t = O.res('trust', '/v1/trust', 'trust'); return t && t.access; }
   function has(a, role) { return a.staffRoles.indexOf('admin') >= 0 || a.staffRoles.indexOf(role) >= 0; }
@@ -25,9 +25,12 @@
     ['members', 'Members', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['reports', 'Reports', function (a) { return has(a, 'moderator'); }],
     ['appeals', 'Appeals', function (a) { return has(a, 'moderator') || has(a, 'identity_reviewer'); }],
-    ['identity', 'Identity checks', function (a) { return has(a, 'identity_reviewer'); }],
+    ['checks', 'Photo, age and identity', function (a) { return has(a, 'identity_reviewer'); }],
+    ['chips', 'Passport chips', function (a) { return has(a, 'admin'); }],
+    ['identity', 'Live meetings', function (a) { return has(a, 'identity_reviewer'); }],
     ['directory', 'University directory', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['communities', 'Communities', function (a) { return has(a, 'admin'); }],
+    ['feedback', 'Stars and bugs', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['updates', 'App updates', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['analytics', 'Pilot analytics', function (a) { return has(a, 'analyst'); }],
   ];
@@ -137,7 +140,7 @@
       return facts + action + notes;
     });
   };
-  O.changeHooks.push(function (e) { if (e.id === 'ma' || e.id === 'ir-d') { state.draft[e.id] = e.value; O.render(); } });
+  O.changeHooks.push(function (e) { if (e.id === 'ma' || e.id === 'ir-d' || e.id === 'ck-d') { state.draft[e.id] = e.value; O.render(); } });
   O.FORMS.noteForm = function (f) { var id = f.getAttribute('data-id'); send('POST', '/v1/moderation/reports/' + id + '/notes', { note: val('mn').trim() }, 'modnote', 'Note saved', ['mr:'], function () { O.clearDraft('mn'); }); };
   O.FORMS.actionForm = function (f) {
     var id = f.getAttribute('data-id'), a = val('ma') || 'dismiss', body = { action: a, reason: val('mr').trim() };
@@ -186,6 +189,73 @@
       }).join('');
     });
   };
+  // ------------------------------------------------------------------ photo, age and document cases
+  var R_REJECT = [['document_not_acceptable', 'Document not acceptable'], ['document_looks_altered', 'Document looks altered'], ['person_mismatch', 'Not the same person'], ['name_mismatch', 'Name does not match'], ['under_18', 'Under 18'], ['suspected_fraud', 'Suspected fraud'], ['other', 'Other']];
+  var R_AGAIN = [['picture_unclear', 'Picture not clear'], ['part_missing', 'Part of it is missing'], ['document_expired', 'Document has expired'], ['name_clarification', 'Name needs to be clearer'], ['other', 'Other']];
+  var SIG = { same_photo_file: 'Same photo file as another account', similar_photo: 'Photo very similar to another account’s', document_on_other_account: 'Document also used on another account', repeated_failures: 'Many failed live checks', replayed_picture: 'Sent an old picture instead of the live camera', photo_changed_after_check: 'Changed the photo right after confirming it', virtual_camera: 'Used a camera program', chip_changed: 'Passport chip data did not match its signature' };
+  function fact(label, v, good, bad) { return '<li><span>' + esc(label) + '</span><strong class="' + (v === good ? 'ok' : v === bad ? 'bad' : '') + '">' + esc({ read: 'Read, all check digits agree', unclear: 'Not readable', none: 'None found', yes: 'Looks the same', no: 'Looks different', unsure: 'Not certain', poor: 'Printed photo too unclear to tell', exact: 'Same', potential: 'Close, please compare', mismatch: 'Different', genuine: 'Genuine, signed by the country', hash_mismatch: 'Data was changed', signature_invalid: 'Signature is wrong', country_mismatch: 'Signed by another country', unknown_issuer: 'Country certificate not in the list', certificate_expired: 'Certificate has expired', certificate_revoked: 'Signed with a cancelled certificate', look: 'Please compare yourself', trust_list_missing: 'No certificate list loaded', trust_list_outdated: 'Certificate list is too old', unsupported_algorithm: 'Not supported', chip_unreadable: 'Not readable', not_supported: 'This passport cannot show it', not_answered: 'The chip did not answer', 'true': 'Yes', 'false': 'No' }[String(v)] || 'Not known') + '</strong></li>'; }
+  S.checks = function () {
+    var cur = state.data.ckCase;
+    if (cur) return caseView(cur);
+    return O.loaded('Checks', [['ckq', '/v1/review/checks', 'review']], function (r) {
+      if (!r) return empty('Checks are not set up on this server yet.');
+      return (r.cases.length ? r.cases.map(function (k) { return '<article class="card"><div class="row"><h3>' + who(k) + '</h3><span class="pill mute">' + esc(k.kind === 'photo' ? 'Live and photo' : k.wantsIdentity ? 'Age and identity' : 'Age') + '</span></div><p class="meta">' + esc(O.when(k.submittedAt)) + (k.appeal ? ' · asks for another look' : '') + (k.escalated ? ' · passed to an administrator' : '') + (k.taken && !k.mine ? ' · with another reviewer' : '') + '</p>' + button(k.mine ? 'Continue' : 'Open', 'ckOpen', { id: k.id }, 'sec', 'cko:' + k.id) + '</article>'; }).join('') : empty('No checks are waiting.')) +
+        (r.signals.length ? '<div class="card"><h2>Worth a look</h2><p class="meta">Reasons to look, not proof. Nobody is told or blocked.</p><ul class="evidence">' + r.signals.map(function (s) { return '<li><strong>' + who(s) + '</strong><span>' + esc(SIG[s.kind] || s.kind) + (s.n > 1 ? ' · ' + s.n + ' times' : '') + '</span>' + button('Seen', 'ckSeen', { id: s.id }, 'link', 'cks:' + s.id) + '</li>'; }).join('') + '</ul></div>' : '') +
+        (r.approved.length ? '<details class="card"><summary>Confirmed lately</summary><ul class="evidence">' + r.approved.map(function (a) { return '<li><strong>' + who(a) + '</strong><span>' + ({ live: 'Live person', photo: 'Profile photo', age: 'Age' }[a.dimension]) + ' · ' + esc(O.when(a.at)) + '</span>' + button('Take back', 'ckRevoke', { id: a.userId, k: a.dimension }, 'link', 'ckr:' + a.userId) + '</li>'; }).join('') + '</ul></details>' : '');
+    });
+  };
+  // The official certificates that passport chips are checked against. The server fetches and checks them by itself.
+  var CH_PROBLEM = { list_unreachable: 'The official website did not answer. The server tries again later.', list_not_valid: 'The file from the official website could not be checked, so it was not used.', interrupted: 'The last update was interrupted. The server tries again later.', try_later: 'The last update did not finish. The server tries again later.' };
+  function land(code) { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code === 'KS' ? 'XK' : code) || code; } catch (e) { return code; } }
+  S.chips = function () {
+    return O.loaded('Passport chips', [['chl', '/v1/admin/chip-list', 'list']], function (r) {
+      if (!r) return empty('Passport chips are not set up on this server yet.'); var l = r.loaded, busy = state.data.chBusy, cur = l ? l.countries.filter(function (c) { return c.cancelled === 'current'; }).length : 0;
+      return '<div class="card"><h2>' + (l ? l.countries.length + ' countries' : 'No certificates yet') + '</h2><p class="sub">' + (l ? l.certificates + ' certificates, updated ' + esc(O.when(l.at)) + '. Lists of cancelled certificates from ' + cur + ' countries.' : 'Until they are here, a chip can be read but not proved genuine.') + ' The server updates them by itself.</p>' + (r.problem ? '<p class="notice" role="note">' + esc(CH_PROBLEM[r.problem] || CH_PROBLEM.try_later) + '</p>' : '') + (l && l.old ? '<p class="notice" role="note">The certificates are too old to be used.</p>' : '') +
+        '<div class="actions">' + (r.updating ? '<p class="meta" role="status">Updating. This can take a few minutes.</p>' + button('Refresh', 'retry', { k: 'chl' }, 'sec') : button('Update now', 'chUpdate', {}, 'sec', 'chu')) + '</div></div>' +
+        (l ? '<details class="card"><summary>Countries</summary><p class="meta">“Cancelled: no list” means a chip still counts, but a cancelled signing certificate of that country would not be noticed. The reviewer sees this too.</p><ul class="ck-report">' + l.countries.map(function (c) { return [land(c.code), c]; }).sort(function (a, b) { return a[0].localeCompare(b[0]); }).map(function (x) { return '<li><span>' + esc(x[0]) + '</span><strong class="' + (x[1].cancelled === 'current' ? 'ok' : '') + '">' + ({ current: 'Cancelled: checked', old: 'Cancelled: old list', none: 'Cancelled: no list' }[x[1].cancelled]) + '</strong></li>'; }).join('') + '</ul><p class="meta">A passport from a country that is not here can still be reviewed by its pictures.</p></details>' : '') +
+        '<details class="card"><summary>Load a file by hand</summary><p class="sub">Only needed if updating fails for a long time. Take the “German Master List” from bsi.bund.de and nowhere else: a false list would make false passports look real.</p>' + (l ? '<p class="meta break">Signed by ' + esc(l.signedBy) + ', certificate ' + esc(l.signer) + '</p>' : '') + '<label for="chFile">Zip or .ml file</label><input type="file" id="chFile"' + (busy ? ' disabled' : '') + '>' + (busy ? '<p class="meta" role="status">Checking the list…</p>' : '') + '</details>';
+    });
+  };
+  O.DO.chUpdate = function () { send('POST', '/v1/admin/chip-update', {}, 'chu', 'Updating', ['chl']); };
+  document.addEventListener('change', function (ev) {
+    var f = ev.target && ev.target.id === 'chFile' && ev.target.files && ev.target.files[0]; if (!f) return; delete state.draft.chFile; if (f.size > 5000000) return O.toast('This file is too large.');
+    var r = new FileReader(); state.data.chBusy = true; O.render(); r.onerror = function () { state.data.chBusy = false; O.toast('This file could not be opened.'); O.render(); };
+    r.onload = function () { O.call('POST', '/v1/admin/chip-list', { file: String(r.result).split(',')[1] || '' }).then(function (j) { state.data.chBusy = false; O.stale('chl'); O.toast(j.list.certificates + ' certificates loaded'); O.render(); }, function (e) { state.data.chBusy = false; O.toast(e && e.code === 'INVALID_INPUT' ? 'This is not a signed master list.' : O.explain(e)); O.render(); }); }; r.readAsDataURL(f);
+  });
+  S.feedback = function () {
+    return O.loaded('Stars and bugs', [['afb', '/v1/admin/feedback', 'feedback']], function (r) {
+      if (!r) return empty('Reviews are not set up on this server yet.');
+      var item = function (f) { return '<article class="card"><div class="row"><h3>' + who(f) + '</h3>' + (f.stars ? O.feedbackStars(f.stars) : '') + '</div><p class="fb-text">' + esc(f.text) + '</p><p class="meta">' + esc([O.when(f.at), f.place, f.device].filter(Boolean).join(' · ')) + '</p>' + button('Done', 'fbDone', { id: f.id }, 'sec', 'fbd:' + f.id) + '</article>'; };
+      return '<div class="card"><div class="row"><h2>' + (r.count ? r.average.toFixed(1) + ' of 5' : 'No stars yet') + '</h2><span class="meta">' + r.count + (r.count === 1 ? ' rating' : ' ratings') + '</span></div>' + (r.count ? '<p class="meta">' + [5, 4, 3, 2, 1].map(function (n) { return n + '★ ' + r.stars[n - 1]; }).join(' &nbsp; ') + '</p>' : '') + '</div><h2 class="sect">Bugs (' + r.bugs.length + ')</h2>' + (r.bugs.length ? r.bugs.map(item).join('') : empty('No open bug reports.')) + '<h2 class="sect">Comments (' + r.ratings.length + ')</h2>' + (r.ratings.length ? r.ratings.map(item).join('') : empty('No comments.'));
+    });
+  };
+  O.DO.fbDone = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/admin/feedback/' + id + '/done', {}, 'fbd:' + id, 'Done', ['afb']); };
+  function caseView(k) {
+    var img = function (key, label) { return k.images[key] ? '<figure class="ck-ev' + (state.data.ckZoom === key ? ' big' : '') + '"><button type="button" class="ck-zoom" data-do="ckZoom" data-k="' + key + '" aria-pressed="' + (state.data.ckZoom === key) + '"><img alt="' + esc(label) + '. ' + (state.data.ckZoom === key ? 'Make smaller' : 'Make larger') + '" src="data:image/jpeg;base64,' + k.images[key] + '"></button><figcaption>' + esc(label) + '</figcaption></figure>' : ''; }, r = k.report || {}, doc = k.kind === 'document', d = state.draft['ck-d'] || 'approve', c = function (id, t) { return '<label class="switch"><input type="checkbox" id="ck-' + id + '"> <span>' + t + '</span></label>'; };
+    var pick = function (list) { return '<label for="ck-r">Reason</label><select id="ck-r">' + list.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select>'; };
+    return button('← All checks', 'ckClose', {}, 'ghost back') + '<article class="card"><h3>' + who(k) + '</h3>' + (k.appealNote ? '<div class="msg"><span class="meta">Asks for another look:</span><br>' + esc(k.appealNote) + '</div>' : '') + (k.memberNote ? '<div class="msg"><span class="meta">They say:</span><br>' + esc(k.memberNote) + '</div>' : '') + '<div class="ck-evs">' + img('document', 'Document') + img('document_back', 'Back') + img('tilt_1', 'Tilted 1') + img('tilt_2', 'Tilted 2') + img('tilt_3', 'Tilted 3') + img('selfie', 'Live picture') + img('selfie_2', 'Live picture 2') + img('selfie_3', 'Live picture 3') + img('profile', 'Profile photo') + '</div>' +
+      (doc ? '<ul class="ck-report">' + fact('Printed lines', r.lines, 'read', 'none') + fact('18 or older, by the lines', r.adult, true, false) + fact('Face: document and live', r.portrait, 'yes', 'no') + (k.legalName ? fact('Name typed (' + k.legalName + ') and document', r.legalName, 'exact', 'mismatch') + fact('Profile name and document', r.profileName, 'exact', 'mismatch') : '') + fact('Used on another account', r.usedElsewhere, false, true) + (r.secondPhoto && r.secondPhoto !== 'none' ? fact('Small second photo on the document', r.secondPhoto, 'yes') : '') + (r.tilted && r.tilted !== 'none' ? fact('Tilted pictures: same photo', r.tilted, 'yes') : '') + (r.printed ? '<li><span>Same values in the printed text</span><strong>' + esc([['number', 'number'], ['name', 'surname'], ['dob', 'birth date'], ['expiry', 'expiry']].map(function (q) { return q[1] + (r.printed[q[0]] ? ' ✓' : ' ?'); }).join(', ')) + '</strong></li>' : '') + (r.chip ? '</ul><h3>Passport chip</h3><ul class="ck-report">' + fact('Data on the chip', r.chip, 'genuine', /mismatch|invalid|revoked/.test(r.chip) ? r.chip : '') + (r.chip === 'genuine' ? fact('Same passport as in the picture', r.chipSame, true, false) + fact('Face: chip and live', r.chipFace, 'yes', 'no') + fact('Original chip, not a copy', r.chipOriginal, 'yes', 'no') + fact('Cancelled certificates checked', r.chipCancelledChecked, true) + fact('Expired', r.chipExpired, false, true) : '') : '') + '</ul>' + '<details><summary>What to look for</summary><ul class="ck-facts"><li>Tap a picture to enlarge it.</li><li><strong>Swapped photo:</strong> a line, bubble or different paper around the photo; a stamp or pattern that stops at its edge; a small second photo of someone else.</li><li><strong>Copy or screen:</strong> in the tilted pictures nothing shiny changes, or you see pixels, stripes, a frame or a cursor.</li><li><strong>Changed text:</strong> letters of another size, weight or height; dates that differ from the lines at the bottom.</li><li><strong>Made by AI:</strong> broken small print, letters that are not letters, patterns that melt together.</li><li>Not sure? Ask for new pictures or the passport chip. Do not refuse on a guess.</li></ul></details>' + (r.fromFile || r.edited || r.colourless ? '<p class="notice" role="note">' + [r.edited ? 'The picture file names an editing program' : '', r.fromFile ? 'The picture was chosen from a file, not taken in Olora' : '', r.colourless ? 'Hardly any colour: perhaps a black-and-white copy' : ''].filter(Boolean).join('. ') + '. A reason to look closer, not proof.</p>' : '') + '<p class="meta">' + (r.chip === 'genuine' ? 'The chip’s data is real and unchanged. Still compare the faces yourself.' : 'Without a genuine chip the computer cannot tell whether a document is real: look at the print, the edges, the photo and the font. “?” means the text was not found, which is common.') + '</p>' : '') +
+      (k.signals.length ? '<p class="notice" role="note">' + k.signals.map(function (s) { return esc(SIG[s] || s); }).join('. ') + '.</p>' : '') +
+      '<form data-form="ckDecide" id="ckDecide"><label for="ck-d">Result</label><select id="ck-d">' + [['approve', 'Confirm'], ['again', 'Ask for new pictures'], ['reject', 'Do not accept']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === d ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
+      (d === 'approve' ? (doc ? c('document_photo_reviewed', 'I looked at the document and it looks genuine') + c('selfie_matches_document', 'The live picture and the document show the same person') + '<label for="ck-b">Date of birth on the document (used once, never saved)</label><input id="ck-b" type="date" required>' +
+        (k.wantsIdentity ? c('identity', 'Also confirm the identity: the name on the document is the profile name, “' + esc(k.displayName) + '”') : '') : c('live_person_seen', 'These look like camera pictures of a person, not of a photo or a screen') + (k.wantsPhoto ? c('selfie_matches_profile', 'The live pictures and the profile photo show the same person') : '') + '<p class="meta">Glasses, scars, a beard, make-up or a disability are never a reason to refuse. If you are not sure, ask for new pictures.</p>') : pick(d === 'again' ? R_AGAIN : doc ? R_REJECT : R_REJECT.filter(function (x) { return !/document|under/.test(x[0]); }))) +
+      submit('Save', 'ckd') + '</form>' + (k.escalated ? '' : button('Not sure: pass to an administrator', 'ckEscalate', {}, 'link', 'cke')) + '<p class="meta">The pictures are deleted with your decision, or on ' + esc(O.when(k.deleteAt)) + '.</p></article>';
+  }
+  O.DO.ckZoom = function (el) { var k = el.getAttribute('data-k'); state.data.ckZoom = state.data.ckZoom === k ? null : k; O.render(); };
+  function ckForget() { state.data.ckCase = state.data.ckZoom = null; delete state.draft['ck-d']; delete state.draft['ck-b']; Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ck-') === 0) delete state.checks[k]; }); }
+  O.DO.ckOpen = function (el) { var id = el.getAttribute('data-id'); ckForget(); O.act(function () { return O.call('POST', '/v1/review/checks/' + id + '/open', {}).then(function (j) { state.data.ckCase = j.case; }); }, '', [], 'cko:' + id); };
+  O.DO.ckClose = function () { ckForget(); O.stale('ckq'); O.render(); };
+  O.DO.ckSeen = function (el) { var id = Number(el.getAttribute('data-id')); send('POST', '/v1/review/signals/seen', { id: id }, 'cks:' + id, 'Done', ['ckq']); };
+  O.DO.ckRevoke = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/review/members/' + id + '/revoke-check', { dimension: el.getAttribute('data-k'), reasonCode: 'issued_in_error' }, 'ckr:' + id, 'Taken back', ['ckq']); };
+  O.DO.ckEscalate = function () { send('POST', '/v1/review/checks/' + state.data.ckCase.id + '/escalate', {}, 'cke', 'Passed on', ['ckq'], ckForget); };
+  O.FORMS.ckDecide = function () {
+    var k = state.data.ckCase, d = val('ck-d') || 'approve', b = { decision: d };
+    if (d !== 'approve') b.reasonCode = val('ck-r');
+    else if (k.kind === 'photo') { b.confirmed = ['live_person_seen', 'selfie_matches_profile'].filter(function (x) { return checked('ck-' + x); }); if (!b.confirmed.length) return O.toast('Confirm what you can see, or choose another result.'); }
+    else { b.confirmed = ['document_photo_reviewed', 'selfie_matches_document'].filter(function (x) { return checked('ck-' + x); }); if (b.confirmed.length !== 2) return O.toast('Confirm both, or choose another result.'); b.dateOfBirth = val('ck-b'); if (k.wantsIdentity && checked('ck-identity')) { b.identity = true; b.expectedName = k.displayName; b.confirmed.push('name_matches_profile'); } }
+    send('POST', '/v1/review/checks/' + k.id + '/decision', b, 'ckd', 'Saved. The pictures were deleted.', ['ckq'], ckForget);
+  };
+
   O.DO.idClaim = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/review/identity/' + id + '/claim', {}, 'idc:' + id, 'Assigned to you', ['idq']); };
   O.DO.idPick = function (el) { state.data.idPick = el.getAttribute('data-id') || null; delete state.draft['ir-d']; ['ir-n', 'ir-e'].forEach(function (k) { delete state.draft[k]; }); Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ir-') === 0) delete state.checks[k]; }); O.render(); };
   O.FORMS.idDecisionForm = function (f) {
@@ -229,16 +299,16 @@
   // Related tools share one entry and a switch at the top, so the home page stays short: Reports+Appeals, the three verification queues, and the two university lists.
   var CLUSTERS = [
     ['Reports and appeals', 'Open reports, decisions and appeals', ['reports', 'appeals']],
-    ['Verification', 'Identity checks', ['identity']],
+    ['Verification', 'Photo, age and identity checks', ['checks', 'identity', 'chips']],
     ['Universities', 'Requests for missing universities', ['directory']],
   ];
   var ADMIN_GROUPS = [
     ['People and safety', ['members', 'Reports and appeals']],
     ['Verification', ['Verification', 'Universities']],
-    ['Community and product', ['communities', 'updates', 'analytics']],
+    ['Community and product', ['feedback', 'communities', 'updates', 'analytics']],
   ];
   var clusterOf = function (k) { return CLUSTERS.filter(function (c) { return c[2].indexOf(k) >= 0; })[0]; };
-  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', identity: 'Identity check queue', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
+  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', feedback: 'What members say and what is broken', identity: 'Checks done in a live meeting', chips: 'Country certificates for passport chips', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
   O.addHub('profile', function () {
     var a = access() || O.accessHint();
     return a && (a.staffRoles.length) ? '<div class="card list admin-entry"><button type="button" class="rowlink stack" data-do="go" data-to="staff" data-arg="home"><span><strong>Admin</strong><small>Members, reports, reviews, communities, updates</small></span></button></div>' : '';
@@ -337,6 +407,6 @@
     }, 'release');
   };
   O.DO.otaRefresh = function () { OTA.m = null; OTA.err = ''; OTA.busy = false; otaLoad(); O.render(); };
-  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
+  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], checks: ['ckq'], feedback: ['afb'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
   O.DO.staffSection = function (el) { var k = el.getAttribute('data-k'); if (state.sub) { state.sub.arg = k; state.data.idPick = null; state.data.newCode = null; O.staleLike.apply(null, FRESH[k] || []); O.render(); } };
 }(window.Olora));

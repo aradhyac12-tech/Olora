@@ -65,7 +65,7 @@ await ana.page.locator('.inset label.switch').first().waitFor();
 // ---- 5. the profile page, and one place for each thing
 await t.tab(ana, 'Profile'); assert.equal(await ana.page.locator(':text("Hidden from search")').count(), 0);
 const dest = (await ana.page.locator('button.rowlink').allInnerTexts()).map((s) => s.split('\n')[0].trim());
-assert.deepEqual(dest, ['Edit profile', 'Communities', 'Nearby and contacts', 'Privacy', 'Verification', 'Blocked people', 'Account & security', 'Settings', 'Download my data or delete my account', 'Help and support', 'Sign out']);
+assert.deepEqual(dest, ['Edit profile', 'Communities', 'Nearby and contacts', 'Privacy', 'Verification', 'Blocked people', 'Account & security', 'Settings', 'Download my data or delete my account', 'Rate Olora', 'Report a bug', 'Help and support', 'Sign out']);
 await clean(ana, 'profile'); await t.shot(ana, 'profile');
 await privacy(ana); await t.see(ana, 'Who can find you and what they see'); await clean(ana, 'privacy'); await t.shot(ana, 'privacy');
 await t.toggle(ana, 'discoverable', true); await ana.page.reload(); await privacy(ana); assert.ok(await ana.page.locator('input[data-k=discoverable]').isChecked(), 'persists after a reload');

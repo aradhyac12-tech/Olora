@@ -45,7 +45,9 @@ for (const label of ['Home', 'Discover', 'Connections', 'Introduction', 'Profile
 const rows = await una.page.locator('button.rowlink').allInnerTexts();
 assert.ok(rows.length >= 5, rows.join());
 for (const [i, label] of rows.slice(0, -1).entries()) { // the last row is Sign out
-  await t.tab(una, 'Profile'); await una.page.locator('button.rowlink').nth(i).click(); await una.page.waitForSelector('button.back'); await una.page.waitForTimeout(500);
+  await t.tab(una, 'Profile'); await una.page.locator('button.rowlink').nth(i).click();
+  if (/^(Rate Olora|Report a bug)$/.test(label.trim())) { await una.page.waitForSelector('dialog.fb[open]'); await una.page.waitForTimeout(400); await check(una, `sheet-${label}`); await una.page.click('[data-fb=close]'); await una.page.waitForSelector('dialog.fb', { state: 'detached' }); continue; } // a small sheet, not a page
+  await una.page.waitForSelector('button.back'); await una.page.waitForTimeout(500);
   await check(una, `profile-${label.split('\n')[0].replace(/\W+/g, '-')}`);
 }
 await t.trust(una); for (const s of ['Verification', 'Identity', 'Help']) { await t.chip(una, s); await una.page.waitForTimeout(500); await check(una, `trust-${s}`); }

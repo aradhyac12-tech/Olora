@@ -1,5 +1,6 @@
 // "Is this the person you are trying to reach?" Everything shown about someone is evidence they consented to show, labelled for what it is.
 // Never: email, phone, ids, hidden connections, or any connection of theirs that the viewer does not already share.
+import { publicChecks } from '../trust/checks/service.ts';
 import type { PgQueryable } from '../graph/pgStore.ts';
 import { eligibleTarget, canConnectThrough } from './eligibility.ts';
 import type { Logger } from '../introductions/logger.ts';
@@ -12,6 +13,7 @@ import { nameMatch, rankResults, type Signals } from './ranking.ts';
 export const ESTABLISHED_DAYS = 30, NAME_QUERY_MIN = 3, MAX_RESULTS = 10;
 export type Evidence =
   | { kind: 'contact'; label: string }
+  | { kind: 'live' | 'photo' | 'age'; label: string; detail: string }
   | { kind: 'identity'; label: string; detail: string; at: string }
   | { kind: 'affiliation'; label: string; detail: string; at: string }
   | { kind: 'community_signal'; label: string; detail: string }
@@ -26,7 +28,7 @@ export interface ProfileCard {
 }
 export interface DirectoryEntry { displayName: string; avatarUrl: string | null; username: string; headline: string | null; existing: 'none' | 'confirmed' | 'pending'; locked: boolean }
 export interface SearchResult { displayName: string; avatarUrl: string | null; username: string; headline: string | null; location: string | null; distinguishingNote: string | null; affiliations: string[]; reasons: string[];
-  /** Only what this person chose to show; false also means "not shared". */ emailConfirmed: boolean; locked: boolean; identityChecked: boolean;
+  /** Only what this person chose to show; false also means "not shared". */ emailConfirmed: boolean; photoConfirmed: boolean; ageChecked: boolean; locked: boolean; identityChecked: boolean;
   /** People you both know whom this person agreed to show (at most 5), and whether an introduction can be asked for. */ mutuals: number; route: ProfileCard['route'] }
 
 const VISIBLE_AFFILIATIONS = `
@@ -81,7 +83,7 @@ export class DiscoveryService extends BaseService {
       if (!f) return fail('NOT_FOUND');
       const id = f.targetId;
       const { rows } = await this.pool.query(
-        `SELECT u.headline, u.location_text, u.distinguishing_note, u.created_at, u.show_contact_verified, u.show_identity_check, u.show_account_age,
+        `SELECT u.headline, u.location_text, u.distinguishing_note, u.created_at, i.method AS identity_method, u.show_contact_verified, u.show_identity_check, u.show_account_age,
                 (u.created_at <= now() - make_interval(days => $2::int)) AS old_enough,
                 (u.username_changed_at IS NULL OR u.username_changed_at <= now() - make_interval(days => $2::int)) AS name_settled,
                 EXISTS (SELECT 1 FROM contact_verifications v WHERE v.user_id = u.id AND v.value_hash = encode(sha256(convert_to(u.email, 'UTF8')), 'hex')) AS contact,
@@ -101,7 +103,12 @@ export class DiscoveryService extends BaseService {
       ]);
       const evidence: Evidence[] = [];
       if (u.show_contact_verified === true && u.contact === true) evidence.push({ kind: 'contact', label: 'Email confirmed' });
-      if (u.show_identity_check === true && u.identity_at !== null) evidence.push({ kind: 'identity', label: 'Identity checked by a reviewer', detail: 'A reviewer saw an identity document live and compared the person and name. No copy is kept.', at: iso(u.identity_at)! });
+      if (u.show_identity_check === true && u.identity_at !== null) evidence.push({ kind: 'identity', label: u.identity_method === 'document_photo_review' ? 'Identity reviewed' : 'Identity checked by a reviewer', detail: u.identity_method === 'document_photo_review' ? 'A reviewer compared a photographed document with a live picture and the name. This does not prove the document is genuine. No copy is kept.' : 'A reviewer saw an identity document live and compared the person and name. No copy is kept.', at: iso(u.identity_at)! });
+      const pub = (await publicChecks(this.pool, [id])).get(id), says = await this.pool.query(`SELECT value, self_text FROM profile_gender WHERE user_id = $1 AND shown`, [id]).then((r) => r.rows[0], () => undefined);
+      const gender = says ? (says.value === 'self_described' ? optStr(says.self_text) : says.value === 'man' ? 'Man' : says.value === 'woman' ? 'Woman' : null) : null;
+      if (pub?.live) evidence.push({ kind: 'live', label: 'Live person confirmed', detail: 'A person followed movements in front of a camera. It does not say who they are.' });
+      if (pub?.photo) evidence.push({ kind: 'photo', label: 'Profile photo matched', detail: 'The live person looked like this profile photo. It does not show their name, or that the photo is unedited.' });
+      if (pub?.age) evidence.push({ kind: 'age', label: 'Age checked', detail: 'A reviewer saw a document showing 18 or older. The birth date is not kept.' });
       if (f.person.communityConfirmed === true) evidence.push({ kind: 'community_signal', label: 'Has mutually confirmed connections', detail: 'A relationship signal. It does not prove who this person is.' });
       for (const k of comms.rows) evidence.push({ kind: 'community', label: `Member of ${asStr(k.name)}` });
       for (const m of mutuals.rows) evidence.push({ kind: 'mutual', label: `You both know ${asStr(m.display_name)}` });
@@ -112,8 +119,8 @@ export class DiscoveryService extends BaseService {
       const status = rel.rows[0] ? asStr(rel.rows[0].verification_status) === 'confirmed' ? 'confirmed' as const : 'pending' as const : 'none' as const;
       // Locked until the two are connected: only the name, picture, username and the trust badges the owner chose to show.
       const locked = status !== 'confirmed';
-      return ok({ displayName: f.person.displayName, avatarUrl: f.person.avatarUrl, username: f.person.username!, headline: locked ? null : optStr(u.headline), location: locked ? null : optStr(u.location_text),
-        distinguishingNote: locked ? null : optStr(u.distinguishing_note), evidence: locked ? evidence.filter((e) => e.kind === 'contact' || e.kind === 'identity') : evidence, universities: locked ? [] : affs.rows.map((a) => `${asStr(a.name)}, ${a.country_name ? asStr(a.country_name) : asStr(a.country)}`), similarNames: Number(u.similar), existing: status, route: await this.route(viewerId, id), locked });
+      return ok({ displayName: f.person.displayName, avatarUrl: f.person.avatarUrl, username: f.person.username!, headline: locked ? null : optStr(u.headline), location: locked ? null : optStr(u.location_text), gender: locked ? null : gender,
+        distinguishingNote: locked ? null : optStr(u.distinguishing_note), evidence: locked ? evidence.filter((e) => ['contact', 'identity', 'live', 'photo', 'age'].includes(e.kind)) : evidence, universities: locked ? [] : affs.rows.map((a) => `${asStr(a.name)}, ${a.country_name ? asStr(a.country_name) : asStr(a.country)}`), similarNames: Number(u.similar), existing: status, route: await this.route(viewerId, id), locked });
     });
   }
 
@@ -171,7 +178,7 @@ export class DiscoveryService extends BaseService {
       for (const m of mutualRows) { const k = asStr(m.target_id), n = mutualCount.get(k) ?? 0; if (n < 5) mutualCount.set(k, n + 1); }
       const routes = new Map<string, ProfileCard['route']>();
       for (let i = 0; i < ids.length; i += 5) await Promise.all(ids.slice(i, i + 5).map(async (id) => { routes.set(id, await this.route(viewerId, id)); }));
-      const items = [];
+      const checked = await publicChecks(this.pool, ids), items = [];
       for (const r of candidates) {
         const id = asStr(r.id), own = affs.filter((a) => a.user_id === id);
         const route = routes.get(id) ?? 'none';
@@ -180,7 +187,7 @@ export class DiscoveryService extends BaseService {
         const signals: Signals = { exactUsername: r.username === q, nameMatch: nameMatch(asStr(r.display_name), q), sharedAffiliation: shared ? asStr(shared.name) : null,
           hasMutualConnection: mutual, routeAvailable: route === 'available', sharedCommunity: r.in_community === true ? community : null,
           completeness: [r.avatar_url, r.headline, r.location_text].filter((x) => x !== null).length };
-        items.push({ signals, emailConfirmed: r.shown_contact === true, identityChecked: r.shown_identity === true, mutuals, route, displayName: asStr(r.display_name), avatarUrl: optStr(r.avatar_url), username: asStr(r.username), headline: optStr(r.headline), location: optStr(r.location_text),
+        items.push({ signals, emailConfirmed: r.shown_contact === true, identityChecked: r.shown_identity === true, photoConfirmed: checked.get(id)?.photo === true, ageChecked: checked.get(id)?.age === true, mutuals, route, displayName: asStr(r.display_name), avatarUrl: optStr(r.avatar_url), username: asStr(r.username), headline: optStr(r.headline), location: optStr(r.location_text),
           distinguishingNote: optStr(r.distinguishing_note), affiliations: own.map((a) => `${asStr(a.name)}, ${a.country_name ? asStr(a.country_name) : asStr(a.country)}`) });
       }
       const linked = await connectedAmong(this.pool, viewerId, ids);

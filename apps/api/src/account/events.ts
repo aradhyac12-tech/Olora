@@ -23,6 +23,8 @@ export const EVENTS: Record<string, EventInfo> = {
   community_request: { push: 'Someone asked to join your community.', email: false, action: true, open: 'communities' },
   community_approved: { push: 'You are in: a community accepted your request.', email: true, action: false, open: 'communities' },
   community_declined: { push: 'A community did not accept your request.', email: false, action: false, open: 'communities' },
+  check_decided: { push: 'There is news about your verification.', email: true, action: false, open: 'home' },
+  check_waiting: { push: 'A verification is waiting for a reviewer.', email: true, action: false, open: 'home' },
 };
 export const EMAILED = Object.keys(EVENTS).filter((k) => EVENTS[k]!.email);
 export const NEVER_PUSHED = Object.keys(EVENTS).filter((k) => EVENTS[k]!.push === null);

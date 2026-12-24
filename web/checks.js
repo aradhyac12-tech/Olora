@@ -1,0 +1,225 @@
+// Photo check, age check and identity review: consent, live camera, document pictures. Loaded only when someone opens a check.
+// This screen decides nothing: it takes pictures and shows what the server answered. Pictures are never saved on the device.
+(function (O) {
+  'use strict';
+  var esc = O.esc, call = O.call, state = O.state, val = O.val;
+  var C = { kind: '', phase: 'intro', gen: 0, err: '', stream: null, live: null, front: '', back: '', type: 'passport', timer: 0, count: 0, busy: false, appeal: false, phone: false, side: 'front', back2: false, lastL: null, file: {}, odd: {}, chip: null, tilts: [], tilting: false };
+  var STEP = { straight: 'Look straight at the camera', left: 'Turn your head to your left', right: 'Turn your head to your right', closer: 'Move closer to the camera' };
+  // The same view of the face, for someone who cannot turn the head: the phone goes round it instead.
+  var PHONE = { straight: 'Hold the phone straight in front of you', left: 'Keep still. Move the phone to your right, pointing at your face', right: 'Keep still. Move the phone to your left, pointing at your face', closer: 'Bring the phone closer to your face' };
+  var WHY = O.CHECK_WHY;
+  function data() { return O.res('checks', '/v1/checks', 'checks'); }
+  function fresh() { if (O.stale) O.stale('checks'); O.staleLike('trust'); }
+  function btn(label, act, cls, off) { return '<button type="button"' + (cls ? ' class="' + cls + '"' : '') + ' data-do="' + act + '"' + (off ? ' disabled' : '') + '>' + esc(label) + '</button>'; }
+  function stopCamera() { clearTimeout(C.timer); if (C.stream) { C.stream.getTracks().forEach(function (t) { t.stop(); }); C.stream = null; } var v = document.getElementById('ckVideo'); if (v) v.srcObject = null; }
+  function reset(kind) { delete state.checks.ckYes; delete state.draft.ckName; stopCamera(); C.gen++; C.kind = kind; C.phase = 'intro'; C.err = ''; C.live = null; C.front = C.back = ''; C.busy = false; C.appeal = false; C.back2 = false; C.lastL = null; C.file = {}; C.odd = {}; C.tilts = []; C.tilting = false; chipStop(); C.chip = null; }
+  function isDoc() { return C.kind !== 'photo'; }
+  O.CHECK_RESET = reset;
+
+  function consent(rows, id) { return '<div class="card inset"><h3>Before you start</h3><ul class="ck-facts">' + rows.map(function (r) { return '<li>' + r + '</li>'; }).join('') + '</ul><label class="switch"><input type="checkbox" id="' + id + '"> <span>I agree to this check.</span></label></div>'; }
+  function intro(d) {
+    if (!isDoc()) {
+      return '<p class="sub">' + (d.photo.hasPhoto ? 'Shows that a real person is here, and that your profile photo shows the same person.' : 'Shows that a real person is here. You have no profile photo, and you do not need one.') + ' It takes about a minute.</p>' +
+        consent(['Five pictures from the front camera, while you follow short instructions.', 'Olora’s own server looks at them. No other company is involved.', 'The pictures are never saved. They are gone when the check ends, or after 10 minutes at most.',
+        'Others see “Live person confirmed”' + (d.photo.hasPhoto ? ' and “Profile photo matched”' : '') + '. This does not confirm your name, and never shows the live pictures.'], 'ckYes') +
+        '<label class="switch"><input type="checkbox" id="ckPhone"> <span>Move the phone instead of my head</span></label><p class="meta">Clear glasses are fine. Please take off dark glasses or a mask. If you cannot, finish the check and ask a person to look.</p>' +
+        '<div class="actions ck-act">' + btn(C.busy ? 'Starting…' : 'Open the camera', 'ckStart', '', C.busy) + '</div>' + (d.photo.hasPhoto ? '' : '<div class="actions">' + '<button type="button" class="link" data-do="go" data-to="editProfile">Add a profile photo first</button></div>');
+    }
+    var id = C.kind === 'identity';
+    return '<p class="sub">' + (id ? 'A person at Olora compares your document, your face and your name.' : 'A person at Olora checks that you are 18 or older.') + '</p>' +
+      (C.appeal ? '<label for="ckAppeal">Why should it be looked at again?</label><textarea id="ckAppeal" rows="3" minlength="10" maxlength="500"></textarea>' : '') +
+      '<label for="ckType">Document</label><select id="ckType"><option value="passport"' + (C.type === 'passport' ? ' selected' : '') + '>Passport</option><option value="national_id"' + (C.type === 'national_id' ? ' selected' : '') + '>National identity card</option></select>' +
+      (id ? '<label for="ckName">Your full name on the document</label><input id="ckName" maxlength="120" autocomplete="name" required>' : '') +
+      shot('front', C.type === 'passport' ? 'Photo page of the passport' : 'Front of the card') + (C.type === 'national_id' ? shot('back', 'Back of the card') : '') +
+      '<p class="meta">Place it flat, in good light, and fill the picture. All printed lines must be readable.</p>' +
+      consent(['Pictures of your document, also while you tilt it, and of your face' + (id ? ', and the name you type' : '') + '.', 'Software reads the printed lines. A reviewer at Olora then looks and decides. Only reviewers can see the pictures, and each time is recorded.', 'The pictures are encrypted, and deleted as soon as there is a decision, after 14 days at most.',
+        'Kept: the result, the date, and a scrambled code of the document so one document cannot confirm two accounts. Not kept: your birth date or document number.', id ? 'Others see “Identity reviewed” only if you show it. It is a person’s judgement, not proof that a document is genuine.' : 'Others see “Age checked”, never your age.'], 'ckYes') +
+      '<div class="actions ck-act">' + btn(C.busy ? 'Sending…' : 'Continue to the camera', 'ckSend', '', C.busy) + '</div>';
+  }
+  function shot(k, label) { var has = C[k]; return '<div class="ck-shot">' + (has ? '<img alt="' + esc(label) + '" src="data:image/jpeg;base64,' + has + '">' : '') + '<div class="actions ck-act"><button type="button" class="sec" data-do="ckDocCam" data-k="' + k + '">' + (has ? 'Take it again' : 'Take a picture') + '<span class="sr-only">: ' + esc(label) + '</span></button></div><p class="meta">' + esc(label) + ' · <label class="ck-file"><input type="file" accept="image/*" id="ck-' + k + '">choose a file instead</label></p></div>'; }
+  // The document camera: an outline, one short hint at a time, and a picture taken by itself when it looks sharp. The hints only help: the button always works.
+  function docCamera() { return '<div class="ck-cam"><p class="ck-say" role="status" aria-live="polite" id="ckHint">' + (C.tilting ? 'Now tilt the document slowly' : C.side === 'back' ? 'Back of the card' : C.type === 'passport' ? 'Photo page of the passport' : 'Front of the card') + '</p><div class="ck-frame"><video id="ckVideo" autoplay muted playsinline></video><i></i></div><p class="meta">' + (C.tilting ? 'The picture is taken. Tilting shows shiny security marks to the reviewer.' : 'Fill the outline. All corners and the printed lines must be visible.') + '</p><div class="actions ck-act">' + (C.tilting ? btn('Skip', 'ckTiltEnd', 'sec') : btn('Take the picture', 'ckShoot') + btn('Back', 'ckDocStop', 'sec')) + '</div></div>'; }
+  function crop(v) { var w = v.videoWidth, h = v.videoHeight, k = Math.min(w / 3, h / 2) * 0.98; return [(w - k * 3) / 2, (h - k * 2) / 2, k * 3, k * 2]; } // what the outline shows, with a little margin
+  function watch(g, good) {
+    clearTimeout(C.timer); if (g !== C.gen || C.phase !== 'doccam' || C.tilting) return; attach(); var v = document.getElementById('ckVideo'), hint = document.getElementById('ckHint'), say = '';
+    if (v && v.videoWidth && v.readyState >= 2) {
+      var c = document.createElement('canvas'), b = crop(v), x, d, n = 0, sum = 0, hot = 0, edge = 0; c.width = 240; c.height = 160; x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(v, b[0], b[1], b[2], b[3], 0, 0, 240, 160); d = x.getImageData(0, 0, 240, 160).data;
+      var L = new Float32Array(240 * 160); for (var i = 0; i < L.length; i++) { L[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2]; sum += L[i]; if (L[i] > 250) hot++; }
+      for (var y = 1; y < 159; y++) for (var X = 1; X < 239; X++) { var o = y * 240 + X; edge += Math.abs(4 * L[o] - L[o - 1] - L[o + 1] - L[o - 240] - L[o + 240]); n++; } edge /= n; sum /= L.length;
+      var still = C.lastL ? L.reduce(function (a, q, j) { return a + Math.abs(q - C.lastL[j]); }, 0) / L.length : 99; C.lastL = L;
+      say = sum < 50 ? 'More light, please' : hot / L.length > 0.06 ? 'Tilt it a little to remove the reflection' : edge < 7 ? 'Move closer' : still > 9 ? 'Hold the phone steady' : 'Good, hold still'; good = say === 'Good, hold still' ? good + 1 : 0;
+      if (hint && hint.textContent !== say) hint.textContent = say; if (good >= 5) return shoot();
+    }
+    C.timer = setTimeout(function () { watch(g, good); }, 260);
+  }
+  function shoot() {
+    var v = document.getElementById('ckVideo'); if (!v || !v.videoWidth || C.tilting) return; var b = crop(v), c = document.createElement('canvas'), k = Math.min(1, 1800 / b[2]), q = 0.92, d; c.width = Math.round(b[2] * k); c.height = Math.round(b[3] * k);
+    if (c.height < 500) { stopCamera(); C.gen++; C.phase = C.back2 ? 'result' : 'intro'; C.err = 'This camera is not sharp enough here. Choose “a file instead” and take the picture with your camera app.'; return O.render(); }
+    c.getContext('2d').drawImage(v, b[0], b[1], b[2], b[3], 0, 0, c.width, c.height); do { d = c.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.08; } while (d.length > 1800000 && q > 0.4); if (O.haptic) O.haptic(); C[C.side] = d; C.file[C.side] = C.odd[C.side] = false; C.err = ''; if (C.side === 'back') return docDone(); clearTimeout(C.timer); C.tilts = []; C.tilting = true; O.render(); attach(); tilt(C.gen);
+  }
+  function docDone() { stopCamera(); C.gen++; C.tilting = false; C.phase = C.back2 ? 'result' : 'intro'; O.render(); }
+  // Three smaller pictures while the document moves. A shiny mark changes, a flat copy or a screen looks different. A person judges that, not the computer. It can always be skipped.
+  function tilt(g) {
+    C.timer = setTimeout(function () {
+      if (g !== C.gen || !C.tilting) return; attach(); var v = document.getElementById('ckVideo'); if (!v || !v.videoWidth || v.readyState < 2) return tilt(g);
+      var b = crop(v), k = Math.min(1, 1000 / b[2]), c = document.createElement('canvas'), q = 0.8, d; c.width = Math.round(b[2] * k); c.height = Math.round(b[3] * k); c.getContext('2d').drawImage(v, b[0], b[1], b[2], b[3], 0, 0, c.width, c.height);
+      do { d = c.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.1; } while (d.length > 340000 && q > 0.3); if (d.length <= 340000 && Math.min(c.width, c.height) >= 300) C.tilts.push(d); if (O.haptic) O.haptic();
+      if (C.tilts.length >= 3 || c.height < 300) return docDone(); var h = document.getElementById('ckHint'); if (h) h.textContent = C.tilts.length === 1 ? 'Now tilt it the other way' : 'A little more'; tilt(g);
+    }, 1400);
+  }
+  function camera() {
+    var l = C.live, s = l && l.step, dots = '';
+    if (l) for (var i = 1; i <= l.of; i++) dots += '<i' + (i < l.n ? ' class="on"' : i === l.n ? ' class="now"' : '') + '></i>';
+    return '<div class="ck-cam"><p class="ck-say" role="status" aria-live="assertive">' + esc(s ? (C.phone ? PHONE : STEP)[s] : 'Getting ready…') + '</p><div class="ck-oval"><video id="ckVideo" autoplay muted playsinline></video><b id="ckCount" aria-hidden="true"></b></div><div class="ck-dots" aria-hidden="true">' + dots + '</div>' +
+      '<p class="meta">Only your face in the picture. Clear glasses are fine.</p><div class="actions ck-act">' + btn('Stop', 'ckStop', 'sec') + '</div></div>';
+  }
+  function working() { return '<div class="card ck-wait" role="status"><h2>' + (isDoc() ? 'Reading your pictures' : 'Comparing') + '</h2><p class="sub">This can take a minute. You can leave this page; the result will be in Verification.</p><div class="ck-bar" aria-hidden="true"><i></i></div></div>'; }
+  function result(d) {
+    var x = d.document, st = x ? x.status : 'needs_action', why = x && x.reason ? WHY[x.reason] || 'It could not be confirmed.' : '';
+    if (!isDoc()) {
+      var L = d.live, P = d.photo, list = '<ul class="ck-two"><li class="' + (L.status === 'verified' ? 'ok' : '') + '">Live person<strong>' + (L.status === 'verified' ? 'Confirmed' : L.status === 'under_review' ? 'In review' : 'Not confirmed') + '</strong></li><li class="' + (P.status === 'verified' ? 'ok' : '') + '">Profile photo<strong>' + (!P.hasPhoto ? 'No photo' : P.status === 'verified' ? 'Matched' : P.status === 'under_review' ? 'In review' : 'Not matched') + '</strong></li></ul>';
+      if (L.status === 'under_review' || P.status === 'under_review') return card('Waiting for a reviewer', 'A person at Olora will look at the pictures. You will get an email.', btn('Done', 'ckDone'), '', list);
+      if (L.status === 'verified' && (P.status === 'verified' || !P.hasPhoto)) return card(P.hasPhoto ? 'All confirmed' : 'Live person confirmed', P.hasPhoto ? 'If you change your photo, only the photo part needs to be done again.' : 'You can add a profile photo and compare it whenever you want.', btn('Done', 'ckDone'), '', list);
+      var x1 = L.status === 'verified' ? P : L, odd = /^profile_/.test(x1.reason || '');
+      return card(L.status === 'verified' ? 'Live person confirmed, photo not matched' : 'Not confirmed yet', (WHY[x1.reason] || 'It could not be confirmed.') + (odd ? ' ' + O.CHECK_KEEP : ''), (odd ? '<button type="button" data-do="go" data-to="editProfile">Choose another photo</button>' : btn('Try again', 'ckAgain')) + btn(odd ? 'Keep my photo' : 'Later', 'ckDone', 'link'), '', list) +
+        (P.canAskReview ? '<div class="card"><h3>Ask a person to look</h3><p class="sub">For example if you cannot do a movement, or cannot take something off.</p><label for="ckNote">What should they know? (optional)</label><textarea id="ckNote" rows="2" maxlength="300"></textarea><p class="meta">Up to three of the live pictures are saved, encrypted, until they decide, 14 days at most.</p><div class="actions">' + btn('Send to a person', 'ckAsk', 'sec') + '</div></div>' : '');
+    }
+    if (st === 'under_review') return card('Waiting for a reviewer', 'A person at Olora will look at it. You will get an email when there is a result.', btn('Done', 'ckDone')) + chipOffer(x);
+    if (st === 'capturing' && x.livePassed) { // only the document needs a better picture; the face part is done
+      C.back2 = true; C.type = x.docType; var side = x.reason === 'lines_unreadable' && x.docType === 'national_id' ? 'back' : 'front';
+      return '<div class="card" role="status"><h2>One more picture</h2><p class="sub">' + esc(why || 'Please take a clearer picture of your document.') + '</p><p class="meta">Everything else is kept. You do not need to show your face again.</p>' + shot(side, side === 'back' ? 'Back of the card' : C.type === 'passport' ? 'Photo page of the passport' : 'Front of the card') + '<div class="actions">' + btn(C.busy ? 'Sending…' : 'Send', 'ckSendAgain', '', C.busy || !C[side]) + btn('Later', 'ckDone', 'link') + '</div></div>';
+    }
+    if (st === 'capturing' && !x.reason) return card('Almost done', 'Your document picture is saved. The live pictures are missing.', btn('Open the camera', 'ckStartDoc') + btn('Later', 'ckDone', 'link'));
+    if (st === 'capturing') return card('The live pictures did not work', why || 'Please take them again.', btn('Try the camera again', 'ckStartDoc') + btn('Later', 'ckDone', 'link'), 'Your document pictures are kept for an hour, so you do not need to take them again.');
+    return card('Not accepted yet', why, btn('Start again', 'ckAgain') + btn('Later', 'ckDone', 'link'));
+  }
+  // ------------------------------------------------------------ the passport chip: optional, only in the Android app. The phone carries the bytes; the server judges them.
+  var CHIP = { genuine: 'The chip is genuine: its data was signed by the country that issued it.', trust_list_missing: 'The chip was read. Olora cannot check it yet, so the reviewer uses your pictures.', trust_list_outdated: 'The chip was read. Olora cannot check it at the moment, so the reviewer uses your pictures.', unknown_issuer: 'The chip was read, but Olora does not have the certificate of this country. The reviewer uses your pictures.', unsupported_algorithm: 'This kind of chip is not supported yet. The reviewer uses your pictures.', chip_unreadable: 'The chip could not be understood. You can try again.' };
+  function plug() { var c = O.cap(); return c && c.OloraChip || null; }
+  function chipStop() { var P = plug(); if (P && C.chip && C.chip.on) { C.chip.on = false; try { P.stop(); } catch (e) { /* closed already */ } } }
+  // No browser can read a passport chip. The check belongs to the account, so it can go on in the Android app.
+  function chipElsewhere() {
+    if (O.cap()) return ''; var ua = navigator.userAgent || '', android = /Android/i.test(ua), base = O.apiBase ? O.apiBase() : '';
+    return '<details class="card"><summary>Optional: read the passport chip</summary><p class="sub">It is the strongest proof that a passport is real, but a browser cannot read it. ' + (android ? 'Get the Olora app, sign in with this account and open Verification.' : 'If you also have an Android phone, open the Olora app there, sign in with this account and open Verification.') + ' You do not need it: a reviewer looks at your pictures either way.</p>' + (android && base ? '<div class="actions"><a class="button" href="' + esc(base) + '/v1/app/download" rel="noopener">Get the Android app</a></div>' : '') + '</details>';
+  }
+  function chipOffer(x) {
+    if (x.chip === 'genuine') return '<div class="card"><h3>Passport chip read</h3><p class="sub">' + esc(CHIP.genuine) + '</p></div>'; if (!plug()) return chipElsewhere();
+    var k = C.chip; if (!k) return '<div class="card"><h3>Read the passport chip</h3><p class="sub">Optional. It is the strongest proof that a passport is real, and helps the reviewer.</p>' + (x.chip ? '<p class="meta">' + esc(CHIP[x.chip] || 'The reviewer will look at it.') + '</p>' : '') + '<p class="meta">Olora reads the printed lines, the photo and the signatures, never fingerprints. The data is checked once and not saved.</p><div class="actions">' + btn('Read the chip', 'ckChip', 'sec') + '</div></div>';
+    if (k.on) return '<div class="card" role="status" aria-live="polite"><h3>' + (k.found ? 'Reading, do not move' : 'Place the phone on the passport') + '</h3><p class="sub">' + (k.sending ? 'Checking…' : k.found ? 'This takes about 20 seconds.' : 'Close the passport. Hold the top of the phone’s back flat on the cover, without a case. Move it slowly if nothing happens.') + '</p>' + (k.found ? '<progress class="ck-prog" max="100" value="' + k.done + '" id="ckProg"></progress>' : '') + (k.sending ? '' : '<div class="actions">' + btn('Stop', 'ckChipStop', 'sec') + '</div>') + '</div>';
+    if (k.busy && !k.typed) return '<div class="card" role="status"><h3>Getting ready…</h3></div>';
+    if (k.off) return '<div class="card"><h3>NFC is off</h3><p class="sub">Turn it on in your phone’s settings, then come back.</p><div class="actions">' + btn('Open settings', 'ckChipSet') + btn('Try again', 'ckChip', 'sec') + '</div></div>';
+    return '<div class="card"><h3>Read the passport chip</h3>' + (k.err ? '<p class="notice" role="alert">' + esc(k.err) + '</p>' : '') + '<p class="sub">These three open the chip. They must be exactly as printed. They stay on your phone.</p><label for="ckNo">Passport number</label><input id="ckNo" maxlength="20" autocomplete="off" autocapitalize="characters"><label for="ckBorn">Date of birth</label><input id="ckBorn" type="date"><label for="ckEnds">Expiry date</label><input id="ckEnds" type="date"><div class="actions">' + btn(k.busy ? 'Starting…' : 'Start', 'ckChipGo', '', k.busy) + btn('Not now', 'ckChipNo', 'link') + '</div></div>';
+  }
+  var six = function (d) { return /^\d{4}-\d\d-\d\d$/.test(d || '') ? d.slice(2, 4) + d.slice(5, 7) + d.slice(8, 10) : ''; };
+  function chipRead(key) { // the one-time number is asked for each time: an answer counts once
+    var P = plug(), g = C.gen, k = C.chip; if (!P || !k || k.busy || k.on) return; k.busy = true; k.err = ''; O.render();
+    P.status().then(function (s) {
+      if (s.state !== 'ready') { k.busy = false; if (s.state === 'missing') { C.chip = null; O.toast('This phone cannot read chips.'); } else k.off = true; return O.render(); }
+      k.off = false; return call('POST', '/v1/checks/chip/start', {}).then(function (j) {
+        if (g !== C.gen || C.chip !== k) return; k.busy = false; key = key || j.chip.key; if (!key) return O.render(); // the page was read too long ago: type the three values
+        k.on = true; k.found = k.sending = false; k.done = 0; O.render(); if (!C.heard) { C.heard = true; P.addListener('chip', function (e) { var c = C.chip, bar; if (!c || !c.on) return; c.done = e.done; if (!c.found) { c.found = true; O.haptic(); O.render(); } else if ((bar = document.getElementById('ckProg'))) bar.value = e.done; }); }
+        return P.read({ number: key.number, dob: key.dob, expiry: key.expiry, challenge: j.chip.challenge }).then(function (f) {
+          if (g !== C.gen || C.chip !== k) return; k.sending = true; O.render(); var b = { sod: f.sod, dg1: f.dg1, dg2: f.dg2 }; ['dg14', 'dg15', 'answer'].forEach(function (n) { if (f[n]) b[n] = f[n]; });
+          return call('POST', '/v1/checks/chip', b).then(function () { ['ckNo', 'ckBorn', 'ckEnds'].forEach(function (n) { delete state.draft[n]; }); C.chip = null; O.haptic(); fresh(); O.render(); });
+        });
+      });
+    }).catch(function (e) {
+      if (g !== C.gen || C.chip !== k) return; k.on = k.busy = k.sending = false; var c = e && e.code; if (c === 'stopped') { C.chip = null; return O.render(); }
+      k.err = c === 'wrong_key' ? 'The chip did not open. Compare the three values with your passport.' : c === 'moved' ? 'The passport moved. Keep it still and start again.' : c === 'nfc_off' ? 'Turn on NFC first.' : c === 'failed' ? 'This chip could not be read. Try again, or leave it: the reviewer has your pictures.' : O.explain(e); O.render();
+    });
+  }
+  Object.assign(O.DO, {
+    ckChip: function () { C.chip = { on: false, busy: false, off: false, found: false, sending: false, done: 0, err: '' }; chipRead(null); },
+    ckChipGo: function () { var n = (val('ckNo') || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), b = six(val('ckBorn')), e = six(val('ckEnds')); if (n.length < 5 || !b || !e) return O.toast('Fill in all three.'); C.chip.typed = true; chipRead({ number: n, dob: b, expiry: e }); },
+    ckChipStop: function () { chipStop(); C.chip = null; O.render(); }, ckChipNo: function () { C.chip = null; O.render(); },
+    ckChipSet: function () { var P = plug(); if (P) P.openSettings().catch(function () {}); }
+  });
+  function card(h, p, b, note, list) { return '<div class="card" role="status"><h2>' + esc(h) + '</h2><p class="sub">' + esc(p) + '</p>' + (list || '') + (note ? '<p class="meta">' + esc(note) + '</p>' : '') + '<div class="actions">' + b + '</div></div>'; }
+
+  O.views.checks = function (kind) {
+    if (kind && kind !== C.kind) reset(kind);
+    var title = C.kind === 'photo' ? 'Live check' : C.kind === 'age' ? 'Check your age' : 'Review your identity', d = data();
+    if (!d) return O.subHeader('', title) + O.skeleton();
+    var ses = d.session, mine = ses && ses.status === 'processing' && (ses.purpose === 'photo') === !isDoc();
+    if (C.phase === 'intro' && (mine || (isDoc() && d.document && d.document.status === 'processing'))) { C.phase = 'working'; poll(); }
+    if (C.phase === 'intro' && isDoc() && !C.appeal && !C.front && d.document && d.document.status === 'capturing') C.phase = 'result'; // reopened in the middle: go on from there
+    return O.subHeader('', title) + (C.err ? '<p class="notice" role="alert">' + esc(C.err) + '</p>' : '') + (C.phase === 'camera' ? camera() : C.phase === 'doccam' ? docCamera() : C.phase === 'working' ? working() : C.phase === 'result' ? result(d) : intro(d));
+  };
+
+  // ------------------------------------------------------------ the camera
+  function openCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { C.err = 'This device cannot open the camera here.'; C.busy = false; return O.render(); }
+    var g = C.gen; C.busy = true; C.err = ''; O.render();
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } }, audio: false }).then(function (s) {
+      if (g !== C.gen) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
+      C.stream = s; C.phase = 'camera'; C.live = null; O.render(); attach();
+      return call('POST', '/v1/checks/live', { purpose: isDoc() ? 'document' : 'photo', consent: true }).then(function (j) { if (g !== C.gen) return; C.busy = false; C.live = j.live; O.render(); attach(); countdown(g, 3); });
+    }).catch(function (e) { if (g !== C.gen) return; stopCamera(); C.busy = false; C.phase = isDoc() ? 'result' : 'intro'; C.err = e && e.name === 'NotAllowedError' ? 'Allow the camera for Olora in your phone’s settings, then try again.' : e && /NotFound|NotReadable/.test(e.name || '') ? 'The camera is not available. Close other apps that use it.' : e && e.status === 429 ? 'That is enough for today. Please try again tomorrow.' : O.explain(e); fresh(); O.render(); });
+  }
+  function attach() { var v = document.getElementById('ckVideo'); if (v && C.stream && v.srcObject !== C.stream) { v.srcObject = C.stream; v.muted = true; v.play().catch(function () {}); } }
+  function countdown(g, n) {
+    clearTimeout(C.timer); if (g !== C.gen || C.phase !== 'camera') return; attach(); C.count = n; var b = document.getElementById('ckCount'); if (b) b.textContent = n || '';
+    C.timer = setTimeout(function () { if (n > 1) countdown(g, n - 1); else snap(g); }, 850);
+  }
+  function snap(g) {
+    var v = document.getElementById('ckVideo'); if (g !== C.gen || !v) return; if (!v.videoWidth || v.readyState < 2) { C.timer = setTimeout(function () { snap(g); }, 200); return; }
+    var c = document.createElement('canvas'), w = v.videoWidth, h = v.videoHeight, k = Math.min(w / 3, h / 4), sw = k * 3, sh = k * 4; c.width = 480; c.height = 640; c.getContext('2d').drawImage(v, (w - sw) / 2, (h - sh) / 2, sw, sh, 0, 0, 480, 640);
+    var q = 0.88, img; do { img = c.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.12; } while (img.length > 330000 && q > 0.3);
+    var t = C.stream && C.stream.getVideoTracks()[0], odd = !!(t && /virtual|obs|manycam|droidcam|snap camera|xsplit|iriun/i.test(t.label || '')), b = document.getElementById('ckCount'); if (b) b.textContent = '✓';
+    var body = { n: C.live.n, image: img }; if (odd) body.virtualCamera = true;
+    var send = function (left) { return call('POST', '/v1/checks/live/' + C.live.id + '/frame', body).catch(function (e) { if (left && g === C.gen && e && (e.code === 'NETWORK' || e.status >= 500)) return new Promise(function (ok) { setTimeout(ok, 1200); }).then(function () { return send(left - 1); }); throw e; }); };
+    send(3).then(function (j) {
+      if (g !== C.gen) return; C.live = j.live; if (j.live.status === 'open') { O.render(); attach(); countdown(g, 3); } else { stopCamera(); C.phase = 'working'; O.render(); poll(); }
+    }, function (e) { if (g !== C.gen) return; stopCamera(); C.phase = 'result'; C.err = e && e.code === 'NETWORK' ? 'The connection was lost. Please try again.' : ''; fresh(); O.render(); });
+  }
+  function poll() {
+    var g = C.gen; clearTimeout(C.timer);
+    C.timer = setTimeout(function () { if (g !== C.gen || C.phase !== 'working') return;
+      call('GET', '/v1/checks').then(function (j) { if (g !== C.gen) return; if (j.checks && ((j.checks.session && j.checks.session.status === 'processing') || (isDoc() && j.checks.document && j.checks.document.status === 'processing'))) return poll(); C.phase = 'result'; fresh(); O.render(); }, poll); }, 2500);
+  }
+  O.afterRender.push(function () { if (!(state.sub && state.sub.name === 'checks')) { if (C.stream || C.chip || C.phase !== 'intro') { var id = C.phase === 'camera' && C.live && C.live.id; reset(C.kind); if (id) call('POST', '/v1/checks/live/' + id + '/cancel', {}).catch(function () {}); } } else if (C.phase === 'camera' || C.phase === 'doccam') attach(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && C.phase === 'doccam') { stopCamera(); C.gen++; C.tilting = false; C.phase = C.back2 ? 'result' : 'intro'; O.render(); }
+    if (document.hidden && C.phase === 'camera') { stopCamera(); C.gen++; C.busy = false; C.phase = isDoc() ? 'result' : 'intro'; C.err = 'The camera stopped because Olora was in the background.'; fresh(); O.render(); } });
+
+  // ------------------------------------------------------------ document pictures: made smaller here, which also removes the place and time a phone writes into them
+  document.addEventListener('change', function (ev) {
+    var m = /^ck-(front|back)$/.exec(ev.target && ev.target.id || ''), f = m && ev.target.files && ev.target.files[0]; if (!f) return;
+    delete state.draft[ev.target.id]; keep(); openPicture(f).then(function (i) {
+      var k = Math.min(1, 1700 / Math.max(i.width, i.height)), c = document.createElement('canvas'), q = 0.88, d; c.width = Math.round(i.width * k); c.height = Math.round(i.height * k); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); if (i.close) i.close();
+      if (Math.min(c.width, c.height) < 500) { C.err = 'This picture is too small. Take a new one, closer to the document.'; return O.render(); }
+      do { d = c.toDataURL('image/jpeg', q).split(',')[1]; q -= 0.1; } while (d.length > 1800000 && q > 0.4); C[m[1]] = d; C.file[m[1]] = true; if (m[1] === 'front') C.tilts = []; C.err = ''; return madeWith(f).then(function (y) { C.odd[m[1]] = y; O.render(); });
+    }).catch(function () { C.err = 'This picture could not be opened. Take a new one.'; O.render(); });
+  });
+  // Older iPhones do not know createImageBitmap, or not for every kind of photo: then an ordinary image opens it.
+  function openPicture(f) {
+    var old = function () { return new Promise(function (ok, no) { var r = new FileReader(); r.onerror = no; r.onload = function () { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = no; i.src = r.result; }; r.readAsDataURL(f); }); };
+    return window.createImageBitmap ? new Promise(function (ok) { ok(createImageBitmap(f, { imageOrientation: 'from-image' })); }).catch(old) : old();
+  }
+  // A picture program writes its name into the file. Making the picture smaller removes that, so it is noted first. It is only a hint for the reviewer.
+  function madeWith(f) { return Promise.all([f.slice(0, 262144).arrayBuffer(), f.slice(-65536).arrayBuffer()]).then(function (p) { return p.some(function (b) { return /photoshop|snapseed|picsart|canva\.com|GIMP \d|trainedAlgorithmicMedia|midjourney|stable.diffusion/i.test(new TextDecoder('latin1').decode(b)); }); }, function () { return false; }); }
+  function keep() { ['ckName', 'ckAppeal'].forEach(function (id) { var e = document.getElementById(id); if (e) state.draft[id] = e.value; }); }
+  O.changeHooks.push(function (e) { if (e.id === 'ckType') { keep(); C.type = e.value; C.back = ''; O.render(); } });
+  function agreed() { var e = document.getElementById('ckYes'); if (e && e.checked) return true; O.toast('Tick “I agree to this check” first.'); return false; }
+  Object.assign(O.DO, {
+    ckStart: function () { if (!agreed()) return; var ph = document.getElementById('ckPhone'); C.phone = !!(ph && ph.checked); openCamera(); },
+    ckStartDoc: openCamera,
+    ckSend: function () {
+      var name = (val('ckName') || '').trim(), why = (val('ckAppeal') || '').trim();
+      if (C.kind === 'identity' && !name) return O.toast('Type your name as it is on the document.'); if (!C.front || (C.type === 'national_id' && !C.back)) return O.toast('Take the picture of your document first.'); if (C.appeal && why.length < 10) return O.toast('Write a few words about why.'); if (!agreed()) return;
+      var b = { docType: C.type, front: C.front, consent: true }, g = C.gen; if (C.file.front || C.file.back) b.fromFile = true; if (C.odd.front || C.odd.back) b.edited = true; if (C.tilts.length) b.tilts = C.tilts; if (C.type === 'national_id') b.back = C.back; if (C.kind === 'identity') b.legalName = name; if (C.appeal) b.appeal = why; C.busy = true; C.err = ''; O.render();
+      call('POST', '/v1/checks/document', b).then(function () { if (g !== C.gen) return; C.front = C.back = ''; C.tilts = []; delete state.draft.ckName; delete state.draft.ckAppeal; fresh(); openCamera(); }, function (e) { if (g !== C.gen) return; C.busy = false; C.err = e && e.code === 'COOLDOWN' ? 'You can send another document 24 hours after a decision, or ask for another look from Verification.' : e && e.code === 'DUPLICATE_OPEN' ? 'A check is already waiting for a reviewer.' : O.explain(e); O.render(); });
+    },
+    ckDocCam: function (el) {
+      keep(); C.side = el.getAttribute('data-k'); if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { C.err = 'This device cannot open the camera here. Choose a file instead.'; return O.render(); }
+      var g = ++C.gen; navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false }).then(function (s) { if (g !== C.gen) { s.getTracks().forEach(function (t) { t.stop(); }); return; } C.stream = s; C.lastL = null; C.tilting = false; C.phase = 'doccam'; C.err = ''; O.render(); attach(); watch(g, 0); }, function () { C.err = 'The camera could not be opened. Allow it in your phone’s settings, or choose a file instead.'; O.render(); });
+    },
+    ckShoot: shoot, ckTiltEnd: docDone,
+    ckDocStop: function () { stopCamera(); C.gen++; C.tilting = false; C.phase = C.back2 ? 'result' : 'intro'; O.render(); },
+    ckSendAgain: function () { var b = {}, g = C.gen; if (C.front) b.front = C.front; if (C.back) b.back = C.back; if (C.front && C.tilts.length) b.tilts = C.tilts; if (C.file.front || C.file.back) b.fromFile = true; if (C.odd.front || C.odd.back) b.edited = true; C.busy = true; C.err = ''; O.render(); call('POST', '/v1/checks/document/again', b).then(function () { if (g !== C.gen) return; C.busy = false; C.front = C.back = ''; C.phase = 'working'; fresh(); O.render(); poll(); }, function (e) { if (g !== C.gen) return; C.busy = false; C.err = O.explain(e); fresh(); O.render(); }); },
+    ckStop: function () { var id = C.live && C.live.id; stopCamera(); C.gen++; C.busy = false; C.phase = isDoc() ? 'result' : 'intro'; C.err = ''; if (id) call('POST', '/v1/checks/live/' + id + '/cancel', {}).catch(function () {}); fresh(); O.render(); },
+    ckAgain: function () { var a = C.appeal; reset(C.kind); C.appeal = a; O.render(); },
+    ckAsk: function () { O.act(function () { var n = (val('ckNote') || '').trim(), b = { consent: true }; if (n) b.note = n; return call('POST', '/v1/checks/photo/review', b).then(function () { delete state.draft.ckNote; fresh(); }); }, 'Sent to a reviewer', [], 'ckAsk'); },
+    ckDone: function () { reset(C.kind); fresh(); if (O.DO.back) O.DO.back(); }
+  });
+  O.CHECK_APPEAL = function () { C.appeal = true; };
+}(window.Olora));

@@ -1,4 +1,4 @@
-# Migration inventory (authoritative: current through 0057)
+# Migration inventory (authoritative: current through 0063)
 
 Source of truth is the folder `database/migrations/`: **46 forward migrations**, 0001 to 0054 (some numbers are unused), every one with a `.down.sql`. Generated from the folder on 2026-12-17; older documents that name a latest migration below 0053 are out of date.
 
@@ -9,6 +9,24 @@ Source of truth is the folder `database/migrations/`: **46 forward migrations**,
 4. For each table-creating migration, also apply its `database/supabase/*.sql` RLS file (see the list below), then run `database/supabase/audit_rls.sql` (expect zero rows).
 5. Re-run `migration-state.sql`; every row must say `true`. Then deploy the API. `/readyz` now answers 503 (reason `schema`) while a required object is missing, and the start-up log names the missing migration.
 6. **Rollback:** restore the backup. The `.down.sql` files exist for the local test harness and a rehearsal on a throwaway copy; several delete data. Because every migration here only adds objects or tightens constraints, the API of the previous release keeps working against the newer schema, so rolling back the *code* is normally enough.
+
+## 0063 chip updates
+Remembers when the server last fetched the official certificate lists.
+
+## 0062 document tilt
+Tilted document pictures and cancelled signing certificates (`chip_crl`, `chip_revoked`).
+
+## 0061 passport chip
+Public country certificates for passport chips (`chip_trust`, `chip_trust_lists`) and the signal `chip_changed`.
+
+## 0060 app feedback
+`app_feedback`: one star rating per member and bug reports, read by administrators only. Also removes the birth date code of a verification case when the case ends.
+
+## 0059 live person
+Adds the result "live person" beside "photo", up to three live pictures and a note for a reviewer, and lets a new profile photo end only the match. Run after 0058. The API shows the new page only when both are applied.
+
+## 0058 trust checks
+Photo and age checks, live sessions, review cases with encrypted pictures, signals, self-declared gender (8 tables, row level security included in the file), a new method for `identity_checks`, two notices, and `wcim_has_restriction` now also answers for an account whose document says "under 18". Additive: no existing row changes. Until it is applied the app shows the old Verification page. Rollback (`.down.sql`) deletes photo and age results and ends identities reviewed from a document photo.
 
 ## 0057 notification channels
 Adds `notification_prefs.email_updates` and `email_key` (unsubscribe), `notification_outbox.email_delivery`, the table `email_suppressions` (hashes only, RLS on, no policies) and three community events. Additive. Until it is applied the API runs normally, but email choices cannot be saved and community events are not sent.

@@ -45,3 +45,4 @@ Immediate:
 A name and optional context typed into an off-network request is information about someone who has not signed up. Only the requester and the chosen connector can read it. No profile, account or contact record is created. A person who receives a link can decline without registering, which erases it.
 
 | Identity verification attempts that never verified (name, date of birth, credential mask and fingerprint) | 90 days, deleted by `idv.purge()` every 6 hours. Entered details are wiped when a check ends. See `docs/IDENTITY_VERIFICATION.md` |
+| Photo, age and document checks: pictures, results, sessions, fingerprints | see the table in `docs/TRUST_CHECKS.md`; `ChecksService.maintain()` runs every 5 minutes |

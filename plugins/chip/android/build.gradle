@@ -1,0 +1,56 @@
+ext {
+    androidxAppCompatVersion = project.hasProperty('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.7.1'
+}
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+    }
+}
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace = "com.heyolora.chip"
+    compileSdk = project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 36
+    defaultConfig {
+        minSdkVersion project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 24
+        targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 36
+    }
+    lintOptions {
+        abortOnError = false
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+// Two Bouncy Castle files carry the same META-INF/LICENSE.md, which stops the app build. The Android project is made anew by every APK builder, so it is
+// solved here and not there: the second file is packed again without META-INF. Its code is untouched, and the licence is in THIRD_PARTY_NOTICES.md.
+configurations { sameLicence { transitive = false } }
+def plainUtil = tasks.register("plainBcutil", Jar) {
+    archiveFileName = "bcutil-plain.jar"
+    destinationDirectory = layout.buildDirectory.dir("plain")
+    from { configurations.sameLicence.collect { zipTree(it) } }
+    exclude "META-INF/**"
+}
+
+dependencies {
+    implementation project(':capacitor-android')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    // LGPL, used unchanged as separate libraries (THIRD_PARTY_NOTICES.md). Bouncy Castle comes with JMRTD, once.
+    implementation("org.jmrtd:jmrtd:0.8.8") { exclude group: "com.madgag.spongycastle"; exclude module: "bcutil-jdk18on" }
+    sameLicence("org.bouncycastle:bcutil-jdk18on:1.85")
+    implementation files(plainUtil)
+    implementation("net.sf.scuba:scuba-sc-android:0.0.26") { exclude group: "com.madgag.spongycastle"; exclude group: "org.bouncycastle" }
+}

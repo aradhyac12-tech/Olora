@@ -34,7 +34,7 @@ import { timingSafeEqual } from 'node:crypto';
 export interface TrustDeps {
   contact: ContactService; identity: IdentityService; directory: import('../directory/service.ts').DirectoryService; trust: TrustService; reports: ReportService; moderation: ModerationService;
   discovery: DiscoveryService; finding: FindingService; opportunities: OpportunityService; invites: InviteService; offnet: OffnetService; communities: CommunityService; onboarding: OnboardingService; outcomes: OutcomeService; analytics: AnalyticsService;
-  gate: Gate; tap: TapService; idv: IdentityVerificationService;
+  gate: Gate; checks: import('./checks/service.ts').ChecksService; feedback: import('../admin/feedback.ts').FeedbackService; tap: TapService; idv: IdentityVerificationService;
   members: AdminMembersService; releases: AppReleaseService; phone: OwnContactService; push?: PushService; email?: import("../email/service.ts").EmailDispatchService;
   capabilities: { emailDelivery: boolean; phoneDelivery: boolean; telegramSecret: string; identityReview: 'manual' | 'provider' | 'unavailable'; requireVerifiedContact: boolean; requireAccountSetup: boolean };
 }
@@ -214,6 +214,38 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
     const limited = await g.mutate(r); if (limited) return limited;
     const p = IdParams.safeParse(r.params); if (!p.success) return fail('NOT_FOUND');
     return respond(await d.directory.remove(r.userId, p.data.id), 'university'); } });
+
+  // ---------------------------------------------------------------- photo, age and document checks. Pictures arrive as JSON (no public address ever exists for them) and every answer is no-store.
+  const bytes = (s: string): Buffer => Buffer.from(s, 'base64'), DAY = 24 * HOUR;
+  get('/v1/checks', 'checks', (r) => d.checks.get(r.userId));
+  write('POST', '/v1/checks/live', S.LiveStartBody, 'live', (r, b) => d.checks.startLive(r.userId, b.purpose), { status: 201, limit: ['live', 12, DAY] });
+  write('POST', '/v1/checks/live/:id/frame', S.LiveFrameBody, 'live', (r, b, id) => d.checks.frame(r.userId, id, b.n, bytes(b.image), b.virtualCamera === true), { bodyLimit: 380 * 1024, limit: ['liveframe', 90, DAY] });
+  write('POST', '/v1/checks/live/:id/cancel', S.Empty, 'live', (r, _b, id) => d.checks.cancelLive(r.userId, id));
+  write('POST', '/v1/checks/photo/review', S.PhotoReviewBody, 'review', (r, b) => d.checks.askPhotoReview(r.userId, b.note ?? null), { status: 201, limit: ['photoreview', 3, DAY] });
+  write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null, fromFile: b.fromFile === true, edited: b.edited === true, tilts: (b.tilts ?? []).map(bytes) }), { status: 201, bodyLimit: 5_200_000, limit: ['document', 6, DAY] });
+  write('POST', '/v1/checks/document/again', S.DocumentAgainBody, 'document', (r, b) => d.checks.againDocument(r.userId, b.front ? bytes(b.front) : null, b.back ? bytes(b.back) : null, (b.tilts ?? []).map(bytes), { fromFile: b.fromFile === true, edited: b.edited === true }), { bodyLimit: 5_200_000, limit: ['document', 6, DAY] });
+  write('POST', '/v1/checks/chip/start', S.Empty, 'chip', (r) => d.checks.startChip(r.userId), { limit: ['chipstart', 30, DAY] });
+  write('POST', '/v1/checks/chip', S.ChipBody, 'chip', (r, b) => d.checks.submitChip(r.userId, { sod: bytes(b.sod), dg1: bytes(b.dg1), dg2: bytes(b.dg2), dg14: b.dg14 ? bytes(b.dg14) : null, dg15: b.dg15 ? bytes(b.dg15) : null, answer: b.answer ? bytes(b.answer) : null }), { bodyLimit: 320 * 1024, limit: ['chip', 10, DAY] });
+  get('/v1/admin/chip-list', 'list', (r) => d.checks.trustList(r.userId));
+  write('POST', '/v1/admin/chip-list', S.TrustListBody, 'list', (r, b) => d.checks.loadTrustList(r.userId, bytes(b.file)), { bodyLimit: 6_800_000, limit: ['chiplist', 10, DAY] });
+  write('POST', '/v1/admin/chip-update', S.Empty, 'list', (r) => d.checks.updateListsNow(r.userId), { status: 202, limit: ['chipupdate', 10, DAY] });
+  write('POST', '/v1/checks/document/cancel', S.Empty, 'document', (r) => d.checks.cancelDocument(r.userId));
+  write('PUT', '/v1/checks/shown', S.ShownBody, 'checks', (r, b) => d.checks.setShown(r.userId, b.dimension, b.shown));
+  write('POST', '/v1/checks/remove', S.DimensionBody, 'checks', (r, b) => d.checks.remove(r.userId, b.dimension));
+  // Stars and bug reports: read by administrators inside Olora, never mailed
+  get('/v1/feedback', 'feedback', (r) => d.feedback.mine(r.userId));
+  write('PUT', '/v1/feedback/rating', S.RatingBody, 'feedback', (r, b) => d.feedback.rate(r.userId, b), { limit: ['rating', 40, DAY] });
+  write('POST', '/v1/feedback/bug', S.BugBody, 'feedback', (r, b) => d.feedback.bug(r.userId, b), { status: 201, limit: ['bug', 10, DAY] });
+  get('/v1/admin/feedback', 'feedback', (r) => d.feedback.list(r.userId));
+  write('POST', '/v1/admin/feedback/:id/done', S.Empty, 'feedback', (r, _b, id) => d.feedback.done(r.userId, id));
+  get('/v1/profile/gender', 'gender', (r) => d.checks.gender(r.userId));
+  write('PUT', '/v1/profile/gender', S.GenderBody, 'gender', (r, b) => d.checks.setGender(r.userId, b));
+  get('/v1/review/checks', 'review', (r) => d.checks.queue(r.userId));
+  write('POST', '/v1/review/checks/:id/open', S.Empty, 'case', (r, _b, id) => d.checks.open(r.userId, id), { limit: ['caseopen', 120, HOUR] });
+  write('POST', '/v1/review/checks/:id/escalate', S.Empty, 'case', (r, _b, id) => d.checks.escalate(r.userId, id));
+  write('POST', '/v1/review/checks/:id/decision', S.CaseDecisionBody, 'case', (r, b, id) => d.checks.decide(r.userId, id, b));
+  write('POST', '/v1/review/members/:id/revoke-check', S.CheckRevokeBody, 'case', (r, b, id) => d.checks.revoke(r.userId, id, b.dimension, b.reasonCode));
+  write('POST', '/v1/review/signals/seen', S.SignalSeenBody, 'signal', (r, b) => d.checks.signalSeen(r.userId, b.id));
 
   // ---------------------------------------------------------------- impersonation, moderation, appeals
   routes.push({ method: 'POST', path: '/v1/impersonation-reports', async handle(r) {

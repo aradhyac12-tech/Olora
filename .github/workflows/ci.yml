@@ -19,7 +19,7 @@ defaults:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # measured locally 2026-12-05: unit 7 s, db 11 s, pgstore 2m53, e2e 5m37-9m16, + installs; 15 was below the measured total
+    timeout-minutes: 45   # measured locally 2026-12-05: unit 7 s, db 11 s, pgstore 2m53, e2e 5m37-9m16, + installs; 15 was below the measured total
     services:
       postgres:
         image: postgres:16   # Debian image: glibc locales, so lower()/normalize() behave like production PostgreSQL (parity tests depend on it)
@@ -59,13 +59,13 @@ jobs:
       - name: Unit tests (no skips allowed)
         run: |
           npm test 2>&1 | tee "$RUNNER_TEMP/unit.log"
-          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 308   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 338   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
       - name: Migrations - apply, constraint tests, rollback, re-apply
         run: bash database/run-db-tests.sh 2>&1 | tee "$RUNNER_TEMP/db.log"
       - name: PostgreSQL store tests (separate group; no skips allowed)
         run: |
           npm run test:pgstore 2>&1 | tee "$RUNNER_TEMP/pgstore.log"
-          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 377   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. tls.integration is NOT in this group
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 394   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. tls.integration is NOT in this group
       - name: PostgreSQL server binaries (TLS group starts its own throwaway server)
         run: |
           if [ ! -x "$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)/initdb" ]; then sudo apt-get update && sudo apt-get install -y postgresql; fi
@@ -100,3 +100,36 @@ jobs:
             /tmp/wcim_dbtest_*.log
             ${{ runner.temp }}/e2e-shots/
           if-no-files-found: ignore
+
+  # Builds the Android app once, without signing or keeping it: Olora's own native plugins (the passport chip reader above all) must at least compile.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Web build and Android project
+        run: |
+          npm run build
+          npx cap add android
+          npx cap sync android
+          grep -q olora-chip android/capacitor.settings.gradle
+      - name: Build the app
+        working-directory: android
+        run: | # the public library server sometimes answers "too many requests": what was already fetched is kept, so trying again is cheap
+          for i in 1 2 3; do ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tail -150 && exit 0; sleep 60; done; exit 1
+      - name: The chip reader and its libraries are inside
+        run: |
+          apk=$(ls android/app/build/outputs/apk/debug/*.apk | head -1); ls -la "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" | grep -q android.permission.NFC
+          mkdir -p /tmp/apk && unzip -q -o "$apk" 'classes*.dex' -d /tmp/apk
+          for c in com/heyolora/chip/OloraChipPlugin org/jmrtd/PassportService net/sf/scuba/smartcards/IsoDepCardService org/bouncycastle/jce/provider/BouncyCastleProvider; do grep -aqF "$c" /tmp/apk/classes*.dex || { echo "missing in the app: $c"; exit 1; }; done
