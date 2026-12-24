@@ -473,7 +473,7 @@ export class ChecksService extends BaseService {
 
   // ------------------------------------------------------------------ reviewers
   private item(r: Row, actorId: string): CaseItem { return { id: asStr(r.id), kind: asStr(r.kind) as 'photo' | 'document', displayName: asStr(r.display_name), username: optStr(r.username), docType: optStr(r.doc_type), country: optStr(r.issuing_country), wantsIdentity: r.wants_identity === true, submittedAt: iso(r.submitted_at)!, mine: r.reviewer_id === actorId, taken: r.reviewer_id !== null, escalated: r.escalated === true, appeal: r.appeal_note !== null }; }
-  async queue(actorId: string): Promise<Out<{ cases: CaseItem[]; signals: Array<{ id: number; kind: string; n: number; displayName: string; username: string | null; at: string }>; approved: Array<{ userId: string; displayName: string; username: string | null; dimension: Dimension; at: string }> } | null>> {
+  async queue(actorId: string): Promise<Out<{ cases: CaseItem[]; signals: Array<{ id: number; kind: string; n: number; displayName: string; username: string | null; at: string }>; approved: Array<{ userId: string; displayName: string; username: string | null; dimension: Dimension; at: string }>; /** The reviewer's own case, which someone else has to decide. */ own: { waiting: number; otherReviewers: number } } | null>> {
     if (!validIds(actorId)) return fail('NOT_FOUND');
     return this.guard('checks.queue', async () => {
       if (!(await hasRole(this.pool, actorId, 'identity_reviewer'))) return fail('NOT_FOUND');
@@ -481,7 +481,8 @@ export class ChecksService extends BaseService {
         const admin = await hasRole(this.pool, actorId, 'admin'), k = await this.pool.query(`SELECT k.*, u.display_name, u.username FROM review_cases k JOIN users u ON u.id = k.user_id WHERE k.status = 'under_review' AND k.delete_images_at > now() AND k.user_id <> $1 AND (NOT k.escalated OR $2 OR k.reviewer_id = $1) ORDER BY k.submitted_at LIMIT 100`, [actorId, admin]);
         const s = await this.pool.query(`SELECT s.id, s.kind, s.n, s.last_at, u.display_name, u.username FROM integrity_signals s JOIN users u ON u.id = s.user_id WHERE s.seen_at IS NULL AND s.user_id <> $1 ORDER BY s.last_at DESC LIMIT 50`, [actorId]);
         const a = await this.pool.query(`SELECT t.user_id, t.dimension, t.verified_at, u.display_name, u.username FROM trust_checks t JOIN users u ON u.id = t.user_id WHERE t.status = 'verified' AND t.user_id <> $1 ORDER BY t.verified_at DESC LIMIT 20`, [actorId]);
-        return ok({ cases: k.rows.map((r) => this.item(r as Row, actorId)), signals: s.rows.map((r) => ({ id: Number(r.id), kind: asStr(r.kind), n: Number(r.n), displayName: asStr(r.display_name), username: optStr(r.username), at: iso(r.last_at)! })),
+        const own = (await this.pool.query(`SELECT (SELECT count(*)::int FROM review_cases WHERE user_id = $1 AND status = 'under_review' AND delete_images_at > now()) AS waiting, (SELECT count(DISTINCT s.user_id)::int FROM staff_roles s JOIN users u ON u.id = s.user_id WHERE s.role IN ('admin','identity_reviewer') AND s.user_id <> $1 AND u.account_status = 'active') AS others`, [actorId])).rows[0]!;
+        return ok({ own: { waiting: Number(own.waiting), otherReviewers: Number(own.others) }, cases: k.rows.map((r) => this.item(r as Row, actorId)), signals: s.rows.map((r) => ({ id: Number(r.id), kind: asStr(r.kind), n: Number(r.n), displayName: asStr(r.display_name), username: optStr(r.username), at: iso(r.last_at)! })),
           approved: a.rows.map((r) => ({ userId: asStr(r.user_id), displayName: asStr(r.display_name), username: optStr(r.username), dimension: asStr(r.dimension) as Dimension, at: iso(r.verified_at)! })) });
       } catch (e) { if (missingTable(e)) return ok(null); throw e; }
     });
