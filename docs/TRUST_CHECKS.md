@@ -68,7 +68,7 @@ Passport, or national card (both sides). The printed lines (ICAO 9303: TD1, TD2,
 - A photograph cannot prove a document genuine. Only a chip check could (below).
 - One document confirms one account. Kept for that: an HMAC of country and number, with a key outside the database.
 
-### When something is unclear (added 2026-12-24, NOT TESTED YET)
+### When something is unclear (added 2026-12-24)
 | Case | What happens |
 |---|---|
 | Printed lines or the printed photo unclear | the case stays open, one clearer picture is asked for (`POST /v1/checks/document/again`), the live pictures and the other side are kept; after two tries a reviewer gets what there is |
@@ -114,7 +114,7 @@ Birth date, document number and names from a document are never written anywhere
 
 Rejected: InsightFace models, because their weights are for non-commercial research only. Files are in the repository, checked by SHA-256 at start, and nothing is downloaded while running.
 
-## Passport chip (added 2026-12-24, NOT TESTED, NEVER TRIED ON A REAL PASSPORT)
+## Passport chip (added 2026-12-24; tested with chips made by OpenSSL, NEVER WITH A REAL PASSPORT OR PHONE)
 Optional, after the document picture, in the Android app only. `plugins/chip` opens the chip (PACE, otherwise BAC) with the number and dates printed on the document and carries the bytes. `trust/checks/chip.ts` on the server judges them; the phone is never believed.
 
 | Question | How | If not |
@@ -128,12 +128,14 @@ Optional, after the document picture, in the Android app only. `plugins/chip` op
 - A genuine chip never approves by itself: the reviewer still decides. If chip and page disagree, only an administrator can approve.
 - "Genuine" means genuine data. Without Active Authentication a copied chip is possible; the face comparison is what stands against that.
 - Nothing from the chip is stored. The chip's key and the one-time number are in memory for 15 minutes.
-- Country certificates: Admin > Verification > Passport chips. The file must be a signed master list; the administrator must take it from the official website. Older than 400 days: not used.
-- Cancelled signing certificates: an administrator loads the ICAO collection (.ldif) or a .crl. Each list must be signed by a loaded country certificate. The reviewer sees whether a current list was there.
+- Country certificates: the server fetches the German Master List from bsi.bund.de by itself (`chipSources.ts`): three minutes after start, then monthly; cancelled certificates weekly, from the address each country prints inside its certificate. Signatures are checked before anything is saved, and a wrong file never replaces a good list. Admin > Verification > Passport chips shows every country, `Update now`, and loading by hand. Off switch: `CHIP_UPDATES=false`. Lists older than 400 days are not used.
+- ICAO's own collection is **not** used: its terms allow non-commercial use only. Countries that publish cancelled certificates only there show as "no list".
+- The first real download happens on the server; it could not be tried where this was written.
+- The reviewer sees whether a current list of cancelled certificates was there.
 - **Not done:** Chip Authentication, deviation lists. Fingerprints are never read.
-- Needs a **new APK**. JMRTD is LGPL (see THIRD_PARTY_NOTICES). The plugin could not be compiled where it was written (no Android tools there); its syntax was checked only.
+- Needs a **new APK**. JMRTD is LGPL (see THIRD_PARTY_NOTICES). GitHub builds the Android app on every change (job `android`) and checks that the reader is inside.
 
-## Printed text and picture facts (added 2026-12-24, NOT TESTED)
+## Printed text and picture facts (added 2026-12-24)
 - The rest of the page is read too, and the reviewer sees whether number, surname, birth date and expiry were also found there. "?" means not found, which is common.
 - Facts for the reviewer: the picture came from a file; the file names an editing program; hardly any colour. Easy to avoid, so they are reasons to look, never a result.
 - After the document picture three smaller ones are taken while it is tilted (skippable; none for a chosen file). The reviewer sees shiny marks change, or not. The computer only says "same photo" or "please look".
@@ -147,7 +149,7 @@ Optional, after the document picture, in the Android app only. `plugins/chip` op
 | Live person, photo, document, tilt, review, stars, bugs | yes | yes | yes | yes, with a camera |
 | Passport chip | yes, new APK | no: browsers cannot | no: needs an iPhone app, which does not exist | no |
 
-This table is what the code is written for. None of it has been tried on a real phone.
+This table is what the code is written for. The website column was tested in Chrome at phone size. No real iPhone, Android phone or Safari was used.
 
 ## Before a public launch
 - Kyrgyz Republic: the Digital Code (No. 178 of 31 July 2025) replaced the 2008 personal data law in February 2026, and Cabinet Resolution No. 384 of 2 June 2026 sets protection requirements. **Nobody has assessed Olora against them.** Ask a lawyer about face images as sensitive data, the form of consent, storage abroad (Render in Singapore, Supabase) and any notification duty. Members elsewhere bring their own country's rules.

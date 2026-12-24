@@ -2,11 +2,11 @@
 - **Verification has five lines:** Account, Live person, Profile photo, Age, Identity, each with one state and one action. Everything about it, including limits and what is NOT proven: `docs/TRUST_CHECKS.md`.
 - Photo: live movements compared with the profile photo on our own server (open models in `apps/api/models`, separate process `src/vision/worker.ts`). Age and identity: document picture plus live pictures, **always decided by a reviewer** (Admin > Verification). Pictures are encrypted and deleted with the decision.
 - A document that says "under 18" closes the account to other members at once, through `wcim_has_restriction`.
-- **MIGRATIONS 0058, 0059, 0060, 0061 and 0062 must be applied by hand, in this order,** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
+- **MIGRATIONS 0058, 0059, 0060, 0061, 0062 and 0063 must be applied by hand, in this order,** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
 - Live person and profile photo are separate results of one session. No photo, dark glasses, a mask or a missed movement never refuses anybody: there is "Move the phone instead of my head" and "Ask a person to look".
 - **Stars and bug reports:** `web/feedback.js` (one small sheet), `apps/api/src/admin/feedback.ts`, Admin > Community and product > Stars and bugs. No email.
-- **Passport chip:** `plugins/chip` (new APK), `trust/checks/chip.ts`, `der.ts`; an administrator loads the country list. See docs/TRUST_CHECKS.md.
-- **NOT TESTED (also the passport chip, printed text, picture facts, tilted pictures, second photo, cancelled certificates), written after the last full test run (commit 43ea5dc):** stars and bugs, document camera, "one more picture", date comparison, resending a picture, resume, passport chip, printed text. The owner asked to hold tests until he says so. `checks.integration` expects an unreadable passport to reach a reviewer at once: that test must be updated (now after two tries).
+- **Passport chip:** `plugins/chip` (new APK), `trust/checks/chip.ts`, `der.ts`; the server fetches the country list by itself. See docs/TRUST_CHECKS.md.
+- **Never tried for real:** a real passport chip, a real phone camera, Safari, the download from bsi.bund.de on Render.
 - Rule: never let software set age or identity to verified, never store birth dates or document numbers, never add a face search.
 - NOT RUN: a real phone camera, a real person's turning head, a real passport, the picture worker on Render, real email.
 

@@ -14,7 +14,7 @@
   // ---- the installed app itself (the APK): its version and build number, read from the phone. Web updates can never change these.
   var apk = { version: '', build: 0 };
   try { var A = c.Plugins && c.Plugins.App; if (A && A.getInfo) A.getInfo().then(function (i) { apk.version = String(i.version || ''); apk.build = parseInt(i.build, 10) || 0; show(); }, function () {}); } catch (e) { /* unknown: treated as not requiring a newer app */ }
-  var AREAS = { 'orb.js': 'Connections', 'thread.js': 'Home', 'tap.js': 'Tap to meet', 'idv.js': 'Verification', 'discover.js': 'Recommendations and Home', 'network.js': 'Finding people', 'trust.js': 'Trust and verification', 'signin.js': 'Sign-in', 'update.js': 'App updates', 'styles.css': 'Design polish', 'app.js': 'Screens and flows', 'gestures.js': 'Touch and gestures', 'staff.js': 'Admin tools', 'index.html': 'Design polish' };
+  var AREAS = { 'orb.js': 'Connections', 'thread.js': 'Home', 'feedback.js': 'Stars and bug reports', 'checks.js': 'Verification', 'tap.js': 'Tap to meet', 'idv.js': 'Verification', 'discover.js': 'Recommendations and Home', 'network.js': 'Finding people', 'trust.js': 'Trust and verification', 'signin.js': 'Sign-in', 'update.js': 'App updates', 'styles.css': 'Design polish', 'app.js': 'Screens and flows', 'gestures.js': 'Touch and gestures', 'staff.js': 'Admin tools', 'index.html': 'Design polish' };
   /** Plain-language "what's new", worked out by comparing the new files with the ones this app last recorded. Empty when there is no baseline. */
   function describe(next) {
     var before = read(FILES); if (!before || !next) return '';

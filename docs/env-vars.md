@@ -26,6 +26,7 @@
 | `RESEND_WEBHOOK_SECRET` | API runtime | Optional. Signing secret (`whsec_…`) of the Resend webhook that reports bounces and complaints to `/v1/email/events`. Unset = that address does not exist. |
 | `FCM_SERVICE_ACCOUNT_JSON`, `PUSH_ENABLED` | API runtime | Phone push through Firebase Cloud Messaging. The value is the whole service-account JSON (or that JSON in base64). A server secret: set it only in Render, never commit it, never paste it in chat. Unset or unusable = no push; the app still shows updates while it is open. `PUSH_ENABLED=false` switches it off. |
 | `PHOTO_CHECKS` | API runtime | `true` (default) or `false`. Off = no photo, age or document checks and no picture worker. Document checks also need `EVIDENCE_ENCRYPTION_KEY`; `IDV_FINGERPRINT_KEY` lets them notice one document on two accounts. |
+| `CHIP_UPDATES` | Optional. `false` stops the server from fetching the official passport certificate lists by itself. |  |
 | `IDENTITY_MANUAL_REVIEW` | API runtime | `false` (default) or `true`. Enable only when trained reviewers and a written procedure exist (see `identity-and-trust.md`). |
 | `ADMIN_EMAILS` | API runtime | Google addresses that become administrators, comma separated. Only a Google sign-in is promoted; removing an address does not revoke (use `scripts/grant-role.mjs`). |
 | `REQUIRE_VERIFIED_CONTACT` | API runtime | `true`/`false`. Unset: true exactly when a mail provider is configured. Gates name search, invitations, off-network requests and community joining. |

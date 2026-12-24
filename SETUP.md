@@ -110,7 +110,7 @@ Slice 5.2 (secure sessions and CSRF) is not part of this build; treat it as a st
 
 ### Passport chip (Android app)
 
-`plugins/chip` needs a **new APK**. Then load the country certificates once: Admin → Verification → Passport chips.
+`plugins/chip` needs a **new APK**. The country certificates come by themselves; see Admin → Verification → Passport chips.
 
 ### Over-the-air updates (Android app)
 
