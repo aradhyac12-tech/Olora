@@ -13,7 +13,7 @@ import { nameMatch, rankResults, type Signals } from './ranking.ts';
 export const ESTABLISHED_DAYS = 30, NAME_QUERY_MIN = 3, MAX_RESULTS = 10;
 export type Evidence =
   | { kind: 'contact'; label: string }
-  | { kind: 'photo' | 'age'; label: string; detail: string }
+  | { kind: 'live' | 'photo' | 'age'; label: string; detail: string }
   | { kind: 'identity'; label: string; detail: string; at: string }
   | { kind: 'affiliation'; label: string; detail: string; at: string }
   | { kind: 'community_signal'; label: string; detail: string }
@@ -106,7 +106,8 @@ export class DiscoveryService extends BaseService {
       if (u.show_identity_check === true && u.identity_at !== null) evidence.push({ kind: 'identity', label: u.identity_method === 'document_photo_review' ? 'Identity reviewed' : 'Identity checked by a reviewer', detail: u.identity_method === 'document_photo_review' ? 'A reviewer compared a photographed document with a live picture and the name. This does not prove the document is genuine. No copy is kept.' : 'A reviewer saw an identity document live and compared the person and name. No copy is kept.', at: iso(u.identity_at)! });
       const pub = (await publicChecks(this.pool, [id])).get(id), says = await this.pool.query(`SELECT value, self_text FROM profile_gender WHERE user_id = $1 AND shown`, [id]).then((r) => r.rows[0], () => undefined);
       const gender = says ? (says.value === 'self_described' ? optStr(says.self_text) : says.value === 'man' ? 'Man' : says.value === 'woman' ? 'Woman' : null) : null;
-      if (pub?.photo) evidence.push({ kind: 'photo', label: 'Photo confirmed', detail: 'A live picture matched the profile photo. It does not show the person’s name or who they are.' });
+      if (pub?.live) evidence.push({ kind: 'live', label: 'Live person confirmed', detail: 'A person followed movements in front of a camera. It does not say who they are.' });
+      if (pub?.photo) evidence.push({ kind: 'photo', label: 'Profile photo matched', detail: 'The live person looked like this profile photo. It does not show their name, or that the photo is unedited.' });
       if (pub?.age) evidence.push({ kind: 'age', label: 'Age checked', detail: 'A reviewer saw a document showing 18 or older. The birth date is not kept.' });
       if (f.person.communityConfirmed === true) evidence.push({ kind: 'community_signal', label: 'Has mutually confirmed connections', detail: 'A relationship signal. It does not prove who this person is.' });
       for (const k of comms.rows) evidence.push({ kind: 'community', label: `Member of ${asStr(k.name)}` });
@@ -119,7 +120,7 @@ export class DiscoveryService extends BaseService {
       // Locked until the two are connected: only the name, picture, username and the trust badges the owner chose to show.
       const locked = status !== 'confirmed';
       return ok({ displayName: f.person.displayName, avatarUrl: f.person.avatarUrl, username: f.person.username!, headline: locked ? null : optStr(u.headline), location: locked ? null : optStr(u.location_text), gender: locked ? null : gender,
-        distinguishingNote: locked ? null : optStr(u.distinguishing_note), evidence: locked ? evidence.filter((e) => ['contact', 'identity', 'photo', 'age'].includes(e.kind)) : evidence, universities: locked ? [] : affs.rows.map((a) => `${asStr(a.name)}, ${a.country_name ? asStr(a.country_name) : asStr(a.country)}`), similarNames: Number(u.similar), existing: status, route: await this.route(viewerId, id), locked });
+        distinguishingNote: locked ? null : optStr(u.distinguishing_note), evidence: locked ? evidence.filter((e) => ['contact', 'identity', 'live', 'photo', 'age'].includes(e.kind)) : evidence, universities: locked ? [] : affs.rows.map((a) => `${asStr(a.name)}, ${a.country_name ? asStr(a.country_name) : asStr(a.country)}`), similarNames: Number(u.similar), existing: status, route: await this.route(viewerId, id), locked });
     });
   }
 

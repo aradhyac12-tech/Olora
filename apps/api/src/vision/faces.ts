@@ -77,6 +77,14 @@ export function quality(p: Pixels, f: Face): { light: number; contrast: number; 
   let n = 0, s = 0, s2 = 0, e = 0; for (let y = y0; y <= y1; y += 2) for (let x = x0; x <= x1; x += 2) { const v = g(x, y); n++; s += v; s2 += v * v; e += Math.abs(4 * v - g(x - 1, y) - g(x + 1, y) - g(x, y - 1) - g(x, y + 1)); }
   if (!n) return { light: 0, contrast: 0, sharp: 0 }; const m = s / n; return { light: m, contrast: Math.sqrt(Math.max(0, s2 / n - m * m)), sharp: e / n };
 }
+/** Small areas of one face compared with each other, never with a "normal" face: skin tone cancels out. Limits measured in docs/TRUST_CHECKS.md. */
+export function covering(p: Pixels, f: Face): { covered: 'eyes' | 'mouth' | null; glare: boolean } {
+  const [l, r, , ml, mr] = f.points, e = Math.hypot(r[0] - l[0], r[1] - l[1]) || 1, ax = (r[0] - l[0]) / e, ay = (r[1] - l[1]) / e, N = 14;
+  const area = (cx: number, cy: number, rw: number, rh: number) => { let n = 0, s = 0, s2 = 0, hot = 0; for (let j = -N; j <= N; j++) for (let i = -N; i <= N; i++) { const u = (i / N) * rw * e, v = (j / N) * rh * e, x = Math.round(cx + u * ax - v * ay), y = Math.round(cy + u * ay + v * ax); if (x < 0 || y < 0 || x >= p.width || y >= p.height) continue; const o = (y * p.width + x) * 4, g = 0.299 * p.data[o]! + 0.587 * p.data[o + 1]! + 0.114 * p.data[o + 2]!; n++; s += g; s2 += g * g; if (g > 240) hot++; } n ||= 1; const m = s / n; return { m, sd: Math.sqrt(Math.max(0, s2 / n - m * m)), hot: hot / n }; };
+  const el = area(l[0], l[1], 0.2, 0.12), er = area(r[0], r[1], 0.2, 0.12), cl = area((l[0] + ml[0]) / 2, (l[1] + ml[1]) / 2, 0.12, 0.12), cr = area((r[0] + mr[0]) / 2, (r[1] + mr[1]) / 2, 0.12, 0.12), mo = area((ml[0] + mr[0]) / 2, (ml[1] + mr[1]) / 2, 0.35, 0.15), cheek = Math.max(8, (cl.m + cr.m) / 2);
+  const dark = Math.max(el.m / Math.max(8, cl.m), er.m / Math.max(8, cr.m)) < 0.5 && Math.max(el.sd, er.sd) / cheek < 0.06; // an open or closed eye always has light and dark in it; a dark lens has not
+  return { covered: dark ? 'eyes' : mo.sd / Math.max(8, mo.m) < 0.085 ? 'mouth' : null, glare: Math.max(el.hot, er.hot) > 0.08 };
+}
 /** 64-bit difference hash: finds the same picture after resizing or saving again. Not a face print, and no proof that two accounts are one person. */
 export function dhash(p: Pixels): string {
   const g: number[][] = []; for (let y = 0; y < 8; y++) { const row: number[] = []; for (let x = 0; x < 9; x++) { let s = 0, n = 0; for (let j = Math.floor((y * p.height) / 8); j < Math.floor(((y + 1) * p.height) / 8); j += 2) for (let i = Math.floor((x * p.width) / 9); i < Math.floor(((x + 1) * p.width) / 9); i += 2) { const o = (j * p.width + i) * 4; s += p.data[o]! + p.data[o + 1]! + p.data[o + 2]!; n++; } row.push(s / (n || 1)); } g.push(row); }

@@ -5,7 +5,7 @@
 |---|---|---|
 | Account | Email codes, SMS or Telegram for the number (`contact_verifications`, `user_contacts`) | unchanged, reused |
 | Identity | `identity_checks` with a state machine; a reviewer meets the person live; optional paid provider (Didit, off) | same table; new method `document_photo_review` |
-| Photo | nothing. A stolen photo was only found by a report | `trust_checks` (`photo`) |
+| Live person, photo | nothing. A stolen photo was only found by a report | `trust_checks` (`live`, `photo`) |
 | Age | a tick box ("I am 18") | `trust_checks` (`age`), decided by a reviewer |
 | Evidence | university upload was removed; its encryption (`trust/sealed.ts`) was still there | reused, `case_files` |
 
@@ -17,7 +17,8 @@
 | | Who may confirm | What it means | What it does not mean |
 |---|---|---|---|
 | Account | code | controls the email or number | who they are |
-| Photo confirmed | software, or a reviewer when asked | a live person looked like this exact profile photo | name, age, honesty |
+| Live person confirmed | software, or a reviewer when asked | a person followed the movements in front of a camera | who it is, name, age |
+| Profile photo matched | software, or a reviewer when asked | that live person looks like this exact profile photo | name, age, honesty, or that the photo is unedited |
 | Age checked | **reviewer only** | a document showing 18+ and a matching live face | that the document is genuine |
 | Identity reviewed | **reviewer only** | as above, and the name matches the profile name | that the document is genuine, or that the person is trustworthy |
 
@@ -30,6 +31,23 @@ The turn is measured by the nose leaving the middle between the eyes. A photogra
 
 **What it stops (tested with real pictures and the real models):** a printed photograph, one still sent five times, a different person, a second person taking over, movements in the wrong order, darkness, several faces, no face.
 **What it does not stop, honestly:** a live deepfake, a very good mask, a program that feeds pictures into the browser in place of the camera and reacts to the instructions, a willing look-alike or twin. Known camera programs are recognised by name only, and those cases go to a person. This is not certified presentation-attack detection.
+
+## Live person and profile photo are two results
+One session gives both. No profile photo, or one that cannot be compared: "Live person confirmed" is still possible, "Profile photo matched" is not, and the member may keep the photo. Nothing is noted against an account without a photo, and a live picture never becomes a public one. A new photo ends the match and leaves the live result; no document is needed again. *Any* new picture ends the match, even a small edit: telling a harmless edit from a swapped face reliably is not possible here. A later attempt that fails never takes a confirmed result away.
+
+| Situation | What happens |
+|---|---|
+| Clear glasses | nothing special; the comparison runs |
+| Reflections | if the faces match, fine; if not, the message says so, taking glasses off is only a suggestion, and a person can be asked |
+| Dark glasses, mask | never confirmed by software; a person can be asked straight away |
+| Face covered, cut off, from the side (nose more than 0.3 eye distances off the middle), tiny, dark, blurred or heavily smoothed on the profile photo | "cannot compare", not "does not match" |
+| Friends on the photo | fine while the main face is about three times larger (by area) than any other |
+| Colour, light and black-and-white filters, mild smoothing | compared normally |
+| Cannot turn the head | "Move the phone instead of my head": the camera sees the same change. Or a person is asked, after the first try, with a note |
+
+**Not detected, said openly:** an AI-made or face-swapped profile photo that still looks like the live person will match, because the comparison only asks whether the faces look alike. A hand over the face is noticed only if it lowers the likeness. Reshaping filters are noticed only the same way.
+
+Glasses and masks are found by comparing small areas of one face with its own cheeks, so skin tone cancels out. Measured on 28 real faces with drawn accessories: contrast at the eyes, relative to the cheek, was 0.17 or more without and 0.02 or less with dark glasses (limit 0.06); contrast at the mouth 0.19 or more without and 0.07 or less with a mask (limit 0.085). Dark glasses lowered the likeness only to 0.76 on average, so the likeness alone would have let them pass. **Real glasses, real masks, beards, scars, facial differences and a range of skin tones still have to be tried with real people.**
 
 ## Limits and evidence for them (`trust/checks/decide.ts`)
 Measured on 25 public photographs, 253 pairs, with exactly the files in `apps/api/models`:
@@ -53,9 +71,9 @@ Passport, or national card (both sides). The printed lines (ICAO 9303: TD1, TD2,
 ## Kept, and for how long
 | What | Where | How long |
 |---|---|---|
-| Live pictures | server memory | until the comparison ends; one picture up to 10 minutes after a failure, so a person can be asked |
+| Live pictures | server memory | until the comparison ends; up to three pictures for 10 minutes after a failure, so a person can be asked |
 | Face numbers | memory of a separate process | never stored; the process ends 15 seconds after its last job |
-| Document pictures, one live picture, typed name | `case_files`, `review_cases`, AES-256-GCM, each bound to its case | until the decision (a database trigger deletes them), 14 days at most |
+| Document pictures, one to three live pictures, typed name or note | `case_files`, `review_cases`, AES-256-GCM, each bound to its case | until the decision (a database trigger deletes them), 14 days at most |
 | Result, date, coded reasons | `trust_checks`, `verification_events` | with the account; history 2 years |
 | Session facts (no pictures) | `live_sessions` | 30 days |
 | Document fingerprint, photo hash | `document_prints`, `photo_prints` | with the account |
@@ -66,7 +84,7 @@ Birth date, document number and names from a document are never written anywhere
 `integrity_signals`: same photo file, very similar photo, document on another account, many failures, an old picture sent again, a photo changed within a day of confirming, a camera program. They only appear to reviewers, never say which other account, and never restrict anybody. A picture hash finds the same picture, not the same person. There is no face search of any kind.
 
 ## Running it
-- **Database:** apply `database/migrations/0058_trust_checks.sql` (includes its row level security). Until then the app shows the old Verification page.
+- **Database:** apply `database/migrations/0058_trust_checks.sql`, then `0059_live_person.sql` (row level security is included). Until then the app shows the old Verification page.
 - **Settings:** `EVIDENCE_ENCRYPTION_KEY` and `IDV_FINGERPRINT_KEY` (both already set in production). `PHOTO_CHECKS=false` switches the photo and document checks off without a new release.
 - **Reviewers:** staff role `identity_reviewer` or `admin`. Admin > Verification. Emails tell them when a case waits. An appeal goes to somebody else when there is somebody else.
 - **Load:** pictures are read in a separate process with low priority, one job at a time, up to 6 waiting. Measured here: at most 238 MB and 3.5 seconds of processor time for a photo check. The API used 98 to 177 MB on Render on 2026-12-23, so both fit in 512 MB, without much room. Render's free plan gives 0.15 of a processor: expect roughly **25 seconds for a photo check, up to a minute for a document**, during which the rest of the API is slower. **Not measured on Render.** If the service runs out of memory, switch it off with `PHOTO_CHECKS=false`, or run it elsewhere: `vision/client.ts` has a small interface (`Vision`) for that.

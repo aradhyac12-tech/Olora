@@ -16,3 +16,18 @@ export function view(src: Pixels, f: Face, v: View = {}): Pixels {
   return { width: w, height: h, data: out };
 }
 export const load = (b: Uint8Array): Pixels => { const p = decode(b); if (!p) throw new Error('fixture'); return p; };
+export type Worn = 'clear' | 'glare' | 'dark' | 'mask';
+/** Draws something on a face. Drawn, not real: it shows how the rules react, not how every pair of glasses behaves. */
+export function dress(p: Pixels, f: Face, k: Worn): Pixels {
+  const out = new Uint8Array(p.data), [l, r, n, ml, mr] = f.points, e = Math.hypot(r[0] - l[0], r[1] - l[1]), my = (ml[1] + mr[1]) / 2, put = (x: number, y: number, c: number[], a: number) => { const o = (y * p.width + x) * 4; for (let i = 0; i < 3; i++) out[o + i] = out[o + i]! * (1 - a) + c[i]! * a; };
+  for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) {
+    if (k === 'mask') { if (y > n[1] - 0.15 * e && y < my + 0.9 * e && x > f.x && x < f.x + f.w) put(x, y, [150, 190, 215], 0.97); continue; }
+    for (const c of [l, r]) { const d = Math.hypot((x - c[0]) / (0.42 * e), (y - c[1] - 0.04 * e) / (0.32 * e)); if (d >= 1) continue; if (k === 'dark') put(x, y, [18, 18, 22], 0.94); else if (d > 0.88) put(x, y, [30, 25, 25], 0.95); else if (k === 'glare' && Math.abs(x - c[0] + (y - c[1]) * 0.6) < 0.14 * e) put(x, y, [255, 255, 255], 0.85); }
+  }
+  return { ...p, data: out };
+}
+/** Smoothing, as strong beauty filters do. */
+export function soften(p: Pixels, rad: number): Pixels {
+  const out = new Uint8Array(p.data); for (let y = 0; y < p.height; y++) for (let x = 0; x < p.width; x++) for (let c = 0; c < 3; c++) { let s = 0, n = 0; for (let j = -rad; j <= rad; j++) for (let i = -rad; i <= rad; i++) { const X = x + i, Y = y + j; if (X < 0 || Y < 0 || X >= p.width || Y >= p.height) continue; s += p.data[(Y * p.width + X) * 4 + c]!; n++; } out[(y * p.width + x) * 4 + c] = s / n; }
+  return { ...p, data: out };
+}

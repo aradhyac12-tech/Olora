@@ -42,7 +42,7 @@ export async function trustAudit(c: PgQueryable, type: string, actorId: string |
     [type, actorId, subjectType, subjectId, JSON.stringify(metadata)]);
 }
 
-export async function verificationEvent(c: PgQueryable, e: { userId: string; dimension: 'contact' | 'identity' | 'photo' | 'age'; subjectId?: string | null; event: string; from?: string | null; to: string; actorId: string | null; reason?: string | null }): Promise<void> {
+export async function verificationEvent(c: PgQueryable, e: { userId: string; dimension: 'contact' | 'identity' | 'live' | 'photo' | 'age'; subjectId?: string | null; event: string; from?: string | null; to: string; actorId: string | null; reason?: string | null }): Promise<void> {
   await c.query(`INSERT INTO verification_events (user_id, dimension, subject_id, event, from_status, to_status, actor_id, reason_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
     [e.userId, e.dimension, e.subjectId ?? null, e.event, e.from ?? null, e.to, e.actorId, e.reason ?? null]);
 }

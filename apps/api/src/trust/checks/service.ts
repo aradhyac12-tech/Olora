@@ -11,26 +11,26 @@ import { BaseService, hasRole, iso, optStr, trustAudit, validIds, verificationEv
 import { ageOn, IDENTITY_VALID_MONTHS, MIN_ADULT_AGE } from '../identity.ts';
 import { matchLegalName, tokens } from '../idv/names.ts';
 import { open as unseal, seal, type Keyring } from '../sealed.ts';
-import { DIFFERENT_PERSON, followed, likeness, newSteps, photoVerdict, type Step } from './decide.ts';
+import { followed, likeness, newSteps, samePersonThroughout, verdict, type Step } from './decide.ts';
 import { adult, outOfDate, readZone } from './mrz.ts';
 
 export const CHECK_CONSENT = 'checks-v1';
 export const STEP_SECONDS = 25, SESSION_MINUTES = 4, CAPTURE_MINUTES = 60, WORK_MINUTES = 12, IMAGE_DAYS = 14, PHOTO_VALID_MONTHS = 12, MAX_FRAME_BYTES = 260 * 1024, MAX_DOC_BYTES = 1_400_000, REVIEW_AFTER_FAILURES = 2;
 export type CheckStatus = 'not_started' | 'pending' | 'processing' | 'needs_action' | 'under_review' | 'verified' | 'rejected' | 'expired' | 'revoked';
-export type Dimension = 'photo' | 'age';
+export type Dimension = 'live' | 'photo' | 'age';
 export const REJECT_REASONS = ['under_18', 'document_not_acceptable', 'document_looks_altered', 'person_mismatch', 'name_mismatch', 'suspected_fraud', 'other'] as const;
 export const AGAIN_REASONS = ['picture_unclear', 'part_missing', 'document_expired', 'name_clarification', 'other'] as const;
 
 export interface CheckView { status: CheckStatus; reason: string | null; verifiedAt: string | null; expiresAt: string | null; shown: boolean }
 export interface ChecksView {
-  available: { photo: boolean; document: boolean }; photo: CheckView & { hasPhoto: boolean; canAskReview: boolean }; age: CheckView & { hold: boolean };
+  available: { photo: boolean; document: boolean }; live: CheckView; photo: CheckView & { hasPhoto: boolean; canAskReview: boolean }; age: CheckView & { hold: boolean };
   identity: { status: CheckStatus; reason: string | null; verifiedAt: string | null; expiresAt: string | null };
   document: { id: string; status: string; reason: string | null; docType: string; wantsIdentity: boolean; canAppeal: boolean } | null;
   session: { id: string; purpose: 'photo' | 'document'; status: string } | null;
 }
 export interface LiveView { id: string; status: 'open' | 'processing'; step: Step | null; n: number; of: number; expiresAt: string }
 export interface CaseItem { id: string; kind: 'photo' | 'document'; displayName: string; username: string | null; docType: string | null; wantsIdentity: boolean; submittedAt: string; mine: boolean; taken: boolean; escalated: boolean; appeal: boolean }
-export interface CaseDetail extends CaseItem { report: Record<string, unknown>; legalName: string | null; appealNote: string | null; images: Partial<Record<'document' | 'document_back' | 'selfie' | 'profile', string>>; signals: string[]; deleteAt: string }
+export interface CaseDetail extends CaseItem { report: Record<string, unknown>; legalName: string | null; appealNote: string | null; memberNote: string | null; /** The photo result is asked for too, not only "a live person". */ wantsPhoto: boolean; images: Partial<Record<'document' | 'document_back' | 'selfie' | 'selfie_2' | 'selfie_3' | 'profile', string>>; signals: string[]; deleteAt: string }
 export type CaseDecision = { decision: 'approve'; dateOfBirth?: string; confirmed: string[]; identity?: boolean; expectedName?: string } | { decision: 'reject' | 'again'; reasonCode: string };
 
 type Row = Record<string, unknown>;
@@ -53,28 +53,33 @@ export class ChecksService extends BaseService {
     const cur = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = $2 FOR UPDATE`, [userId, dim]), from = cur.rows[0] ? asStr(cur.rows[0].status) : null;
     if (!from) await c.query(`INSERT INTO trust_checks (user_id, dimension, status) VALUES ($1,$2,$3)`, [userId, dim, to === 'verified' ? 'processing' : to]);
     await c.query(`UPDATE trust_checks SET status = $3, reason_code = $4, method = COALESCE($5, method), photo_sha256 = CASE WHEN $2 = 'photo' THEN COALESCE($6, photo_sha256) END, age_hold = COALESCE($7, age_hold), updated_at = now(),
-        verified_at = CASE WHEN $3 = 'verified' THEN now() ELSE verified_at END, expires_at = CASE WHEN $3 = 'verified' AND $2 = 'photo' THEN now() + make_interval(months => $8::int) ELSE expires_at END
+        verified_at = CASE WHEN $3 = 'verified' THEN now() ELSE verified_at END, expires_at = CASE WHEN $3 = 'verified' AND $2 <> 'age' THEN now() + make_interval(months => $8::int) ELSE expires_at END
       WHERE user_id = $1 AND dimension = $2`, [userId, dim, to, x.reason ?? null, x.method ?? null, x.sha ?? null, x.hold ?? null, PHOTO_VALID_MONTHS]);
     if (from !== to) await verificationEvent(c, { userId, dimension: dim, event: x.event, from, to, actorId: x.actor ?? null, reason: x.reason ?? null });
   }
   private async signal(c: PgQueryable, userId: string, kind: string): Promise<void> {
     await c.query(`INSERT INTO integrity_signals (user_id, kind) VALUES ($1,$2) ON CONFLICT (user_id, kind) WHERE seen_at IS NULL DO UPDATE SET n = integrity_signals.n + 1, last_at = now()`, [userId, kind]);
   }
+  /** Live and photo results that are being worked on go back to the member. A result already confirmed is never taken away by a later attempt that failed. */
+  private async needs(c: PgQueryable, userId: string, reason: string): Promise<void> {
+    const r = await c.query(`SELECT dimension FROM trust_checks WHERE user_id = $1 AND dimension <> 'age' AND status IN ('processing','under_review')`, [userId]); for (const x of r.rows) await this.set(c, userId, asStr(x.dimension) as Dimension, 'needs_action', { reason, event: 'not_confirmed' });
+  }
+  private async statusOf(c: PgQueryable, userId: string, dim: Dimension): Promise<string> { const r = await c.query('SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = $2', [userId, dim]); return r.rows[0] ? asStr(r.rows[0].status) : 'not_started'; }
   /** Things that ended because time passed. Every read does this first, so nothing can look current when it is not. */
   private async lapse(c: PgQueryable, userId: string): Promise<void> {
     const s = await c.query(`UPDATE live_sessions SET status = 'expired', result_code = CASE WHEN status = 'processing' THEN 'interrupted' ELSE 'too_slow' END, finished_at = now()
       WHERE user_id = $1 AND ((status = 'open' AND (expires_at <= now() OR step_deadline <= now())) OR (status = 'processing' AND created_at < now() - make_interval(mins => $2::int))) RETURNING id, purpose, result_code`, [userId, WORK_MINUTES]);
-    for (const r of s.rows) { this.frames.delete(asStr(r.id)); if (r.result_code === 'interrupted' && r.purpose === 'photo') await this.set(c, userId, 'photo', 'needs_action', { reason: 'interrupted', event: 'interrupted' }); }
-    const p = await c.query(`SELECT 1 FROM trust_checks WHERE user_id = $1 AND dimension = 'photo' AND status = 'verified' AND expires_at <= now()`, [userId]);
-    if (p.rows[0]) await this.set(c, userId, 'photo', 'expired', { reason: 'too_old', event: 'expired' });
+    for (const r of s.rows) { this.frames.delete(asStr(r.id)); if (r.result_code === 'interrupted' && r.purpose === 'photo') await this.needs(c, userId, 'interrupted'); }
+    const p = await c.query(`SELECT dimension FROM trust_checks WHERE user_id = $1 AND dimension <> 'age' AND status = 'verified' AND expires_at <= now()`, [userId]);
+    for (const r of p.rows) await this.set(c, userId, asStr(r.dimension) as Dimension, 'expired', { reason: 'too_old', event: 'expired' });
     const k = await c.query(`UPDATE review_cases SET status = CASE WHEN status = 'capturing' THEN 'cancelled' WHEN status = 'processing' THEN 'needs_action' ELSE 'expired' END, reason_code = CASE WHEN status = 'capturing' THEN 'not_finished' WHEN status = 'processing' THEN 'interrupted' ELSE 'not_reviewed_in_time' END, decided_at = now()
       WHERE user_id = $1 AND ((status = 'capturing' AND created_at < now() - make_interval(mins => $2::int)) OR (status = 'processing' AND COALESCE(submitted_at, created_at) < now() - make_interval(mins => $3::int)) OR (status = 'under_review' AND delete_images_at <= now())) RETURNING kind, reason_code`, [userId, CAPTURE_MINUTES, WORK_MINUTES]);
-    for (const r of k.rows) await this.set(c, userId, r.kind === 'photo' ? 'photo' : 'age', 'needs_action', { reason: asStr(r.reason_code), event: 'lapsed' });
+    for (const r of k.rows) if (r.kind === 'photo') await this.needs(c, userId, asStr(r.reason_code)); else await this.set(c, userId, 'age', 'needs_action', { reason: asStr(r.reason_code), event: 'lapsed' });
   }
 
   async get(userId: string): Promise<Out<ChecksView | null>> {
     if (!validIds(userId)) return fail('NOT_FOUND');
-    try { await this.pool.query('SELECT 1 FROM trust_checks LIMIT 0'); } catch (e) { if (missingTable(e)) return ok(null); throw e; } // database without migration 0058: the feature is simply not there
+    try { await this.pool.query('SELECT member_note FROM review_cases LIMIT 0'); } catch (e) { if (missingTable(e)) return ok(null); throw e; } // database without migrations 0058 and 0059: the feature is simply not there
     return this.tx<ChecksView | null>('checks.get', async (c) => {
       await this.lapse(c, userId);
       const checks = (await c.query(`SELECT * FROM trust_checks WHERE user_id = $1`, [userId])).rows as Row[], of = (d: string) => checks.find((r) => r.dimension === d);
@@ -89,13 +94,13 @@ export class ChecksService extends BaseService {
       if (identity.status !== 'verified' && d?.wants_identity === true && (open || d.status === 'needs_action')) identity = { status: d.status === 'capturing' ? 'pending' : asStr(d.status) as CheckStatus, reason: optStr(d.reason_code), verifiedAt: null, expiresAt: null };
       const age = of('age'), rejected = d?.status === 'rejected';
       return ok({ available: { photo: this.vision.configured, document: this.vision.configured && this.ring !== null },
-        photo: { ...view(of('photo')), hasPhoto: !!avatar.rows[0], canAskReview: await this.mayAskReview(c, userId) }, age: { ...view(age), hold: age?.age_hold === true }, identity,
+        live: view(of('live')), photo: { ...view(of('photo')), hasPhoto: !!avatar.rows[0], canAskReview: await this.mayAskReview(c, userId) }, age: { ...view(age), hold: age?.age_hold === true }, identity,
         document: d ? { id: asStr(d.id), status: asStr(d.status), reason: optStr(d.reason_code), docType: asStr(d.doc_type), wantsIdentity: d.wants_identity === true, canAppeal: rejected && !d.appeal_note } : null,
         session: s ? { id: asStr(s.id), purpose: asStr(s.purpose) as 'photo' | 'document', status: asStr(s.status) } : null });
     });
   }
   /** What other members may see. Current, still belonging to the photo on the profile, and not hidden by the owner. Never throws: a profile without it is still a profile. */
-  async badges(ids: string[]): Promise<Map<string, { photo: boolean; age: boolean }>> { return publicChecks(this.pool, ids); }
+  async badges(ids: string[]): Promise<Map<string, PublicChecks>> { return publicChecks(this.pool, ids); }
 
   // ------------------------------------------------------------------ live pictures
   async startLive(userId: string, purpose: 'photo' | 'document'): Promise<Out<LiveView>> {
@@ -104,8 +109,8 @@ export class ChecksService extends BaseService {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); await this.lapse(c, userId);
       let sha: string | null = null, caseId: string | null = null;
       if (purpose === 'photo') {
-        const a = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1`, [userId]); if (!a.rows[0]) return fail('NOT_ELIGIBLE'); sha = asStr(a.rows[0].sha);
-        const t = await c.query(`SELECT status, photo_sha256 FROM trust_checks WHERE user_id = $1 AND dimension = 'photo'`, [userId]); if (t.rows[0] && ((t.rows[0].status === 'verified' && t.rows[0].photo_sha256 === sha) || t.rows[0].status === 'under_review')) return fail('INVALID_STATE');
+        const a = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1`, [userId]); sha = a.rows[0] ? asStr(a.rows[0].sha) : null; // no photo is fine: then only "a live person" is checked
+        const [l, p] = [await this.statusOf(c, userId, 'live'), await this.statusOf(c, userId, 'photo')]; if (l === 'under_review' || p === 'under_review' || (l === 'verified' && (sha === null || p === 'verified'))) return fail('INVALID_STATE'); // waiting, or nothing left to confirm
       } else { const k = await c.query(`SELECT id FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status = 'capturing'`, [userId]); if (!k.rows[0]) return fail('INVALID_STATE'); caseId = asStr(k.rows[0].id); }
       const old = await c.query(`UPDATE live_sessions SET status = 'cancelled', result_code = 'started_again', finished_at = now() WHERE user_id = $1 AND status = 'open' RETURNING id`, [userId]); for (const r of old.rows) this.frames.delete(asStr(r.id)); // starting again always wins over an unfinished one
       const steps = newSteps(), r = await c.query(`INSERT INTO live_sessions (user_id, purpose, case_id, steps, photo_sha256, step_deadline, expires_at) VALUES ($1,$2,$3,$4,$5, now() + make_interval(secs => $6::int), now() + make_interval(mins => $7::int)) RETURNING *`, [userId, purpose, caseId, steps, sha, STEP_SECONDS * 2, SESSION_MINUTES]);
@@ -131,7 +136,7 @@ export class ChecksService extends BaseService {
       const u = await c.query(`UPDATE live_sessions SET step = step + 1, frame_hashes = array_append(frame_hashes, $2), status = CASE WHEN $3 THEN 'processing' ELSE 'open' END, step_deadline = now() + make_interval(secs => $4::int),
           result_code = CASE WHEN $5 THEN 'virtual_camera' ELSE result_code END WHERE id = $1 RETURNING *`, [id, hash, last, STEP_SECONDS, virtualCamera]);
       mem.list.push(picture); added = true; const row = u.rows[0] as Row;
-      if (last) { finished = row; if (row.purpose === 'photo') await this.set(c, userId, 'photo', 'processing', { sha: asStr(row.photo_sha256), event: 'submitted', actor: userId }); else await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now() WHERE id = $1`, [row.case_id]); }
+      if (last) { finished = row; if (row.purpose === 'photo') { if ((await this.statusOf(c, userId, 'live')) !== 'verified') await this.set(c, userId, 'live', 'processing', { event: 'submitted', actor: userId }); if (row.photo_sha256 && (await this.statusOf(c, userId, 'photo')) !== 'verified') await this.set(c, userId, 'photo', 'processing', { sha: asStr(row.photo_sha256), event: 'submitted', actor: userId }); } else await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now() WHERE id = $1`, [row.case_id]); }
       return ok(this.liveView(row));
     });
     if (!out.ok && added) this.frames.get(id)?.list.pop(); // the database said no after all
@@ -144,7 +149,10 @@ export class ChecksService extends BaseService {
   }
   private async failed(c: PgQueryable, s: Row, code: string, score: number | null = null): Promise<void> {
     const userId = asStr(s.user_id); await c.query(`UPDATE live_sessions SET status = 'failed', result_code = $2, score = $3, finished_at = now() WHERE id = $1`, [s.id, code, score]);
-    if (s.purpose === 'photo') await this.set(c, userId, 'photo', 'needs_action', { reason: code, event: 'not_confirmed' });
+    if (s.purpose === 'photo') for (const dim of (s.photo_sha256 ? ['live', 'photo'] : ['live']) as Dimension[]) {
+      const st = await this.statusOf(c, userId, dim); if (st === 'verified' || st === 'under_review') continue; // a failed attempt never takes a confirmed result away
+      await this.set(c, userId, dim, 'needs_action', { reason: code, event: 'not_confirmed', ...(dim === 'photo' ? { sha: asStr(s.photo_sha256) } : {}) });
+    }
     else await c.query(`UPDATE review_cases SET status = 'capturing', reason_code = $2 WHERE id = $1 AND status IN ('capturing','processing')`, [s.case_id, code]);
     const n = await c.query(`SELECT count(*)::int AS n FROM live_sessions WHERE user_id = $1 AND status = 'failed' AND created_at > now() - interval '24 hours'`, [userId]); if (Number(n.rows[0]!.n) >= 4) await this.signal(c, userId, 'repeated_failures');
   }
@@ -155,17 +163,19 @@ export class ChecksService extends BaseService {
 
   private async finishPhoto(s: Row): Promise<void> {
     const id = asStr(s.id), userId = asStr(s.user_id), list = this.frames.get(id)!.list, av = await this.pool.query(`SELECT image FROM user_avatars WHERE user_id = $1`, [userId]), photo = av.rows[0]?.image as Buffer | undefined;
-    const x = await this.vision.live(list, photo ?? null), v = photoVerdict(s.steps as Step[], x), suspicious = s.result_code === 'virtual_camera';
-    const keep = v.result !== 'match' || suspicious; if (!keep) this.frames.delete(id); else this.frames.set(id, { at: Date.now(), list: list.slice(0, 1) }); // one picture stays in memory for ten minutes, in case the person asks for a human
+    const x = await this.vision.live(list, photo ?? null), v = verdict(s.steps as Step[], x, !!s.photo_sha256), suspicious = s.result_code === 'virtual_camera', done = !v.live && !suspicious && (v.photo === 'match' || v.code === 'no_photo');
+    if (done) this.frames.delete(id); else this.frames.set(id, { at: Date.now(), list: list.slice(0, 3) }); // up to three pictures stay in memory for ten minutes, in case the person asks for a human
     await this.tx('checks.photo.finish', async (c) => {
       const cur = await c.query(`SELECT status FROM live_sessions WHERE id = $1 FOR UPDATE`, [id]); if (cur.rows[0]?.status !== 'processing') return ok(null);
-      const now = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1 FOR UPDATE`, [userId]), sha = asStr(s.photo_sha256);
-      if (!now.rows[0] || now.rows[0].sha !== sha) { await this.failed(c, s, 'photo_changed'); return ok(null); } // swapped while we were looking
-      if (x.otherHash) await this.comparePictures(c, userId, sha, x.otherHash);
-      if (v.result !== 'match') { await this.failed(c, s, v.code ?? 'not_sure', x.toProfile); return ok(null); }
+      const now = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1 FOR UPDATE`, [userId]), sha = optStr(s.photo_sha256), same = sha !== null && now.rows[0]?.sha === sha;
+      if (same && x.otherHash) await this.comparePictures(c, userId, sha, x.otherHash);
+      if (v.live) { await this.failed(c, s, v.live); return ok(null); }
       if (suspicious) { await this.failed(c, s, 'needs_a_person', x.toProfile); return ok(null); }
-      await c.query(`UPDATE live_sessions SET status = 'passed', score = $2, finished_at = now() WHERE id = $1`, [id, x.toProfile]);
-      await this.set(c, userId, 'photo', 'verified', { method: 'live_photo', sha, event: 'confirmed' });
+      await c.query(`UPDATE live_sessions SET status = 'passed', score = $2, result_code = $3, finished_at = now() WHERE id = $1`, [id, x.toProfile, sha !== null && !same ? 'photo_changed' : v.code]);
+      if ((await this.statusOf(c, userId, 'live')) !== 'verified') await this.set(c, userId, 'live', 'verified', { method: 'live_session', event: 'confirmed' });
+      if (sha === null || (await this.statusOf(c, userId, 'photo')) !== 'processing') return ok(null); // no photo, or it was changed while we were looking: the database already ended that part
+      if (same && v.photo === 'match') await this.set(c, userId, 'photo', 'verified', { method: 'live_photo', sha, event: 'confirmed' });
+      else await this.set(c, userId, 'photo', 'needs_action', { reason: same ? v.code ?? 'not_sure' : 'photo_changed', event: 'not_confirmed' });
       return ok(null);
     });
   }
@@ -178,22 +188,25 @@ export class ChecksService extends BaseService {
     await c.query(`INSERT INTO photo_prints (user_id, sha256, dhash) VALUES ($1,$2,$3::bit(64)) ON CONFLICT (user_id) DO UPDATE SET sha256 = EXCLUDED.sha256, dhash = EXCLUDED.dhash, updated_at = now()`, [userId, sha, bits]);
   }
 
+  /** What a reviewer may be asked: the last attempt did not confirm something, a person could, and its pictures are still in memory. A photo nobody can compare is not such a case. */
   private async mayAskReview(c: PgQueryable, userId: string): Promise<boolean> {
     if (!this.ring) return false;
-    const r = await c.query(`SELECT id, result_code, count(*) OVER () AS n FROM live_sessions WHERE user_id = $1 AND purpose = 'photo' AND status = 'failed' AND created_at > now() - interval '24 hours' ORDER BY created_at DESC LIMIT 1`, [userId]), s = r.rows[0];
-    const t = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = 'photo'`, [userId]);
-    return !!s && t.rows[0]?.status === 'needs_action' && (Number(s.n) >= REVIEW_AFTER_FAILURES || s.result_code === 'not_sure' || s.result_code === 'needs_a_person') && this.frames.has(asStr(s.id));
+    const r = await c.query(`SELECT id, status, result_code FROM live_sessions WHERE user_id = $1 AND purpose = 'photo' AND status IN ('failed','passed') AND created_at > now() - interval '24 hours' ORDER BY created_at DESC LIMIT 1`, [userId]), s = r.rows[0]; if (!s || !(this.frames.get(asStr(s.id))?.list.length)) return false;
+    const [l, p] = [await this.statusOf(c, userId, 'live'), await this.statusOf(c, userId, 'photo')], code = optStr(s.result_code) ?? ''; if (l === 'under_review' || p === 'under_review' || (l !== 'needs_action' && p !== 'needs_action')) return false;
+    if (['not_sure', 'glasses_glare', 'needs_a_person', 'movement_missed', 'eyes_covered', 'mouth_covered'].includes(code)) return true; if (code.startsWith('profile_') || ['picture_reused', 'interrupted', 'try_later', 'busy', 'photo_changed'].includes(code)) return false;
+    const n = await c.query(`SELECT count(*)::int AS n FROM live_sessions WHERE user_id = $1 AND purpose = 'photo' AND status IN ('failed','passed') AND result_code IS NOT NULL AND created_at > now() - interval '24 hours'`, [userId]); return Number(n.rows[0]!.n) >= REVIEW_AFTER_FAILURES;
   }
-  /** A person compares one live picture with the profile photo. Only when the member asks for it. */
-  async askPhotoReview(userId: string): Promise<Out<{ sent: true }>> {
+  /** A person looks at up to three live pictures, and at the profile photo if there is one. Only when the member asks for it. */
+  async askPhotoReview(userId: string, note: string | null): Promise<Out<{ sent: true }>> {
     if (!validIds(userId)) return fail('NOT_FOUND');
     return this.tx<{ sent: true }>('checks.photo.review', async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); if (!(await this.mayAskReview(c, userId))) return fail('INVALID_STATE');
-      const s = (await c.query(`SELECT id FROM live_sessions WHERE user_id = $1 AND purpose = 'photo' AND status = 'failed' ORDER BY created_at DESC LIMIT 1`, [userId])).rows[0]!, a = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1`, [userId]);
-      if (!a.rows[0]) return fail('NOT_ELIGIBLE'); const sha = asStr(a.rows[0].sha), picture = this.frames.get(asStr(s.id))!.list[0]!;
-      const k = await c.query(`INSERT INTO review_cases (user_id, kind, status, photo_sha256, consent_version, submitted_at, delete_images_at) VALUES ($1,'photo','under_review',$2,$3, now(), now() + make_interval(days => $4::int)) RETURNING id`, [userId, sha, CHECK_CONSENT, IMAGE_DAYS]), id = asStr(k.rows[0]!.id);
-      await this.store(c, id, 'selfie', picture); await this.set(c, userId, 'photo', 'under_review', { sha, event: 'sent_to_reviewer', actor: userId }); this.frames.delete(asStr(s.id)); await this.tellReviewers(c, id, userId);
-      return ok({ sent: true as const });
+      const s = (await c.query(`SELECT id FROM live_sessions WHERE user_id = $1 AND purpose = 'photo' AND status IN ('failed','passed') ORDER BY created_at DESC LIMIT 1`, [userId])).rows[0]!, a = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1`, [userId]);
+      const sha = a.rows[0] ? asStr(a.rows[0].sha) : null, list = this.frames.get(asStr(s.id))!.list, live = await this.statusOf(c, userId, 'live'), photo = await this.statusOf(c, userId, 'photo'), forPhoto = sha !== null && photo !== 'verified'; if (live === 'verified' && !forPhoto) return fail('INVALID_STATE');
+      const k = await c.query(`INSERT INTO review_cases (user_id, kind, status, photo_sha256, member_note, consent_version, submitted_at, delete_images_at) VALUES ($1,'photo','under_review',$2,$3,$4, now(), now() + make_interval(days => $5::int)) RETURNING id`, [userId, forPhoto ? sha : null, note, CHECK_CONSENT, IMAGE_DAYS]), id = asStr(k.rows[0]!.id);
+      for (const [i, b] of list.slice(0, 3).entries()) await this.store(c, id, i ? `selfie_${i + 1}` : 'selfie', b);
+      if (live !== 'verified') await this.set(c, userId, 'live', 'under_review', { event: 'sent_to_reviewer', actor: userId }); if (forPhoto) await this.set(c, userId, 'photo', 'under_review', { sha: sha!, event: 'sent_to_reviewer', actor: userId });
+      this.frames.delete(asStr(s.id)); await this.tellReviewers(c, id, userId); return ok({ sent: true as const });
     }, fail('DUPLICATE_OPEN'));
   }
   private async store(c: PgQueryable, caseId: string, kind: string, b: Buffer): Promise<void> {
@@ -238,7 +251,7 @@ export class ChecksService extends BaseService {
 
   private async finishDocument(s: Row): Promise<void> {
     const sid = asStr(s.id), userId = asStr(s.user_id), caseId = asStr(s.case_id), list = this.frames.get(sid)!.list, steps = s.steps as Step[];
-    const x = await this.vision.live(list, null), miss = followed(steps, x.frames) ?? (x.toLast === null || x.toTurned === null || x.toLast < DIFFERENT_PERSON || x.toTurned < 0.3 ? 'face_changed' : null);
+    const x = await this.vision.live(list, null), miss = followed(steps, x.frames) ?? (samePersonThroughout(x) ? null : 'face_changed');
     if (miss) { this.frames.delete(sid); await this.tx('checks.document.live', async (c) => { await this.failed(c, s, miss); return ok(null); }); return; } // the document stays; only the live pictures are taken again
     const rows = (await this.pool.query('SELECT * FROM case_files WHERE case_id = $1', [caseId])).rows as Row[], file = (k: string) => { const f = rows.find((r) => r.kind === k); return f ? this.read(caseId, f) : null; }, front = file('document'); if (!front) throw new Error('case without a document');
     const f = await this.vision.document(front, file('document_back'), list[0]!), z = readZone(f.text, this.clock()), zone = z.ok ? z.zone : null; this.frames.delete(sid);
@@ -308,9 +321,9 @@ export class ChecksService extends BaseService {
       if (k.reviewer_id !== null && k.reviewer_id !== actorId && !(await hasRole(c, actorId, 'admin'))) return fail('FORBIDDEN');
       if (k.reviewer_id !== actorId) { await c.query('UPDATE review_cases SET reviewer_id = $2 WHERE id = $1', [id, actorId]); k.reviewer_id = actorId; }
       const images: CaseDetail['images'] = {}; for (const f of (await c.query('SELECT * FROM case_files WHERE case_id = $1', [id])).rows as Row[]) images[asStr(f.kind) as 'document'] = this.read(id, f).toString('base64');
-      if (k.kind === 'photo') { const a = await c.query(`SELECT image FROM user_avatars WHERE user_id = $1`, [k.user_id]); if (a.rows[0]) images.profile = (a.rows[0].image as Buffer).toString('base64'); }
+      if (k.kind === 'photo' && k.photo_sha256) { const a = await c.query(`SELECT image FROM user_avatars WHERE user_id = $1`, [k.user_id]); if (a.rows[0]) images.profile = (a.rows[0].image as Buffer).toString('base64'); }
       const s = await c.query(`SELECT kind FROM integrity_signals WHERE user_id = $1 AND seen_at IS NULL`, [k.user_id]); await trustAudit(c, 'check_evidence_viewed', actorId, 'review_case', id);
-      return ok({ ...this.item(k, actorId), report: k.report as Record<string, unknown>, legalName: this.readName(k), appealNote: optStr(k.appeal_note), images, signals: s.rows.map((r) => asStr(r.kind)), deleteAt: iso(k.delete_images_at)! });
+      return ok({ ...this.item(k, actorId), report: k.report as Record<string, unknown>, legalName: this.readName(k), appealNote: optStr(k.appeal_note), memberNote: optStr(k.member_note), wantsPhoto: k.kind === 'photo' && k.photo_sha256 !== null, images, signals: s.rows.map((r) => asStr(r.kind)), deleteAt: iso(k.delete_images_at)! });
     });
   }
   async escalate(actorId: string, id: string): Promise<Out<{ escalated: true }>> {
@@ -328,13 +341,16 @@ export class ChecksService extends BaseService {
         await c.query(`INSERT INTO identity_checks (user_id, status, reason_code, reviewer_id, decided_at) VALUES ($1,'rejected',$2,$3,now()) ON CONFLICT (user_id) DO UPDATE SET status = 'rejected', reason_code = EXCLUDED.reason_code, reviewer_id = EXCLUDED.reviewer_id, decided_at = now(), updated_at = now()`, [userId, code, actorId]); await verificationEvent(c, { userId, dimension: 'identity', event: 'reject', from, to: 'rejected', actorId, reason: code }); };
       if (d.decision !== 'approve') {
         const list: readonly string[] = d.decision === 'reject' ? REJECT_REASONS : AGAIN_REASONS; if (!list.includes(d.reasonCode) || (photo && d.reasonCode === 'under_18')) return fail('INVALID_INPUT'); const under = d.reasonCode === 'under_18', to = d.decision === 'reject' ? 'rejected' : 'needs_action';
-        if (photo) await this.set(c, userId, 'photo', to, { reason: d.reasonCode, event: d.decision === 'reject' ? 'reject' : 'need_info', actor: actorId });
+        if (photo) for (const dim of ['live', 'photo'] as const) { if ((await this.statusOf(c, userId, dim)) === 'under_review') await this.set(c, userId, dim, to, { reason: d.reasonCode, event: d.decision === 'reject' ? 'reject' : 'need_info', actor: actorId }); }
         else { const a = await c.query(`SELECT status, age_hold FROM trust_checks WHERE user_id = $1 AND dimension = 'age'`, [userId]); if (a.rows[0]?.status !== 'verified' || under) await this.set(c, userId, 'age', to, { reason: d.reasonCode, hold: under ? true : d.decision === 'reject' && (k.report as { adult?: boolean | null }).adult !== false ? false : undefined, event: d.decision === 'reject' ? 'reject' : 'need_info', actor: actorId }); if (d.decision === 'reject') await ended(d.reasonCode); }
         return close(to, d.reasonCode);
       }
       if (photo) {
-        if (!d.confirmed.includes('selfie_matches_profile')) return fail('INVALID_INPUT'); const a = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1 FOR UPDATE`, [userId]); if (a.rows[0]?.sha !== k.photo_sha256) return fail('INVALID_STATE');
-        await this.set(c, userId, 'photo', 'verified', { method: 'live_photo_review', sha: asStr(k.photo_sha256), event: 'approve', actor: actorId }); return close('approved', null);
+        const alive = d.confirmed.includes('live_person_seen'), match = d.confirmed.includes('selfie_matches_profile'), was = await this.statusOf(c, userId, 'live'); if ((!alive && was !== 'verified') || (was === 'verified' && !match) || (match && !k.photo_sha256)) return fail('INVALID_INPUT'); // a match needs a live person; without one there is nothing to approve
+        if (match) { const a = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1 FOR UPDATE`, [userId]); if (a.rows[0]?.sha !== k.photo_sha256) return fail('INVALID_STATE'); }
+        if (was === 'under_review') await this.set(c, userId, 'live', 'verified', { method: 'live_session_review', event: 'approve', actor: actorId });
+        if ((await this.statusOf(c, userId, 'photo')) === 'under_review') await this.set(c, userId, 'photo', match ? 'verified' : 'needs_action', match ? { method: 'live_photo_review', sha: asStr(k.photo_sha256), event: 'approve', actor: actorId } : { reason: 'not_same_person', event: 'need_info', actor: actorId });
+        return close('approved', null);
       }
       if (!['document_photo_reviewed', 'selfie_matches_document'].every((x) => d.confirmed.includes(x))) return fail('INVALID_INPUT');
       const years = ageOn(d.dateOfBirth ?? '', this.clock()), rep = k.report as { adult?: boolean | null }; if (years === null) return fail('INVALID_INPUT');
@@ -380,7 +396,7 @@ export class ChecksService extends BaseService {
     const t = Date.now(); for (const [k, v] of this.frames) if (t - v.at > 10 * 60_000) this.frames.delete(k);
     try {
       const u = await this.pool.query(`SELECT DISTINCT user_id FROM (SELECT user_id FROM review_cases WHERE (status = 'capturing' AND created_at < now() - make_interval(mins => $1::int)) OR (status = 'processing' AND COALESCE(submitted_at, created_at) < now() - make_interval(mins => $2::int)) OR (status = 'under_review' AND delete_images_at <= now())
-        UNION ALL SELECT user_id FROM live_sessions WHERE status IN ('open','processing') AND created_at < now() - make_interval(mins => $2::int) UNION ALL SELECT user_id FROM trust_checks WHERE dimension = 'photo' AND status = 'verified' AND expires_at <= now()) x LIMIT 200`, [CAPTURE_MINUTES, WORK_MINUTES]);
+        UNION ALL SELECT user_id FROM live_sessions WHERE status IN ('open','processing') AND created_at < now() - make_interval(mins => $2::int) UNION ALL SELECT user_id FROM trust_checks WHERE dimension <> 'age' AND status = 'verified' AND expires_at <= now()) x LIMIT 200`, [CAPTURE_MINUTES, WORK_MINUTES]);
       for (const r of u.rows) await this.tx('checks.lapse', async (c) => { await this.lapse(c, asStr(r.user_id)); return ok(null); });
       await this.pool.query(`DELETE FROM live_sessions WHERE created_at < now() - interval '30 days' AND status NOT IN ('open','processing')`);
       await this.pool.query(`DELETE FROM review_cases WHERE decided_at < now() - interval '730 days'`); await this.pool.query(`DELETE FROM integrity_signals WHERE last_at < now() - interval '365 days'`);
@@ -388,12 +404,13 @@ export class ChecksService extends BaseService {
   }
 }
 
+export interface PublicChecks { live: boolean; photo: boolean; age: boolean }
 /** Shared by profiles and search. One extra read, and an older database simply shows nothing. */
-export async function publicChecks(pool: PgQueryable, ids: string[]): Promise<Map<string, { photo: boolean; age: boolean }>> {
-  const out = new Map<string, { photo: boolean; age: boolean }>(); if (!ids.length) return out;
+export async function publicChecks(pool: PgQueryable, ids: string[]): Promise<Map<string, PublicChecks>> {
+  const out = new Map<string, PublicChecks>(); if (!ids.length) return out;
   try {
-    const { rows } = await pool.query(`SELECT t.user_id, t.dimension FROM trust_checks t LEFT JOIN user_avatars a ON a.user_id = t.user_id WHERE t.user_id = ANY($1::uuid[]) AND t.status = 'verified' AND t.shown AND (t.dimension = 'age' OR (t.expires_at > now() AND t.photo_sha256 = encode(sha256(a.image), 'hex')))`, [ids]);
-    for (const r of rows) { const k = asStr(r.user_id), v = out.get(k) ?? { photo: false, age: false }; v[asStr(r.dimension) as Dimension] = true; out.set(k, v); }
+    const { rows } = await pool.query(`SELECT t.user_id, t.dimension FROM trust_checks t LEFT JOIN user_avatars a ON a.user_id = t.user_id WHERE t.user_id = ANY($1::uuid[]) AND t.status = 'verified' AND t.shown AND (t.dimension = 'age' OR t.expires_at > now()) AND (t.dimension <> 'photo' OR t.photo_sha256 = encode(sha256(a.image), 'hex'))`, [ids]);
+    for (const r of rows) { const k = asStr(r.user_id), v = out.get(k) ?? { live: false, photo: false, age: false }; v[asStr(r.dimension) as Dimension] = true; out.set(k, v); }
   } catch { /* no table, no indicators */ }
   return out;
 }

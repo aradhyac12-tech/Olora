@@ -1,8 +1,9 @@
 # UPDATE 2026-12-24 (photo, age and identity checks) — newest, read first
-- **Verification has four lines:** Account, Photo, Age, Identity, each with one state and one action. Everything about it, including limits and what is NOT proven: `docs/TRUST_CHECKS.md`.
+- **Verification has five lines:** Account, Live person, Profile photo, Age, Identity, each with one state and one action. Everything about it, including limits and what is NOT proven: `docs/TRUST_CHECKS.md`.
 - Photo: live movements compared with the profile photo on our own server (open models in `apps/api/models`, separate process `src/vision/worker.ts`). Age and identity: document picture plus live pictures, **always decided by a reviewer** (Admin > Verification). Pictures are encrypted and deleted with the decision.
 - A document that says "under 18" closes the account to other members at once, through `wcim_has_restriction`.
-- **MIGRATION 0058 must be applied by hand** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
+- **MIGRATIONS 0058 and 0059 must be applied by hand, in this order,** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
+- Live person and profile photo are separate results of one session. No photo, dark glasses, a mask or a missed movement never refuses anybody: there is "Move the phone instead of my head" and "Ask a person to look".
 - Rule: never let software set age or identity to verified, never store birth dates or document numbers, never add a face search.
 - NOT RUN: a real phone camera, a real person's turning head, a real passport, the picture worker on Render, real email.
 

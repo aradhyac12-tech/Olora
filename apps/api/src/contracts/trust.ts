@@ -109,13 +109,13 @@ const yes = z.literal(true); // consent is given in the request itself, never as
 export const LiveStartBody = z.object({ purpose: z.enum(['photo', 'document']), consent: yes }).strict();
 export const LiveFrameBody = z.object({ n: z.number().int().min(1).max(6), image: b64(260 * 1024), virtualCamera: z.boolean().optional() }).strict();
 export const DocumentBody = z.object({ docType: z.enum(['passport', 'national_id']), front: b64(1_400_000), back: b64(1_400_000).optional(), legalName: line(1, 120).optional(), appeal: text(10, 500).optional(), consent: yes }).strict();
-export const ConsentBody = z.object({ consent: yes }).strict();
-export const ShownBody = z.object({ dimension: z.enum(['photo', 'age']), shown: z.boolean() }).strict();
-export const DimensionBody = z.object({ dimension: z.enum(['photo', 'age']) }).strict();
+export const PhotoReviewBody = z.object({ consent: yes, note: text(1, 300).optional() }).strict();
+export const ShownBody = z.object({ dimension: z.enum(['live', 'photo', 'age']), shown: z.boolean() }).strict();
+export const DimensionBody = z.object({ dimension: z.enum(['live', 'photo', 'age']) }).strict();
 export const CaseDecisionBody = z.discriminatedUnion('decision', [
-  z.object({ decision: z.literal('approve'), dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), confirmed: z.array(z.enum(['selfie_matches_profile', 'document_photo_reviewed', 'selfie_matches_document', 'name_matches_profile'])).min(1).max(4), identity: z.boolean().optional(), expectedName: line(1, 100).optional() }).strict(),
+  z.object({ decision: z.literal('approve'), dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), confirmed: z.array(z.enum(['live_person_seen', 'selfie_matches_profile', 'document_photo_reviewed', 'selfie_matches_document', 'name_matches_profile'])).min(1).max(4), identity: z.boolean().optional(), expectedName: line(1, 100).optional() }).strict(),
   z.object({ decision: z.enum(['reject', 'again']), reasonCode: z.string().regex(/^[a-z0-9_]{3,40}$/) }).strict(),
 ]);
-export const CheckRevokeBody = z.object({ dimension: z.enum(['photo', 'age']), reasonCode: z.enum(['new_evidence', 'issued_in_error', 'impersonation_confirmed']) }).strict();
+export const CheckRevokeBody = z.object({ dimension: z.enum(['live', 'photo', 'age']), reasonCode: z.enum(['new_evidence', 'issued_in_error', 'impersonation_confirmed']) }).strict();
 export const SignalSeenBody = z.object({ id: z.number().int().positive() }).strict();
 export const GenderBody = z.object({ value: z.enum(['man', 'woman', 'self_described', 'not_said']).nullable(), selfText: line(1, 40).optional(), shown: z.boolean() }).strict();

@@ -911,3 +911,4 @@ canvas.orb3d{display:block;width:100%;height:min(92vw,420px);touch-action:none;c
 .ck-evs{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:12px 0}.ck-ev{margin:0}.ck-ev:first-child:nth-last-child(n+2){grid-column:1/-1}.ck-ev img{display:block;width:100%;border-radius:10px;background:#000}.ck-ev figcaption{margin-top:4px;font-size:.8125rem;color:var(--text-2)}
 .ck-report{margin:0 0 12px;padding:0;list-style:none}.ck-report li{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--line)}.ck-report strong{text-align:right}.ck-report .bad{color:var(--err)}.ck-report .ok{color:var(--ok)}
 .ck-act button{min-height:48px}
+.ck-two{margin:12px 0;padding:0;list-style:none}.ck-two li{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);color:var(--text-2)}.ck-two li.ok strong{color:var(--ok)}

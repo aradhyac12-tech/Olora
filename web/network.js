@@ -166,7 +166,7 @@
       (f.locked ? '<div class="notice lock" role="note"><strong>This profile is locked.</strong> Their details open when you are connected.</div>' : '') +
       (f.locked && !f.evidence.length ? '' : '<h3 class="sect">What is known</h3>') + (f.evidence.length ? '<ul class="evidence">' + f.evidence.map(function (e) {
         return '<li class="ev ' + esc(e.kind) + '"><strong>' + esc(e.label) + (e.kind === 'affiliation' ? ' · ' + esc(e.detail) : '') + '</strong>' + (e.at ? '<span class="meta">' + esc(O.when(e.at)) + '</span>' : '') + (e.detail && e.kind !== 'affiliation' ? '<span class="meta">' + esc(e.detail) + '</span>' : '') + '</li>';
-      }).join('') + '</ul>' : (f.locked ? '' : '<p class="empty">Nothing about this account has been checked or shared. The name and picture were chosen by the account owner.</p>')) +
+      }).join('') + '</ul><p class="meta">Each line confirms one thing. None of them says that a person is safe or honest.</p>' : (f.locked ? '' : '<p class="empty">Nothing about this account has been checked or shared. The name and picture were chosen by the account owner.</p>')) +
       (f.similarNames > 0 ? '<p class="notice" role="note">' + f.similarNames + ' other findable account' + (f.similarNames > 1 ? 's use' : ' uses') + ' this name. Check the username and details.</p>' : '');
     var actions;
     if (!f.confirmed) actions = '<fieldset class="ask"><legend>Is this the person you are looking for?</legend><p class="meta">Check the username and details above. Olora has not verified this is the person you mean.</p><div class="actions">' + button('Yes, this is them', 'confirmPerson', {}, '', 'confirmPerson') + button('No, not this person', 'notPerson', {}, 'sec') + '</div></fieldset>';

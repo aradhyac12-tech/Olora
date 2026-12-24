@@ -1660,10 +1660,12 @@
     var s = load(KEY), who = s && (s.token || s.cookie) ? s.userId : null;
     if (who !== state.owner) { if (state.owner !== null) wipe(); state.owner = who; if (who !== null) hydrate(who); }
     if (who === null) forget();
+    var openNow = Array.prototype.map.call(root.querySelectorAll('details[open]:not([id]) > summary'), function (e) { return e.textContent; });
     document.body.classList.toggle('signed-in', who !== null); document.documentElement.classList.remove('boot-in');
     if (who !== null) mainView(); else { window.Olora.signedOut.view(); flush(); }
     var vk = who === null ? 'out' : state.tab + '/' + (state.sub || ''); // a new screen eases in; a redraw of the same screen does not
     if (vk !== lastViewKey) { lastViewKey = vk; root.classList.remove('enter'); void root.offsetWidth; root.classList.add('enter'); }
+    else if (openNow.length) Array.prototype.forEach.call(root.querySelectorAll('details:not([open]):not([id]) > summary'), function (e) { if (openNow.indexOf(e.textContent) >= 0) e.parentNode.open = true; }); // a redraw never closes what someone just opened
     Object.keys(state.draft).forEach(function (id) { var e = document.getElementById(id); if (e && e.type !== 'checkbox' && e.type !== 'password' && e.value !== state.draft[id]) e.value = state.draft[id]; });
     Object.keys(state.checks).forEach(function (id) { var e = document.getElementById(id); if (e) e.checked = state.checks[id]; });
     syncBack();

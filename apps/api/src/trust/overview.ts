@@ -21,7 +21,7 @@ const COLUMN: Record<keyof TrustPrivacyPatch, string> = { findableByName: 'disco
   showMutualConnections: 'show_mutual_connections', showAccountAge: 'show_account_age', allowOffnetRequests: 'allow_offnet_requests' };
 
 export interface CommunityConfirmation { mutuallyConfirmed: number; signalActive: boolean; shownToOthers: boolean; minCounterpartAgeDays: number }
-export interface HistoryEntry { dimension: 'contact' | 'identity' | 'photo' | 'age'; event: string; from: string | null; to: string; reasonCode: string | null; byYou: boolean; at: string }
+export interface HistoryEntry { dimension: 'contact' | 'identity' | 'live' | 'photo' | 'age'; event: string; from: string | null; to: string; reasonCode: string | null; byYou: boolean; at: string }
 
 export class TrustService extends BaseService {
   constructor(pool: SocialPool, logger?: Logger) { super(pool, logger); }

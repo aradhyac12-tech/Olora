@@ -2,7 +2,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { decode, dhash, FaceEngine, pose, quality, similarity, type Face, type Pixels } from './faces.ts';
+import { covering, decode, dhash, FaceEngine, pose, quality, similarity, type Face, type Pixels } from './faces.ts';
 import type { FrameFacts, LiveFacts } from '../trust/checks/decide.ts';
 import type { Job, Answer } from './client.ts';
 
@@ -11,14 +11,14 @@ function model(name: string): Buffer { const b = readFileSync(new URL(name, dir)
 let engine: Promise<FaceEngine> | null = null;
 const faces = (): Promise<FaceEngine> => (engine ??= FaceEngine.load(model('face_detection_yunet_2023mar_320.onnx'), model('face_recognition_sface_2021dec_int8.onnx')));
 
+const NONE: FrameFacts = { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0, covered: null, glare: false, detail: 0, cut: false };
 interface Seen { px: Pixels; face: Face | null; facts: FrameFacts }
-async function look(b: Uint8Array): Promise<Seen | null> {
+async function look(b: Uint8Array, beside = 0.12): Promise<Seen | null> {
   const px = decode(b); if (!px) return null; const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
-  const f = all[0]; if (!f) return { px, face: null, facts: { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0 } };
-  const n = all.filter((o) => o.w * o.h > f.w * f.h * 0.12).length, p = pose(f), q = quality(px, f); // a tiny face far behind is not a second person in the picture
-  return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp } };
+  const f = all[0]; if (!f) return { px, face: null, facts: NONE };
+  const n = all.filter((o) => o.w * o.h > f.w * f.h * beside).length, p = pose(f), q = quality(px, f), k = covering(px, f), out = Math.max(-f.x, -f.y, f.x + f.w - px.width, f.y + f.h - px.height) / f.w; // a tiny face far behind is not a second person in the picture
+  return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
 }
-const NONE: FrameFacts = { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0 };
 const embed = async (s: Seen | null | undefined): Promise<Float32Array | null> => (s?.face ? (await faces()).embed(s.px, s.face) : null);
 
 async function live(frames: Uint8Array[], other: Uint8Array | null): Promise<LiveFacts & { otherHash: string | null }> {
@@ -28,7 +28,8 @@ async function live(frames: Uint8Array[], other: Uint8Array | null): Promise<Liv
     if (i === 0) first = await embed(s); else if (i === frames.length - 1) last = await embed(s);
     else if (Math.abs(s.facts.yaw - facts[0]!.yaw) > most) { most = Math.abs(s.facts.yaw - facts[0]!.yaw); turned = await embed(s); }
   }
-  const o = other ? await look(other) : null, oe = first ? await embed(o) : null, like = (a: Float32Array | null, b: Float32Array | null) => (a && b ? similarity(a, b) : null);
+  const o = other ? await look(other, 0.35) : null, // friends in the background are fine on a profile photo, as long as it is clear who it is about
+     oe = first ? await embed(o) : null, like = (a: Float32Array | null, b: Float32Array | null) => (a && b ? similarity(a, b) : null);
   return { frames: facts, profile: o ? o.facts : null, toProfile: like(first, oe), toTurned: like(first, turned), toLast: like(first, last), otherHash: o ? dhash(o.px) : null };
 }
 

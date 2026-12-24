@@ -221,7 +221,7 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/checks/live', S.LiveStartBody, 'live', (r, b) => d.checks.startLive(r.userId, b.purpose), { status: 201, limit: ['live', 12, DAY] });
   write('POST', '/v1/checks/live/:id/frame', S.LiveFrameBody, 'live', (r, b, id) => d.checks.frame(r.userId, id, b.n, bytes(b.image), b.virtualCamera === true), { bodyLimit: 380 * 1024, limit: ['liveframe', 90, DAY] });
   write('POST', '/v1/checks/live/:id/cancel', S.Empty, 'live', (r, _b, id) => d.checks.cancelLive(r.userId, id));
-  write('POST', '/v1/checks/photo/review', S.ConsentBody, 'review', (r) => d.checks.askPhotoReview(r.userId), { status: 201, limit: ['photoreview', 3, DAY] });
+  write('POST', '/v1/checks/photo/review', S.PhotoReviewBody, 'review', (r, b) => d.checks.askPhotoReview(r.userId, b.note ?? null), { status: 201, limit: ['photoreview', 3, DAY] });
   write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null }), { status: 201, bodyLimit: 3_900_000, limit: ['document', 6, DAY] });
   write('POST', '/v1/checks/document/cancel', S.Empty, 'document', (r) => d.checks.cancelDocument(r.userId));
   write('PUT', '/v1/checks/shown', S.ShownBody, 'checks', (r, b) => d.checks.setShown(r.userId, b.dimension, b.shown));

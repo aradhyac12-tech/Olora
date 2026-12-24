@@ -12,7 +12,7 @@ after(closeDb);
 let seq = 0;
 /** A different file every time, like a camera. */
 const pic = (side = 480): string => { const b = jpeg({ side, scan: 1200 }); seq++; return Buffer.concat([b.subarray(0, 2), segment(0xdd, Buffer.from([seq >> 8, seq & 255])), b.subarray(2)]).toString('base64'); };
-const good: FrameFacts = { faces: 1, yaw: 0, eyes: 80, light: 130, contrast: 40, sharp: 12 }, at = (s: Step): FrameFacts => ({ ...good, yaw: s === 'left' ? 0.25 : s === 'right' ? -0.25 : 0, eyes: s === 'closer' ? 120 : 80 });
+const good: FrameFacts = { faces: 1, yaw: 0, eyes: 80, light: 130, contrast: 40, sharp: 12, covered: null, glare: false, detail: 60, cut: false }, at = (s: Step): FrameFacts => ({ ...good, yaw: s === 'left' ? 0.25 : s === 'right' ? -0.25 : 0, eyes: s === 'closer' ? 120 : 80 });
 class Eyes implements Vision {
   configured = true; steps: Step[] = []; same = 0.8; change: Partial<LiveAnswer> = {}; frames: ((f: FrameFacts[]) => FrameFacts[]) | null = null; doc: Partial<DocumentFacts> = {}; hash = 'a1b2c3d4e5f60718'; hold: Promise<void> | null = null; boom = false;
   async live(_f: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer> { if (this.hold) await this.hold; if (this.boom) throw new Error('secret text'); const f = this.steps.map(at); return { frames: this.frames ? this.frames(f) : f, profile: other ? good : null, toProfile: other ? this.same : null, toTurned: 0.7, toLast: 0.95, otherHash: other ? this.hash : null, ...this.change }; }
@@ -39,25 +39,57 @@ const yes = ['document_photo_reviewed', 'selfie_matches_document'];
 
 test('photo: a live match confirms this photo only; a new photo ends it at once, the same photo saved again does not', { skip }, async () => {
   const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Viewer');
-  assert.equal((await state(a, x)).photo.status, 'not_started'); assert.equal((await x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).json.error.code, 'NOT_ELIGIBLE', 'no photo, nothing to compare');
+  assert.equal((await state(a, x)).photo.status, 'not_started'); 
   const mine = pic(200); await photoOf(a, x, mine); const s = await live(a, x);
   assert.equal(s.steps.length, 5); assert.equal(s.steps[0], 'straight'); assert.equal(s.steps[4], 'straight');
-  const v = (await state(a, x)).photo; assert.equal(v.status, 'verified'); assert.ok(v.expiresAt);
+  const v = (await state(a, x)).photo; assert.equal(v.status, 'verified'); assert.ok(v.expiresAt); assert.equal((await state(a, x)).live.status, 'verified'); assert.ok((await x.w.call(a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).status >= 400, 'nothing left to confirm');
   const card = async () => (await x.w.expect(200, b, 'POST', '/v1/discovery/profile', { username: a.username })).profile.evidence.map((e: { kind: string }) => e.kind);
   assert.ok((await card()).includes('photo')); assert.ok(!(await card()).includes('identity'), 'a photo never says who someone is');
   await photoOf(a, x, mine); assert.equal((await state(a, x)).photo.status, 'verified', 'the same picture saved again');
   await x.w.expect(200, a, 'PUT', '/v1/checks/shown', { dimension: 'photo', shown: false }); assert.ok(!(await card()).includes('photo')); await x.w.expect(200, a, 'PUT', '/v1/checks/shown', { dimension: 'photo', shown: true });
-  await photoOf(a, x); const n = (await state(a, x)).photo; assert.equal(n.status, 'expired'); assert.equal(n.reason, 'photo_changed'); assert.ok(!(await card()).includes('photo'));
+  await photoOf(a, x); const n = (await state(a, x)).photo; assert.equal(n.status, 'expired'); assert.equal(n.reason, 'photo_changed'); assert.ok(!(await card()).includes('photo')); assert.ok((await card()).includes('live'), 'the live result stays'); assert.equal((await state(a, x)).live.status, 'verified');
   assert.equal(await num(`SELECT count(*)::int AS n FROM integrity_signals WHERE kind = 'photo_changed_after_check'`), 1);
-  await live(a, x); assert.equal((await state(a, x)).photo.status, 'verified'); await x.w.expect(200, a, 'DELETE', '/v1/profile/photo'); assert.equal((await state(a, x)).photo.status, 'expired');
+  await live(a, x); assert.equal((await state(a, x)).photo.status, 'verified'); await x.w.expect(200, a, 'DELETE', '/v1/profile/photo'); assert.equal((await state(a, x)).photo.status, 'expired'); assert.equal((await state(a, x)).live.status, 'verified');
 });
 
 test('photo: another person, doubt, several faces, no face, darkness, missed movements and a changed face never confirm; nothing is ever rejected by software', { skip }, async () => {
   const x = await start(), a = await x.w.member('Ann Member'); await photoOf(a, x);
-  const tries: Array<[string, () => void]> = [['not_same_person', () => { x.eyes.same = 0.2; }], ['not_sure', () => { x.eyes.same = 0.45; }], ['several_faces', () => { x.eyes.frames = (f) => f.map((v, i) => (i === 2 ? { ...v, faces: 2 } : v)); }], ['no_face', () => { x.eyes.frames = (f) => f.map((v, i) => (i === 1 ? { ...v, faces: 0 } : v)); }],
-    ['too_dark', () => { x.eyes.frames = (f) => f.map((v) => ({ ...v, light: 20 })); }], ['movement_missed', () => { x.eyes.frames = (f) => f.map((v) => ({ ...v, yaw: v.yaw * 0.1, eyes: 80 })); }], ['face_changed', () => { x.eyes.change = { toLast: 0.1 }; }], ['profile_no_face', () => { x.eyes.change = { profile: { ...good, faces: 0 }, toProfile: null }; }]];
-  for (const [code, set] of tries) { x.eyes.same = 0.8; x.eyes.frames = null; x.eyes.change = {}; set(); await live(a, x); const p = (await state(a, x)).photo; assert.equal(p.status, 'needs_action', code); assert.equal(p.reason, code); }
+  const f = (g: (v: FrameFacts, i: number) => FrameFacts) => () => { x.eyes.frames = (l) => l.map(g); };
+  const noLive: Array<[string, () => void]> = [['several_faces', f((v, i) => (i === 2 ? { ...v, faces: 2 } : v))], ['no_face', f((v, i) => (i === 1 ? { ...v, faces: 0 } : v))], ['too_dark', f((v) => ({ ...v, light: 20 }))], ['movement_missed', f((v) => ({ ...v, yaw: v.yaw * 0.1, eyes: 80 }))], ['eyes_covered', f((v) => ({ ...v, covered: 'eyes' }))], ['mouth_covered', f((v) => ({ ...v, covered: 'mouth' }))], ['face_changed', () => { x.eyes.change = { toLast: 0.1 }; }]];
+  for (const [code, set] of noLive) { x.eyes.frames = null; x.eyes.change = {}; set(); await live(a, x); const s = await state(a, x); for (const d of ['live', 'photo']) { assert.equal(s[d].status, 'needs_action', code); assert.equal(s[d].reason, code); } }
   assert.equal(await num(`SELECT count(*)::int AS n FROM trust_checks WHERE status IN ('verified','rejected')`), 0); assert.equal(await num(`SELECT count(*)::int AS n FROM integrity_signals WHERE kind = 'repeated_failures'`), 1);
+});
+
+test('two results: a live person is confirmed while a photo that cannot be compared, or shows someone else, is not; the photo may stay and nobody is refused', { skip }, async () => {
+  const x = await start(), b = await x.w.member('Bob Viewer'), p = (more: Partial<FrameFacts>, like: number | null = 0.9): Partial<LiveAnswer> => ({ profile: { ...good, ...more }, toProfile: like });
+  const cases: Array<[string, Partial<LiveAnswer>, boolean]> = [['not_same_person', p({}, 0.2), false], ['not_sure', p({}, 0.45), true], ['glasses_glare', p({ glare: true }, 0.3), true], ['profile_no_face', p({ faces: 0 }, null), false], ['profile_several_faces', p({ faces: 2 }), false], ['profile_covered', p({ covered: 'eyes' }), false], ['profile_covered', p({ covered: 'mouth' }), false], ['profile_side', p({ yaw: 0.5 }), false], ['profile_cut', p({ cut: true }), false], ['profile_small', p({ detail: 12 }), false], ['profile_dark', p({ light: 20 }), false], ['profile_smooth', p({ sharp: 1.5 }), false]];
+  for (const [code, change, ask] of cases) { const m = await x.w.member('Ann Member'); await photoOf(m, x); x.eyes.change = change; await live(m, x); const s = await state(m, x); assert.equal(s.live.status, 'verified', code); assert.equal(s.photo.status, 'needs_action', code); assert.equal(s.photo.reason, code); assert.equal(s.photo.canAskReview, ask, code);
+    const kinds = (await x.w.expect(200, b, 'POST', '/v1/discovery/profile', { username: m.username })).profile.evidence.map((e: { kind: string }) => e.kind); assert.ok(kinds.includes('live') && !kinds.includes('photo'), code); assert.equal(s.photo.hasPhoto, true); }
+  // reflections or clear glasses do not matter when the faces match anyway
+  const g = await x.w.member('Ann Member'); await photoOf(g, x); x.eyes.change = p({ glare: true }, 0.7); await live(g, x); assert.equal((await state(g, x)).photo.status, 'verified');
+  // failed, then a good second try
+  const r = await x.w.member('Ann Member'); await photoOf(r, x); x.eyes.change = p({}, 0.45); await live(r, x); assert.equal((await state(r, x)).photo.status, 'needs_action'); x.eyes.change = {}; await live(r, x); assert.equal((await state(r, x)).photo.status, 'verified');
+  // a later failed attempt does not take the live result away
+  await photoOf(r, x); x.eyes.frames = (l) => l.map((v) => ({ ...v, light: 10 })); await live(r, x); assert.equal((await state(r, x)).live.status, 'verified'); assert.equal((await state(r, x)).photo.reason, 'too_dark');
+});
+
+test('without a profile photo: the account works, a live person can be confirmed, nothing suspicious is noted, no picture appears, and a match never does', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Viewer'); await live(a, x); const s = await state(a, x); assert.equal(s.live.status, 'verified'); assert.equal(s.photo.status, 'not_started'); assert.equal(s.photo.hasPhoto, false);
+  assert.equal(await num('SELECT count(*)::int AS n FROM user_avatars'), 0); assert.equal(await num('SELECT count(*)::int AS n FROM integrity_signals'), 0); assert.ok(!(await x.w.expect(200, b, 'POST', '/v1/discovery/profile', { username: a.username })).profile.evidence.some((e: { kind: string }) => e.kind === 'photo'));
+  await assert.rejects(q(`INSERT INTO trust_checks (user_id, dimension, status, method, verified_at, expires_at) VALUES ($1,'photo','verified','live_photo', now(), now() + interval '1 day')`, [a.id]));
+  await photoOf(a, x); await live(a, x); assert.equal((await state(a, x)).photo.status, 'verified', 'a photo added later is compared by itself'); await send(a, x); await live(a, x, 'document'); assert.equal((await state(a, x)).age.status, 'under_review', 'age does not depend on the photo');
+});
+
+test('a person who cannot do the movements asks a reviewer, who sees three pictures and the note, and decides both results separately', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), c = await x.w.member('Cy NoPhoto'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'); await photoOf(a, x); x.eyes.frames = (l) => l.map((v) => ({ ...v, yaw: 0, eyes: 80 }));
+  await live(a, x); assert.equal((await state(a, x)).photo.canAskReview, true, 'after the first try'); await x.w.expect(201, a, 'POST', '/v1/checks/photo/review', { consent: true, note: 'I cannot turn my head.' }); assert.ok((await x.w.call(a, 'POST', '/v1/checks/photo/review', { consent: true })).status >= 400);
+  let [k] = await caseOf(rev, x); const d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.equal(d.memberNote, 'I cannot turn my head.'); assert.equal(d.wantsPhoto, true); assert.deepEqual(Object.keys(d.images).sort(), ['profile', 'selfie', 'selfie_2', 'selfie_3']);
+  assert.ok((await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['selfie_matches_profile'] })).status >= 400, 'a match without a live person is nothing');
+  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['live_person_seen'] }); let s = await state(a, x); assert.equal(s.live.status, 'verified'); assert.equal(s.photo.status, 'needs_action'); assert.equal((await q('SELECT member_note FROM review_cases'))[0]!.member_note, null, 'the note goes too');
+  await live(c, x); await x.w.expect(201, c, 'POST', '/v1/checks/photo/review', { consent: true }); [k] = await caseOf(rev, x); const e = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.equal(e.wantsPhoto, false); assert.ok(!e.images.profile);
+  assert.ok((await x.w.call(rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['live_person_seen', 'selfie_matches_profile'] })).status >= 400, 'no photo, no match'); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['live_person_seen'] }); s = await state(c, x); assert.equal(s.live.status, 'verified'); assert.equal(s.photo.status, 'not_started'); assert.equal(await num('SELECT count(*)::int AS n FROM case_files'), 0);
+  // a new photo while waiting: the case ends and its pictures go
+  const m = await x.w.member('Ann Member'); await photoOf(m, x); await live(m, x); await x.w.expect(201, m, 'POST', '/v1/checks/photo/review', { consent: true }); await photoOf(m, x); s = await state(m, x); assert.equal(s.live.status, 'needs_action'); assert.equal(s.photo.status, 'expired'); assert.equal(await num('SELECT count(*)::int AS n FROM case_files'), 0);
 });
 
 test('live pictures: secret order, one answer each, own session, no old files, no second session, time limits, and a daily limit', { skip }, async () => {
@@ -85,7 +117,7 @@ test('photo: swapped while being looked at, a restart in the middle, a crash and
   const p = (await state(a, x)).photo; assert.equal(p.status, 'needs_action'); assert.equal(p.reason, 'needs_a_person'); assert.equal(p.canAskReview, true);
   await x.w.expect(201, a, 'POST', '/v1/checks/photo/review', { consent: true }); assert.equal((await state(a, x)).photo.status, 'under_review'); assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE event_type = 'check_waiting'`), 1);
   const [k] = await caseOf(rev, x); const d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.ok(d.images.selfie && d.images.profile && !d.images.document);
-  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['selfie_matches_profile'] }); assert.equal((await state(a, x)).photo.status, 'verified'); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files`), 0, 'pictures go with the decision');
+  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: ['live_person_seen', 'selfie_matches_profile'] }); assert.equal((await state(a, x)).photo.status, 'verified'); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files`), 0, 'pictures go with the decision');
   assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE event_type = 'check_decided' AND recipient_user_id = $1`, [a.id]), 1);
   await x.w.expect(200, rev, 'POST', `/v1/review/members/${a.id}/revoke-check`, { dimension: 'photo', reasonCode: 'issued_in_error' }); assert.equal((await state(a, x)).photo.status, 'revoked');
 });
@@ -154,7 +186,7 @@ test('time limits, deletion, export and gender', { skip }, async () => {
   const x = await start(), a = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'); await photoOf(a, x); await live(a, x); await send(a, x, { legalName: 'Ann Member' }); await live(a, x, 'document');
   await q(`UPDATE review_cases SET delete_images_at = now() - interval '1 second'`); assert.equal((await caseOf(rev, x)).length, 0); await x.checks.maintain(); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files`), 0); assert.equal((await state(a, x)).age.reason, 'not_reviewed_in_time');
   await q(`UPDATE trust_checks SET expires_at = now() - interval '1 second' WHERE dimension = 'photo'`); assert.equal((await state(a, x)).photo.status, 'expired');
-  const e = await x.w.call(a, 'GET', '/v1/account/export'); assert.ok(e.json.photoAndAgeChecks.length === 2 && e.json.reviewCases.length === 1); assert.ok(!/blob|fingerprint|frame_hashes/.test(e.text));
+  const e = await x.w.call(a, 'GET', '/v1/account/export'); assert.ok(e.json.photoAndAgeChecks.length === 3 && e.json.reviewCases.length === 1); assert.ok(!/blob|fingerprint|frame_hashes/.test(e.text));
   assert.deepEqual((await x.w.expect(200, a, 'GET', '/v1/profile/gender')).gender, { value: null, selfText: null, shown: false }); await x.w.expect(200, a, 'PUT', '/v1/profile/gender', { value: 'woman', shown: true }); assert.ok((await x.w.call(a, 'PUT', '/v1/profile/gender', { value: 'self_described', shown: true })).status >= 400); await x.w.expect(200, a, 'PUT', '/v1/profile/gender', { value: 'not_said', shown: true }); assert.equal((await x.w.expect(200, a, 'GET', '/v1/profile/gender')).gender.shown, false);
   await send(a, x); await live(a, x, 'document'); await x.w.expect(200, a, 'POST', '/v1/account/delete', { password: 'correct horse battery', confirm: 'delete my account' }); for (const t of ['trust_checks', 'live_sessions', 'review_cases', 'case_files', 'document_prints', 'photo_prints', 'profile_gender', 'integrity_signals']) assert.equal(await num(`SELECT count(*)::int AS n FROM ${t}`), 0, t);
 });

@@ -5,12 +5,13 @@ import { readFileSync } from 'node:fs';
 import { FaceEngine, dhash, type Face, type Pixels } from '../src/vision/faces.ts';
 import { jpegSize } from '../src/vision/size.ts';
 import { LocalVision } from '../src/vision/client.ts';
-import { likeness, newSteps, photoVerdict, type Step } from '../src/trust/checks/decide.ts';
+import { likeness, newSteps, verdict, type LiveFacts, type Step } from '../src/trust/checks/decide.ts';
 import { readZone, adult, outOfDate } from '../src/trust/checks/mrz.ts';
 import { checkDigit } from '../src/trust/idv/passport.ts';
-import { encode, load, view, type View } from './support/turnFace.ts';
+import { dress, encode, load, soften, view, type View, type Worn } from './support/turnFace.ts';
 
 const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url)), M = (n: string) => readFileSync(new URL(`../models/${n}`, import.meta.url));
+const photoVerdict = (s: Step[], x: LiveFacts) => { const v = verdict(s, x, true); return { result: v.live ? 'retry' : v.photo, code: v.live ?? v.code }; };
 const V = new LocalVision(), steps: Step[] = ['straight', 'left', 'closer', 'right', 'straight'], MOVE: Record<Step, View> = { straight: {}, left: { yaw: 35 }, right: { yaw: -35 }, closer: { zoom: 1.5 } };
 let a: Pixels, b: Pixels, fa: Face, fb: Face; const alive = setInterval(() => undefined, 1000);
 before(async () => { const e = await FaceEngine.load(M('face_detection_yunet_2023mar_320.onnx'), M('face_recognition_sface_2021dec_int8.onnx')); a = load(fx('face-a.jpg')); b = load(fx('face-b.jpg')); fa = (await e.detect(a))[0]!; fb = (await e.detect(b))[0]!; assert.ok(fa && fb); });
@@ -32,7 +33,23 @@ test('darkness, two people, an empty room and a broken file are explained, never
   const one = view(a, fa, { w: 480, h: 640 }), other = view(b, fb, { w: 480, h: 640 }), pair: Pixels = { width: 960, height: 640, data: new Uint8Array(960 * 640 * 4) }; for (let y = 0; y < 640; y++) { pair.data.set(one.data.subarray(y * 1920, (y + 1) * 1920), y * 3840); pair.data.set(other.data.subarray(y * 1920, (y + 1) * 1920), y * 3840 + 1920); }
   const two = shoot(a, fa); two[2] = encode(pair); assert.equal(photoVerdict(steps, await V.live(two, fx('face-a.jpg'))).code, 'several_faces');
   const empty = encode({ width: 480, height: 640, data: new Uint8Array(480 * 640 * 4).fill(140) }); assert.equal(photoVerdict(steps, await V.live(steps.map(() => empty), fx('face-a.jpg'))).code, 'no_face');
-  assert.equal(photoVerdict(steps, await V.live(steps.map(() => Buffer.alloc(3000, 1)), fx('face-a.jpg'))).code, 'no_face'); assert.equal(photoVerdict(steps, await V.live(shoot(a, fa), null)).code, 'profile_no_face');
+  assert.equal(photoVerdict(steps, await V.live(steps.map(() => Buffer.alloc(3000, 1)), fx('face-a.jpg'))).code, 'no_face'); const alone = verdict(steps, await V.live(shoot(a, fa), null), false); assert.deepEqual(alone, { live: null, photo: 'none', code: 'no_photo' }, 'no photo: a live person, and no match');
+});
+test('glasses: clear ones pass, strong reflections still pass when the face matches, dark ones and masks never pass by themselves', async () => {
+  const e = await FaceEngine.load(M('face_detection_yunet_2023mar_320.onnx'), M('face_recognition_sface_2021dec_int8.onnx')), put = async (jpg: Buffer, k: Worn) => { const p = load(jpg); return encode(dress(p, (await e.detect(p))[0]!, k)); }, worn = (px: Pixels, f: Face, k: Worn) => shoot(dress(px, f, k), f);
+  for (const [px, f, file] of [[a, fa, 'face-a.jpg'], [b, fb, 'face-b.jpg']] as const) {
+    assert.equal(photoVerdict(steps, await V.live(worn(px, f, 'clear'), fx(file))).result, 'match', 'clear glasses, none on the photo'); const g = photoVerdict(steps, await V.live(worn(px, f, 'glare'), fx(file))); assert.ok(g.result === 'match' || g.code === 'glasses_glare', JSON.stringify(g));
+    assert.equal(photoVerdict(steps, await V.live(worn(px, f, 'dark'), fx(file))).code, 'eyes_covered'); assert.equal(photoVerdict(steps, await V.live(worn(px, f, 'mask'), fx(file))).code, 'mouth_covered');
+    const plain = shoot(px, f), onPhoto = async (k: Worn) => photoVerdict(steps, await V.live(plain, await put(encode(view(px, f, { w: 360, h: 360 })), k))); assert.equal((await onPhoto('clear')).result, 'match'); assert.equal((await onPhoto('dark')).code, 'profile_covered'); assert.equal((await onPhoto('mask')).code, 'profile_covered');
+  }
+});
+test('profile photos: light filters pass, heavy smoothing, darkness, a tiny face, a side view and a cut face are "cannot compare", a drawing never matches', async () => {
+  const live = shoot(a, fa), own = view(a, fa, { w: 360, h: 360 }), ask = async (p: Pixels) => photoVerdict(steps, await V.live(live, encode(p, 90))), map = (p: Pixels, f: (r: number, g: number, b: number) => [number, number, number]): Pixels => { const d = new Uint8Array(p.data); for (let i = 0; i < d.length; i += 4) { const v = f(d[i]!, d[i + 1]!, d[i + 2]!); for (let c = 0; c < 3; c++) d[i + c] = Math.max(0, Math.min(255, v[c]!)); } return { ...p, data: d }; };
+  assert.equal((await ask(map(own, (r, g, b) => [r * 1.12 + 10, g * 1.05 + 5, b * 0.85]))).result, 'match', 'warm filter'); assert.equal((await ask(map(own, (r, g, b) => { const m = 0.3 * r + 0.59 * g + 0.11 * b; return [m, m, m]; }))).result, 'match', 'black and white'); assert.equal((await ask(soften(own, 1))).result, 'match', 'mild smoothing');
+  assert.equal((await ask(soften(own, 5))).code, 'profile_smooth'); assert.equal((await ask(view(a, fa, { w: 360, h: 360, dim: 0.1 }))).code, 'profile_dark'); assert.ok(['profile_small', 'profile_no_face'].includes((await ask(view(a, fa, { w: 360, h: 360, zoom: 0.25 }))).code!));
+  const toon: Pixels = { width: 360, height: 360, data: new Uint8Array(360 * 360 * 4).fill(255) }, disc = (x0: number, y0: number, rx: number, ry: number, c: number[]) => { for (let y = 0; y < 360; y++) for (let x = 0; x < 360; x++) if (((x - x0) / rx) ** 2 + ((y - y0) / ry) ** 2 < 1) { const o = (y * 360 + x) * 4; for (let k = 0; k < 3; k++) toon.data[o + k] = c[k]!; } };
+  disc(180, 180, 110, 140, [244, 200, 170]); for (const x of [140, 220]) { disc(x, 160, 20, 13, [255, 255, 255]); disc(x, 160, 8, 9, [40, 30, 30]); } disc(180, 200, 9, 16, [225, 170, 140]); disc(180, 250, 36, 10, [190, 60, 70]); assert.notEqual((await ask(toon)).result, 'match', 'a drawing');
+  const pair: Pixels = { width: 720, height: 360, data: new Uint8Array(720 * 360 * 4) }, two = view(b, fb, { w: 360, h: 360 }); for (let y = 0; y < 360; y++) { pair.data.set(own.data.subarray(y * 1440, (y + 1) * 1440), y * 2880); pair.data.set(two.data.subarray(y * 1440, (y + 1) * 1440), y * 2880 + 1440); } assert.equal((await ask(pair)).code, 'profile_several_faces');
 });
 test('the worker survives a job that fails, refuses a long queue, and leaves no process behind', async () => {
   const w = new LocalVision(), jobs = Array.from({ length: 9 }, () => w.live([Buffer.alloc(10)], null).then(() => 'ok', (e: Error) => e.name)); const r = await Promise.all(jobs); assert.ok(r.includes('VisionBusy') && r.includes('ok')); w.stop();
