@@ -3,7 +3,7 @@ import { randomInt } from 'node:crypto';
 export type Step = 'straight' | 'left' | 'right' | 'closer';
 export const SAME_PERSON = 0.5;      // approve: all 223 different-person pairs scored below 0.40 and all 30 same-person pairs above this
 export const DIFFERENT_PERSON = 0.38; // below this the faces do not match; between the two nobody decides automatically
-export const TURN = 0.12, NEARER = 1.25, MIN_EYES = 42, FRONT = 0.16;
+export const TURN = 0.12, NEARER = 1.2, MIN_EYES = 42, FRONT = 0.16;
 
 /** Always starts and ends facing the camera; three movements between, never the same twice in a row. Twelve orders are possible, and each movement is revealed only after the one before was answered. */
 export function newSteps(pick: (n: number) => number = randomInt): Step[] {
