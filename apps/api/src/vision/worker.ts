@@ -14,7 +14,7 @@ let engine: Promise<FaceEngine> | null = null;
 const faces = (): Promise<FaceEngine> => (engine ??= FaceEngine.load(model('face_detection_yunet_2023mar_320.onnx'), model('face_recognition_sface_2021dec_int8.onnx')));
 
 const NONE: FrameFacts = { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0, covered: null, glare: false, detail: 0, cut: false };
-interface Seen { px: Pixels; face: Face | null; facts: FrameFacts; /** The next largest face, if any. */ second?: Face }
+interface Seen { px: Pixels; face: Face | null; facts: FrameFacts }
 async function look(b: Uint8Array, beside = 0.12): Promise<Seen | null> {
   const px = decode(b); return px ? seen(px, beside) : null;
 }
@@ -22,7 +22,7 @@ async function seen(px: Pixels, beside = 0.12): Promise<Seen> {
   const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
   const f = all[0]; if (!f) return { px, face: null, facts: NONE };
   const n = all.filter((o) => o.w * o.h > f.w * f.h * beside).length, p = pose(f), q = quality(px, f), k = covering(px, f), out = Math.max(-f.x, -f.y, f.x + f.w - px.width, f.y + f.h - px.height) / f.w; // a tiny face far behind is not a second person in the picture
-  return { px, face: f, ...(all[1] ? { second: all[1] } : {}), facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
+  return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
 }
 const embed = async (s: Seen | null | undefined): Promise<Float32Array | null> => (s?.face ? (await faces()).embed(s.px, s.face) : null);
 
@@ -81,10 +81,17 @@ async function read(front: Uint8Array, back: Uint8Array | null): Promise<{ reada
   let more: Printed | null = null; if (f) try { more = await printed(f, turns, text, zone); } catch { /* an extra, never a reason to fail */ }
   return { readable: !!f && (!back || !!b), text, printed: more, colourless: !!f && colourless(f) };
 }
+function part(p: Pixels, x: number, y: number, w: number, h: number): Pixels { const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y)), W = Math.min(p.width - x0, Math.floor(w)), H = Math.min(p.height - y0, Math.floor(h)), data = new Uint8Array(W * H * 4); for (let r = 0; r < H; r++) data.set(p.data.subarray(((y0 + r) * p.width + x0) * 4, ((y0 + r) * p.width + x0 + W) * 4), r * W * 4); return { width: W, height: H, data }; }
+/** The small repeated photo of many passports: searched beside the main one, then looked at up close, because its points are too coarse from afar. */
+async function smallPhoto(p: Pixels, f: Face): Promise<Float32Array | null> {
+  const e = await faces(), left = f.x - f.w * 0.6, right = f.x + f.w * 1.6, sides: Array<[number, number]> = [[right, p.width - right], [0, left]]; let best: { px: Pixels; f: Face } | null = null;
+  for (const [x, w] of sides) { if (w < p.width * 0.15 || w < 64) continue; const half = w > p.height ? [[x, w / 2 + p.height * 0.1], [x + w / 2 - p.height * 0.1, w / 2 + p.height * 0.1]] as const : [[x, w]] as const; for (const [a, b] of half) { const px = part(p, a, 0, b, p.height); for (const g of await e.detect(px)) if (g.w > 18 && (!best || g.w * g.h > best.f.w * best.f.h)) best = { px, f: g }; } }
+  if (!best) return null; const g = best.f, near = part(best.px, g.x - g.w, g.y - g.h, g.w * 3, g.h * 3); if (near.width < 40 || near.height < 40) return null; const again = (await e.detect(near)).sort((a, z) => z.w * z.h - a.w * a.h)[0]; return again ? e.embed(near, again) : e.embed(best.px, g);
+}
 async function compare(front: Uint8Array, selfie: Uint8Array, tilts: Uint8Array[]): Promise<{ portrait: boolean; toSelfie: number | null; portraitPoor: boolean; secondPhoto: 'yes' | 'look' | 'none'; tilted: 'yes' | 'look' | 'none' }> {
   const s = await look(front), a = await embed(s), c = await embed(await look(selfie)); const p = s?.facts;
   // Only "same" is ever said by the computer here. Faint repeated photos and tilted pictures are hard to compare, so everything else means "please look".
-  const second = a && s?.second ? (similarity(a, await (await faces()).embed(s.px, s.second)) >= SAME_PERSON ? 'yes' : 'look') : 'none'; let tilted: 'yes' | 'look' | 'none' = 'none';
+  const small = a && s?.face ? await smallPhoto(s.px, s.face) : null, second = small ? (similarity(a!, small) >= SAME_PERSON ? 'yes' : 'look') : 'none'; let tilted: 'yes' | 'look' | 'none' = 'none';
   if (a) for (const t of tilts) { const e = await embed(await look(t)); if (!e || similarity(a, e) < SAME_PERSON) { tilted = 'look'; break; } tilted = 'yes'; }
   return { secondPhoto: second, tilted, portrait: !!s?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
 }

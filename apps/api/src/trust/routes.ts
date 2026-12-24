@@ -228,7 +228,7 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/checks/chip', S.ChipBody, 'chip', (r, b) => d.checks.submitChip(r.userId, { sod: bytes(b.sod), dg1: bytes(b.dg1), dg2: bytes(b.dg2), dg14: b.dg14 ? bytes(b.dg14) : null, dg15: b.dg15 ? bytes(b.dg15) : null, answer: b.answer ? bytes(b.answer) : null }), { bodyLimit: 320 * 1024, limit: ['chip', 10, DAY] });
   get('/v1/admin/chip-list', 'list', (r) => d.checks.trustList(r.userId));
   write('POST', '/v1/admin/chip-list', S.TrustListBody, 'list', (r, b) => d.checks.loadTrustList(r.userId, bytes(b.file)), { bodyLimit: 6_800_000, limit: ['chiplist', 10, DAY] });
-  write('POST', '/v1/admin/chip-cancelled', S.CancelledBody, 'list', (r, b) => d.checks.loadCancelled(r.userId, b.lists.map(bytes)), { bodyLimit: 6_800_000, limit: ['chipcancelled', 60, DAY] });
+  write('POST', '/v1/admin/chip-update', S.Empty, 'list', (r) => d.checks.updateListsNow(r.userId), { status: 202, limit: ['chipupdate', 10, DAY] });
   write('POST', '/v1/checks/document/cancel', S.Empty, 'document', (r) => d.checks.cancelDocument(r.userId));
   write('PUT', '/v1/checks/shown', S.ShownBody, 'checks', (r, b) => d.checks.setShown(r.userId, b.dimension, b.shown));
   write('POST', '/v1/checks/remove', S.DimensionBody, 'checks', (r, b) => d.checks.remove(r.userId, b.dimension));

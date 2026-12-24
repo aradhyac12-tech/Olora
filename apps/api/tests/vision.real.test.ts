@@ -2,6 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { FaceEngine, dhash, type Face, type Pixels } from '../src/vision/faces.ts';
 import { jpegSize } from '../src/vision/size.ts';
 import { LocalVision } from '../src/vision/client.ts';
@@ -68,4 +69,16 @@ test('printed lines: passports and cards, reading mistakes corrected only when e
   assert.ok(readZone(P.replace('7408122', '74O8I22'), now).ok, 'O for 0 and I for 1 in a date'); for (const [x, y] of [['7408122', '9408122'], ['L898902C3', 'L898902C8'], ['1204159', '3204159']] as const) assert.deepEqual(readZone(P.replace(x, y), now), { ok: false, reason: 'zone_unclear' }, 'altered');
   const card = 'I<UTOD231458907<<<<<<<<<<<<<<<\n7408122F1204159UTO<<<<<<<<<<<6\nERIKSSON<<ANNA<MARIA<<<<<<<<<<', c = readZone(card, now); assert.ok(c.ok); assert.deepEqual([c.zone.format, c.zone.number, c.zone.given], ['TD1', 'D23145890', 'ANNA MARIA']); assert.deepEqual(readZone('hello', now), { ok: false, reason: 'no_zone' });
   const leap = (dob: string) => { const D = (s: string) => s + checkDigit(s), n = D('AB1234567'), d = D(dob), e = D('350101'), z = '<'.repeat(14) + '<'; return readZone(`P<UTO${'A<<B'.padEnd(39, '<')}\n${n}UTO${d}F${e}${z}${checkDigit(n + d + e + z)}`, new Date('2026-02-28T12:00:00Z')); }; const l = leap('080229'); assert.ok(l.ok); assert.equal(adult(l.zone, new Date('2026-02-28T12:00:00Z')), false); assert.equal(adult(l.zone, new Date('2026-03-01T00:00:00Z')), true);
+});
+test('a made-up specimen passport: lines, printed text, second photo, tilted pictures and missing colour are read; a false second photo is only "look"', async () => {
+  const good = await V.document(fx('specimen.jpg'), null, fx('face-a.jpg'), [fx('specimen-tilt.jpg'), fx('specimen-tilt.jpg')]), z = readZone(good.text, new Date('2026-12-24')); assert.ok(z.ok, 'lines'); assert.equal(z.zone.number, 'AC1234567'); assert.equal(likeness(good.toSelfie), 'yes');
+  assert.deepEqual(good.printed, { dob: true, expiry: true, number: true, name: true }); assert.equal(good.secondPhoto, 'yes'); assert.equal(good.tilted, 'yes'); assert.equal(good.colourless, false); assert.equal(good.portraitPoor, false);
+  const odd = await V.document(fx('specimen-second.jpg'), null, fx('face-b.jpg'), [fx('face-b.jpg')]); assert.equal(odd.secondPhoto, 'look'); assert.equal(odd.tilted, 'look'); assert.equal(odd.colourless, true); assert.equal(likeness(odd.toSelfie), 'no');
+});
+test('the photo of a chip: JPEG and JPEG 2000, the right and the wrong person, and rubbish', async () => {
+  const lib = await (createRequire(new URL('../package.json', import.meta.url))('@cornerstonejs/codec-openjpeg/wasmjs') as (o?: object) => Promise<{ J2KEncoder: new () => { getDecodedBuffer(i: object): Uint8Array; encode(): void; getEncodedBuffer(): Uint8Array } }>)(), e = new lib.J2KEncoder(), rgb = Buffer.alloc(a.width * a.height * 3); for (let i = 0; i < a.width * a.height; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = a.data[i * 4 + c]!;
+  e.getDecodedBuffer({ width: a.width, height: a.height, bitsPerSample: 8, componentCount: 3, isSigned: false }).set(rgb); e.encode(); const j2k = Buffer.from(e.getEncodedBuffer()); assert.ok(j2k.indexOf(Buffer.from('ff4fff51', 'hex')) >= 0);
+  assert.equal(likeness(await V.chip(j2k, fx('face-a.jpg'))), 'yes'); assert.equal(likeness(await V.chip(j2k, fx('face-b.jpg'))), 'no'); assert.equal(likeness(await V.chip(fx('face-a.jpg'), fx('face-a.jpg'))), 'yes');
+  assert.equal(await V.chip(Buffer.alloc(900, 3), fx('face-a.jpg')), null); const huge = Buffer.from(j2k), at = huge.indexOf(Buffer.from('ff4fff51', 'hex')); huge.writeUInt32BE(90_000, at + 8); assert.equal(await V.chip(huge, fx('face-a.jpg')), null, 'refused before it is opened'); await assert.rejects(V.chip(j2k.subarray(0, 200), fx('face-a.jpg'))).catch(() => undefined);
+  assert.equal(likeness(await V.chip(j2k, fx('face-a.jpg'))), 'yes', 'still works after a broken one');
 });

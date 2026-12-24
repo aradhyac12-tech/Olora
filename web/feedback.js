@@ -37,5 +37,5 @@
   }
   O.DO.feedback = function (el) { open(el.getAttribute('data-k') === 'bug' ? 'bug' : 'rate'); };
   O.feedbackRows = function () { return ['<button type="button" class="rowlink" data-do="feedback" data-k="rate"><span class="rl">Rate Olora</span></button>', '<button type="button" class="rowlink" data-do="feedback" data-k="bug"><span class="rl">Report a bug</span></button>']; };
-  O.feedbackStars = function (n) { return '<span class="fb-mini" role="img" aria-label="' + n + ' of 5 stars">' + '★★★★★'.slice(0, n) + '<i>' + '★★★★★'.slice(n) + '</i></span>'; };
+  O.feedbackStars = function (n) { return '<span class="fb-mini" role="img" aria-label="' + n + ' of 5 stars">' + '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(n) + '</span>'; };
 }(window.Olora));

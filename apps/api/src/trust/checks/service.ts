@@ -13,7 +13,8 @@ import { matchLegalName, tokens } from '../idv/names.ts';
 import { open as unseal, seal, type Keyring } from '../sealed.ts';
 import { followed, likeness, newSteps, samePersonThroughout, verdict, type Step } from './decide.ts';
 import { adult, outOfDate, readZone, type Zone } from './mrz.ts';
-import { cancelledList, type CancelledList, chipPhoto, chipZone, masterList, TRUST_LIST_DAYS, verifyChip, type ChipFiles, type TrustStore } from './chip.ts';
+import { cancelledList, type CancelledList, chipPhoto, chipZone, masterList, TRUST_LIST_DAYS, verifyChip, type ChipFiles, type MasterList, type TrustStore } from './chip.ts';
+import { cancelledUrls, officialSources, type Sources } from './chipSources.ts';
 import { sameState } from './country.ts';
 
 export const CHECK_CONSENT = 'checks-v1';
@@ -41,7 +42,7 @@ const jpegOk = (b: Buffer, max: number, minSide: number): boolean => { if (b.len
 const tiltsOk = (t: Buffer[] = []): boolean => t.length <= 3 && t.every((b) => jpegOk(b, MAX_FRAME_BYTES, 300));
 const missingTable = (e: unknown): boolean => ['42P01', '42703', '42883'].includes(sqlState(e) ?? '');
 export interface ChipKey { number: string; dob: string; expiry: string }
-export interface TrustListView { loaded: { signedBy: string; signer: string; certificates: number; countries: number; at: string; old: boolean; /** Countries whose list of cancelled certificates is loaded, and how many of those are still current. */ cancelled: { countries: number; current: number } } | null }
+export interface TrustListView { updating: boolean; problem: string | null; loaded: { signedBy: string; signer: string; certificates: number; at: string; old: boolean; countries: Array<{ code: string; certificates: number; /** Is this country's list of cancelled certificates here? */ cancelled: 'current' | 'old' | 'none' }> } | null }
 /** Any order of the same words is the same name here; everything short of that is a person's decision. */
 function compareName(n: string | null, zone: Zone | null): string | null {
   if (!n || !zone) return null; const t = tokens(n), a = [...t].sort().join(' '), b = tokens(`${zone.given} ${zone.surname}`).sort().join(' ');
@@ -49,13 +50,13 @@ function compareName(n: string | null, zone: Zone | null): string | null {
 }
 
 export class ChecksService extends BaseService {
-  private readonly vision: Vision; private readonly ring: Keyring | null; private readonly fpKey: Buffer | null; private readonly clock: () => Date;
+  private readonly vision: Vision; private readonly ring: Keyring | null; private readonly fpKey: Buffer | null; private readonly clock: () => Date; private readonly sources: Sources;
   /** Live pictures exist only here, in memory, for as long as the check needs them. */
   private readonly frames = new Map<string, { at: number; list: Buffer[] }>();
   /** Between reading the page and reading the chip: the chip's key (from the printed lines) and our one-time number. Only in memory. */
   private readonly chips = new Map<string, { at: number; caseId: string; key: ChipKey | null; challenge: Buffer | null }>();
   private readonly working = new Set<Promise<void>>();
-  constructor(pool: SocialPool, o: { vision: Vision; keyring: Keyring | null; fingerprintKey: Buffer | null; logger?: Logger; clock?: () => Date }) { super(pool, o.logger); this.vision = o.vision; this.ring = o.keyring; this.fpKey = o.fingerprintKey; this.clock = o.clock ?? (() => new Date()); }
+  constructor(pool: SocialPool, o: { vision: Vision; keyring: Keyring | null; fingerprintKey: Buffer | null; logger?: Logger; clock?: () => Date; sources?: Sources }) { super(pool, o.logger); this.vision = o.vision; this.ring = o.keyring; this.fpKey = o.fingerprintKey; this.clock = o.clock ?? (() => new Date()); this.sources = o.sources ?? officialSources; }
   /** Tests and shutdown: waits for pictures being looked at. */
   async settled(): Promise<void> { while (this.working.size) await Promise.all([...this.working]); }
 
@@ -361,13 +362,16 @@ export class ChecksService extends BaseService {
     if (!validIds(actorId)) return fail('NOT_FOUND');
     return this.guard('chip.list', async () => {
       if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND');
-      try { const l = (await this.pool.query(`SELECT * FROM chip_trust_lists ORDER BY loaded_at DESC LIMIT 1`)).rows[0]; if (!l) return ok({ loaded: null }); const n = await this.pool.query(`SELECT count(DISTINCT country)::int AS n FROM chip_trust`), x = (await this.pool.query(`SELECT count(DISTINCT country)::int AS n, (count(DISTINCT country) FILTER (WHERE COALESCE(next_at, issued_at + interval '90 days') > now()))::int AS cur FROM chip_crl`)).rows[0]!; return ok({ loaded: { signedBy: asStr(l.signed_by), signer: asStr(l.signer_sha256), certificates: Number(l.certificates), countries: Number(n.rows[0]!.n), at: iso(l.loaded_at)!, old: this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime() > TRUST_LIST_DAYS * 86_400_000, cancelled: { countries: Number(x.n), current: Number(x.cur) } } }); }
-      catch (e) { if (missingTable(e)) return ok(null); throw e; }
+      try {
+        const u = (await this.pool.query(`SELECT tried_at, finished_at, result FROM chip_updates`)).rows[0], updating = !!u && u.finished_at === null && this.clock().getTime() - new Date(iso(u.tried_at)!).getTime() < 20 * 60_000, problem = !updating && u ? (u.finished_at === null ? 'interrupted' : optStr((u.result as { problem?: string }).problem)) : null;
+        const l = (await this.pool.query(`SELECT * FROM chip_trust_lists ORDER BY loaded_at DESC LIMIT 1`)).rows[0]; if (!l) return ok({ updating, problem, loaded: null });
+        const k = await this.pool.query(`SELECT t.country, count(*)::int AS n, (SELECT bool_or(COALESCE(x.next_at, x.issued_at + interval '90 days') > now()) FROM chip_crl x WHERE x.country = t.country) AS current FROM chip_trust t GROUP BY t.country ORDER BY t.country`);
+        return ok({ updating, problem, loaded: { signedBy: asStr(l.signed_by), signer: asStr(l.signer_sha256), certificates: Number(l.certificates), at: iso(l.loaded_at)!, old: this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime() > TRUST_LIST_DAYS * 86_400_000, countries: k.rows.map((r) => ({ code: asStr(r.country), certificates: Number(r.n), cancelled: r.current === true ? 'current' as const : r.current === false ? 'old' as const : 'none' as const })) } });
+      } catch (e) { if (missingTable(e)) return ok(null); throw e; }
     });
   }
-  /** Replaces the whole list. An administrator is responsible for taking the file from the official website. */
-  async loadTrustList(actorId: string, file: Buffer): Promise<Out<{ signedBy: string; certificates: number }>> {
-    if (!validIds(actorId)) return fail('NOT_FOUND'); if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND'); const l = masterList(file); if (!l) return fail('INVALID_INPUT');
+  /** Replaces the whole list. `actorId` null: the server fetched it from the official address itself. */
+  private async saveList(l: MasterList, actorId: string | null): Promise<Out<{ signedBy: string; certificates: number }>> {
     return this.tx<{ signedBy: string; certificates: number }>('chip.list.load', async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['chip_trust']); await c.query('DELETE FROM chip_trust');
       const id = asStr((await c.query(`INSERT INTO chip_trust_lists (signed_by, signer_sha256, certificates, loaded_by) VALUES ($1,$2,$3,$4) RETURNING id`, [l.signedBy, l.signer, l.certs.length, actorId])).rows[0]!.id);
@@ -375,17 +379,39 @@ export class ChecksService extends BaseService {
       await trustAudit(c, 'chip_list_loaded', actorId, 'chip_list', id, { signedBy: l.signedBy, certificates: l.certs.length }); return ok({ signedBy: l.signedBy, certificates: l.certs.length });
     });
   }
-  /** Lists of cancelled certificates. Each one must be signed by a country certificate that is already loaded; the others are left out and counted. An older list never replaces a newer one. */
-  async loadCancelled(actorId: string, files: Buffer[]): Promise<Out<{ taken: number; skipped: number }>> {
-    if (!validIds(actorId)) return fail('NOT_FOUND'); if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND');
-    const t = await this.trust(); let skipped = 0; const good: CancelledList[] = []; for (const f of files) { const l = await cancelledList(f, (land) => t.issuers(land)); if (l) good.push(l); else skipped++; await new Promise((r) => setImmediate(r)); } // other requests get their turn in between
-    return this.tx<{ taken: number; skipped: number }>('chip.cancelled.load', async (c) => {
-      let taken = 0; for (const l of good) {
-        const r = await c.query(`INSERT INTO chip_crl (key_sha256, country, issued_at, next_at, loaded_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (key_sha256) DO UPDATE SET issued_at = EXCLUDED.issued_at, next_at = EXCLUDED.next_at, loaded_by = EXCLUDED.loaded_by, loaded_at = now() WHERE chip_crl.issued_at <= EXCLUDED.issued_at RETURNING 1`, [l.key, l.country, l.issuedAt.toISOString(), l.nextAt?.toISOString() ?? null, actorId]); if (!r.rows[0]) continue; taken++;
-        await c.query('DELETE FROM chip_revoked WHERE key_sha256 = $1', [l.key]); await c.query(`INSERT INTO chip_revoked (key_sha256, serial) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [l.key, l.serials]);
-      }
-      await trustAudit(c, 'chip_cancelled_loaded', actorId, 'chip_list', actorId, { taken, skipped }); return ok({ taken, skipped });
+  /** By hand, for the day the official address changes. An administrator is responsible for where the file came from. */
+  async loadTrustList(actorId: string, file: Buffer): Promise<Out<{ signedBy: string; certificates: number }>> {
+    if (!validIds(actorId)) return fail('NOT_FOUND'); if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND'); const l = masterList(file); return l ? this.saveList(l, actorId) : fail('INVALID_INPUT');
+  }
+  /** Saves one country's list of cancelled certificates. An older list never replaces a newer one. */
+  private async saveCancelled(l: CancelledList): Promise<void> {
+    await this.tx('chip.cancelled', async (c) => {
+      const r = await c.query(`INSERT INTO chip_crl (key_sha256, country, issued_at, next_at) VALUES ($1,$2,$3,$4) ON CONFLICT (key_sha256) DO UPDATE SET issued_at = EXCLUDED.issued_at, next_at = EXCLUDED.next_at, loaded_at = now() WHERE chip_crl.issued_at <= EXCLUDED.issued_at RETURNING 1`, [l.key, l.country, l.issuedAt.toISOString(), l.nextAt?.toISOString() ?? null]); if (!r.rows[0]) return ok(null);
+      await c.query('DELETE FROM chip_revoked WHERE key_sha256 = $1', [l.key]); await c.query(`INSERT INTO chip_revoked (key_sha256, serial) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [l.key, l.serials]); return ok(null);
     });
+  }
+  /** An administrator asks for the newest lists now. The work goes on after the answer. */
+  async updateListsNow(actorId: string): Promise<Out<{ started: true }>> {
+    if (!validIds(actorId)) return fail('NOT_FOUND'); if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND');
+    if (!(await this.claimUpdate(5))) return fail('INVALID_STATE'); const w: Promise<void> = this.fetchLists(true).finally(() => this.working.delete(w)); this.working.add(w); return ok({ started: true as const });
+  }
+  /** From time to time: country certificates once a month, cancelled ones once a week. Called often, does something rarely. */
+  async updateLists(): Promise<void> {
+    try { if (await this.claimUpdate(7 * 24 * 60)) await this.fetchLists(false); } catch (e) { if (!missingTable(e)) this.log.error('chip.update.failed', errFields(e)); }
+  }
+  /** One update at a time, also with several servers. A failed or interrupted one is tried again after six hours. */
+  private async claimUpdate(minutes: number): Promise<boolean> {
+    const r = await this.pool.query(`INSERT INTO chip_updates (one) VALUES (true) ON CONFLICT (one) DO UPDATE SET tried_at = now(), finished_at = NULL, result = '{}'::jsonb WHERE chip_updates.tried_at < now() - make_interval(mins => CASE WHEN chip_updates.finished_at IS NULL OR chip_updates.result ? 'problem' THEN LEAST($1::int, 360) ELSE $1::int END) RETURNING 1`, [minutes]); return !!r.rows[0];
+  }
+  private async fetchLists(force: boolean): Promise<void> {
+    const res: { problem?: string; lists: number; missed: number } = { lists: 0, missed: 0 }, now = this.clock();
+    try {
+      const last = (await this.pool.query(`SELECT max(loaded_at) AS at FROM chip_trust_lists WHERE EXISTS (SELECT 1 FROM chip_trust)`)).rows[0]?.at;
+      if (force || !last || now.getTime() - new Date(iso(last)!).getTime() > 30 * 86_400_000) { let l: MasterList | null = null; try { l = masterList(await this.sources.list()); } catch (e) { this.log.warn('chip.list.fetch', errFields(e)); res.problem = 'list_unreachable'; } if (l?.signedBy === 'DE') await this.saveList(l, null); else res.problem ??= 'list_not_valid'; } // the old list stays when the new one is not right
+      const t = await this.trust(), rows = (await this.pool.query(`SELECT der FROM chip_trust WHERE valid_until > now()`)).rows.map((r) => r.der as Buffer), urls = [...new Set(rows.flatMap(cancelledUrls))]; let i = 0;
+      const one = async (): Promise<void> => { while (i < urls.length) { const u = urls[i++]!; try { const l = await cancelledList(await this.sources.cancelled(u), t.issuers); if (!l) throw new Error('not signed by a known country'); await this.saveCancelled(l); res.lists++; } catch { res.missed++; } } }; await Promise.all([one(), one(), one()]);
+    } catch (e) { this.log.error('chip.update.failed', errFields(e)); res.problem = 'try_later'; }
+    await this.pool.query(`UPDATE chip_updates SET finished_at = now(), result = $1::jsonb`, [JSON.stringify(res)]).catch(() => undefined); this.log.info('chip.updated', { lists: res.lists, missed: res.missed, problem: res.problem ?? null });
   }
 
   // ------------------------------------------------------------------ the owner's switches
