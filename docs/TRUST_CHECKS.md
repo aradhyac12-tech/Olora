@@ -68,6 +68,21 @@ Passport, or national card (both sides). The printed lines (ICAO 9303: TD1, TD2,
 - A photograph cannot prove a document genuine. Only a chip check could (below).
 - One document confirms one account. Kept for that: an HMAC of country and number, with a key outside the database.
 
+### When something is unclear (added 2026-12-24, NOT TESTED YET)
+| Case | What happens |
+|---|---|
+| Printed lines or the printed photo unclear | the case stays open, one clearer picture is asked for (`POST /v1/checks/document/again`), the live pictures and the other side are kept; after two tries a reviewer gets what there is |
+| Printed photo too small, blurred, dark or shiny | the comparison says "cannot tell", never "someone else" |
+| The date the reviewer reads differs from the printed lines | refused (`DATES_DIFFER`), for administrators too. The date from the lines is kept only as a code bound to the case and removed with it |
+| Connection lost while sending a live picture | the same picture is sent again, up to three times; the server recognises it and counts it once |
+| App closed in the middle | the page opens where it stopped |
+| Reading crashes or times out | back to the member with everything kept, never "rejected" |
+
+The document camera shows an outline and one hint at a time (light, reflection, distance, steadiness) and takes the picture by itself when it looks sharp. Its limits are first guesses and have not been measured on a phone; the button and "choose a file instead" always work.
+
+### Support level
+Passports (TD3) and cards (TD1, TD2) are supported for **reading the lines only**. No country has a tested profile of its security features, so authenticity is judged by the reviewer alone. Not implemented on purpose, because nothing here has been measured and a wrong signal misleads a reviewer: automatic detection of edited text, replaced portraits, copies, screens and AI-made documents; reading the printed text outside the lines; holograms; chip reading.
+
 ## Kept, and for how long
 | What | Where | How long |
 |---|---|---|

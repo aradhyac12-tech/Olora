@@ -1003,7 +1003,7 @@
       (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
   }
   /** Where a notice, an email button or a link leads. Unknown places open Home. */
-  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
+  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'feedback') { stale('afb'); go('staff', 'feedback'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
   /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
   function awaiting() { return (state.list || []).length > 0 || (state.conns || []).some(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }); }
   /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
@@ -1148,7 +1148,7 @@
       group('pgYou', 'Your profile', [row('Edit profile', 'editProfile'), row('Communities', 'communities'), row('Nearby and contacts', 'finding')]) +
       group('pgPriv', 'Privacy and trust', [row('Privacy', 'privacy'), row('Verification', 'trust'), row('Blocked people', 'blocked')]) +
       group('pgAcct', 'Account and settings', [row('Account & security', 'security'), row('Settings', 'settings'), row('Download my data or delete my account', 'account')]) +
-      group('pgHelp', 'Help and support', [row('Help and support', 'help'), '<a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>']) +
+      group('pgHelp', 'Help and support', (window.Olora.feedbackRows ? window.Olora.feedbackRows() : []).concat([row('Help and support', 'help'), '<a class="rowlink" href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>'])) +
       '<div class="card list"><button type="button" class="rowlink signout" data-do="out">Sign out</button></div>';
   }
   views.editProfile = function () {
@@ -1242,7 +1242,7 @@
     var mail = cfg.contactEmail ? '<a href="mailto:' + esc(cfg.contactEmail) + '">' + esc(cfg.contactEmail) + '</a>' : '';
     return subHeader('', 'Help and support') +
       '<div class="card"><h2>How Olora works</h2><p class="sub"><strong>1. Connect with people you know.</strong> You are connected once you both confirm.</p><p class="sub"><strong>2. Find someone you would like to meet.</strong> Open Introduction and search by name, or look at who Olora suggests.</p><p class="sub"><strong>3. Ask for an introduction.</strong> Someone you both know decides whether to pass it on, and then the other person decides. Nobody is introduced until everyone agrees.</p></div>' +
-      '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="help">Report impersonation or a problem account</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
+      '<div class="card list"><h2>Something wrong?</h2><button type="button" class="rowlink" data-do="go" data-to="trust" data-arg="help">Report impersonation or a problem account</button><button type="button" class="rowlink" data-do="feedback" data-k="bug">Report a bug</button>' + (mail ? '<p class="meta">Contact support: ' + mail + '</p>' : '<p class="meta">This server has no support address set.</p>') + '</div>';
   };
   views.account = function () {
     return subHeader('', 'Your data and account') +
@@ -1713,7 +1713,7 @@
   window.Olora = {
     orbListOpen: function () { return !!state.orbListOpen; }, openConnection: function (id) { state.connOpen = id; DO.tab({ getAttribute: function (k) { return k === 'data-k' ? 'connections' : null; } }); }, warmGet: warmGet, warmSet: warmSet,
     state: state, cfg: cfg, call: call, explain: explain, esc: esc, uuid: uuid, load: load, save: save, run: run, act: act, toast: toast, render: render, spin: spin, isBusy: isBusy, val: val, clearDraft: clearDraft,
-    haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
+    holdSheet: function (f) { if (closeSheet && closeSheet !== f) closeSheet(); closeSheet = f; syncBack(); }, dropSheet: function (f) { if (closeSheet === f) { closeSheet = null; syncBack(); } }, haptic: haptic, sure: sure, when: when, avatar: avatar, handleOf: handleOf, copy: copy, typeOpts: typeOpts, TYPES: TYPES, res: res, loaded: loaded, stale: stale, staleLike: staleLike, go: go, focusHeading: focusHeading,
     refresh: refresh, calm: calm, phoneBlock: phoneBlock, root: root, setView: setView, signedIn: signedIn, signOutHere: function () { pushLocalClear(); localStorage.removeItem(KEY); wipe(); },
     google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); },
       /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },

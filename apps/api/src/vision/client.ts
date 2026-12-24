@@ -3,7 +3,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { setPriority } from 'node:os';
 import type { LiveFacts } from '../trust/checks/decide.ts';
 
-export interface DocumentFacts { readable: boolean; /** What was read from the printed lines. Used at once and never stored or logged. */ text: string; portrait: boolean; toSelfie: number | null }
+export interface DocumentFacts { readable: boolean; /** What was read from the printed lines. Used at once and never stored or logged. */ text: string; portrait: boolean; toSelfie: number | null; /** The printed photo is too small, blurred, dark or shiny to tell two people apart. */ portraitPoor?: boolean }
 export type LiveAnswer = LiveFacts & { /** Picture hash of the profile photo. */ otherHash: string | null };
 export type Job = { id: number; kind: 'live'; frames: Uint8Array[]; other: Uint8Array | null } | { id: number; kind: 'read'; front: Uint8Array; back: Uint8Array | null } | { id: number; kind: 'compare'; front: Uint8Array; selfie: Uint8Array } | { id: number; kind: 'memory' };
 export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
@@ -27,7 +27,7 @@ export class LocalVision implements Vision {
   live(frames: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer> { return this.ask({ kind: 'live', frames, other }) as Promise<LiveAnswer>; }
   /** Two jobs, two processes: the reader and the face models are never in memory together. */
   async document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array): Promise<DocumentFacts> {
-    const r = await this.ask({ kind: 'read', front, back }) as { readable: boolean; text: string }, c = await this.ask({ kind: 'compare', front, selfie }) as { portrait: boolean; toSelfie: number | null }; return { ...r, ...c };
+    const r = await this.ask({ kind: 'read', front, back }) as { readable: boolean; text: string }, c = await this.ask({ kind: 'compare', front, selfie }) as { portrait: boolean; toSelfie: number | null; portraitPoor: boolean }; return { ...r, ...c };
   }
   memory(): Promise<{ rss: number }> { return this.ask({ kind: 'memory' }) as Promise<{ rss: number }>; }
   stop(): void { if (this.idle) clearTimeout(this.idle); if (this.limit) clearTimeout(this.limit); const c = this.child; this.child = null; c?.kill('SIGKILL'); }

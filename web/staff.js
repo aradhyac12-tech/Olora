@@ -17,7 +17,7 @@
   /** POST/PUT/PATCH, then mark the named resources stale. Conflicts of interest get a plain explanation. */
   function send(method, url, body, key, msg, prefixes, after) {
     O.run(function () { return call(method, url, body || {}).then(function (j) { O.staleLike.apply(null, (prefixes || []).concat(['trust'])); if (after) after(j); if (msg) O.toast(msg, true); }, function (e) {
-      if (e && e.code === 'CONFLICT_OF_INTEREST') O.toast('Someone else has to decide this one: you are involved in it.'); else if (e && e.code === 'INVALID_STATE') { O.staleLike.apply(null, prefixes || []); O.toast('This changed since you opened it. Please check again.'); } else throw e; }); }, key);
+      if (e && e.code === 'CONFLICT_OF_INTEREST') O.toast('Someone else has to decide this one: you are involved in it.'); else if (e && e.code === 'DATES_DIFFER') O.toast('This date is not the one in the printed lines. Check it again. If they really differ, do not confirm: ask for new pictures.'); else if (e && e.code === 'IDENTITY_TAKEN') O.toast('This document already confirmed another account.'); else if (e && e.code === 'INVALID_STATE') { O.staleLike.apply(null, prefixes || []); O.toast('This changed since you opened it. Please check again.'); } else throw e; }); }, key);
   }
   function access() { var t = O.res('trust', '/v1/trust', 'trust'); return t && t.access; }
   function has(a, role) { return a.staffRoles.indexOf('admin') >= 0 || a.staffRoles.indexOf(role) >= 0; }
@@ -29,6 +29,7 @@
     ['identity', 'Live meetings', function (a) { return has(a, 'identity_reviewer'); }],
     ['directory', 'University directory', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['communities', 'Communities', function (a) { return has(a, 'admin'); }],
+    ['feedback', 'Stars and bugs', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['updates', 'App updates', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['analytics', 'Pilot analytics', function (a) { return has(a, 'analyst'); }],
   ];
@@ -191,7 +192,7 @@
   var R_REJECT = [['document_not_acceptable', 'Document not acceptable'], ['document_looks_altered', 'Document looks altered'], ['person_mismatch', 'Not the same person'], ['name_mismatch', 'Name does not match'], ['under_18', 'Under 18'], ['suspected_fraud', 'Suspected fraud'], ['other', 'Other']];
   var R_AGAIN = [['picture_unclear', 'Picture not clear'], ['part_missing', 'Part of it is missing'], ['document_expired', 'Document has expired'], ['name_clarification', 'Name needs to be clearer'], ['other', 'Other']];
   var SIG = { same_photo_file: 'Same photo file as another account', similar_photo: 'Photo very similar to another account’s', document_on_other_account: 'Document also used on another account', repeated_failures: 'Many failed live checks', replayed_picture: 'Sent an old picture instead of the live camera', photo_changed_after_check: 'Changed the photo right after confirming it', virtual_camera: 'Used a camera program' };
-  function fact(label, v, good, bad) { return '<li><span>' + esc(label) + '</span><strong class="' + (v === good ? 'ok' : v === bad ? 'bad' : '') + '">' + esc({ read: 'Read, all check digits agree', unclear: 'Not readable', none: 'None found', yes: 'Looks the same', no: 'Looks different', unsure: 'Not certain', exact: 'Same', potential: 'Close, please compare', mismatch: 'Different', 'true': 'Yes', 'false': 'No' }[String(v)] || 'Not known') + '</strong></li>'; }
+  function fact(label, v, good, bad) { return '<li><span>' + esc(label) + '</span><strong class="' + (v === good ? 'ok' : v === bad ? 'bad' : '') + '">' + esc({ read: 'Read, all check digits agree', unclear: 'Not readable', none: 'None found', yes: 'Looks the same', no: 'Looks different', unsure: 'Not certain', poor: 'Printed photo too unclear to tell', exact: 'Same', potential: 'Close, please compare', mismatch: 'Different', 'true': 'Yes', 'false': 'No' }[String(v)] || 'Not known') + '</strong></li>'; }
   S.checks = function () {
     var cur = state.data.ckCase;
     if (cur) return caseView(cur);
@@ -202,11 +203,19 @@
         (r.approved.length ? '<details class="card"><summary>Confirmed lately</summary><ul class="evidence">' + r.approved.map(function (a) { return '<li><strong>' + who(a) + '</strong><span>' + ({ live: 'Live person', photo: 'Profile photo', age: 'Age' }[a.dimension]) + ' · ' + esc(O.when(a.at)) + '</span>' + button('Take back', 'ckRevoke', { id: a.userId, k: a.dimension }, 'link', 'ckr:' + a.userId) + '</li>'; }).join('') + '</ul></details>' : '');
     });
   };
+  S.feedback = function () {
+    return O.loaded('Stars and bugs', [['afb', '/v1/admin/feedback', 'feedback']], function (r) {
+      if (!r) return empty('Reviews are not set up on this server yet.');
+      var item = function (f) { return '<article class="card"><div class="row"><h3>' + who(f) + '</h3>' + (f.stars ? O.feedbackStars(f.stars) : '') + '</div><p class="fb-text">' + esc(f.text) + '</p><p class="meta">' + esc([O.when(f.at), f.place, f.device].filter(Boolean).join(' · ')) + '</p>' + button('Done', 'fbDone', { id: f.id }, 'sec', 'fbd:' + f.id) + '</article>'; };
+      return '<div class="card"><div class="row"><h2>' + (r.count ? r.average.toFixed(1) + ' of 5' : 'No stars yet') + '</h2><span class="meta">' + r.count + (r.count === 1 ? ' rating' : ' ratings') + '</span></div>' + (r.count ? '<p class="meta">' + [5, 4, 3, 2, 1].map(function (n) { return n + '★ ' + r.stars[n - 1]; }).join(' &nbsp; ') + '</p>' : '') + '</div><h2 class="sect">Bugs (' + r.bugs.length + ')</h2>' + (r.bugs.length ? r.bugs.map(item).join('') : empty('No open bug reports.')) + '<h2 class="sect">Comments (' + r.ratings.length + ')</h2>' + (r.ratings.length ? r.ratings.map(item).join('') : empty('No comments.'));
+    });
+  };
+  O.DO.fbDone = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/admin/feedback/' + id + '/done', {}, 'fbd:' + id, 'Done', ['afb']); };
   function caseView(k) {
     var img = function (key, label) { return k.images[key] ? '<figure class="ck-ev"><img alt="' + esc(label) + '" src="data:image/jpeg;base64,' + k.images[key] + '"><figcaption>' + esc(label) + '</figcaption></figure>' : ''; }, r = k.report || {}, doc = k.kind === 'document', d = state.draft['ck-d'] || 'approve', c = function (id, t) { return '<label class="switch"><input type="checkbox" id="ck-' + id + '"> <span>' + t + '</span></label>'; };
     var pick = function (list) { return '<label for="ck-r">Reason</label><select id="ck-r">' + list.map(function (o) { return '<option value="' + o[0] + '">' + esc(o[1]) + '</option>'; }).join('') + '</select>'; };
     return button('← All checks', 'ckClose', {}, 'ghost back') + '<article class="card"><h3>' + who(k) + '</h3>' + (k.appealNote ? '<div class="msg"><span class="meta">Asks for another look:</span><br>' + esc(k.appealNote) + '</div>' : '') + (k.memberNote ? '<div class="msg"><span class="meta">They say:</span><br>' + esc(k.memberNote) + '</div>' : '') + '<div class="ck-evs">' + img('document', 'Document') + img('document_back', 'Back') + img('selfie', 'Live picture') + img('selfie_2', 'Live picture 2') + img('selfie_3', 'Live picture 3') + img('profile', 'Profile photo') + '</div>' +
-      (doc ? '<ul class="ck-report">' + fact('Printed lines', r.lines, 'read', 'none') + fact('18 or older, by the lines', r.adult, true, false) + fact('Face: document and live', r.portrait, 'yes', 'no') + (k.legalName ? fact('Name typed (' + k.legalName + ') and document', r.legalName, 'exact', 'mismatch') + fact('Profile name and document', r.profileName, 'exact', 'mismatch') : '') + fact('Used on another account', r.usedElsewhere, false, true) + '</ul><p class="meta">The computer only reads and compares. It cannot tell whether a document is genuine: look at the print, the edges, the photo and the font.</p>' : '') +
+      (doc ? '<ul class="ck-report">' + fact('Printed lines', r.lines, 'read', 'none') + fact('18 or older, by the lines', r.adult, true, false) + fact('Face: document and live', r.portrait, 'yes', 'no') + (k.legalName ? fact('Name typed (' + k.legalName + ') and document', r.legalName, 'exact', 'mismatch') + fact('Profile name and document', r.profileName, 'exact', 'mismatch') : '') + fact('Used on another account', r.usedElsewhere, false, true) + '</ul><p class="meta">There is no tested security profile for any country yet. The computer only reads and compares. It cannot tell whether a document is genuine: look at the print, the edges, the photo and the font.</p>' : '') +
       (k.signals.length ? '<p class="notice" role="note">' + k.signals.map(function (s) { return esc(SIG[s] || s); }).join('. ') + '.</p>' : '') +
       '<form data-form="ckDecide" id="ckDecide"><label for="ck-d">Result</label><select id="ck-d">' + [['approve', 'Confirm'], ['again', 'Ask for new pictures'], ['reject', 'Do not accept']].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === d ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>' +
       (d === 'approve' ? (doc ? c('document_photo_reviewed', 'I looked at the document and it looks genuine') + c('selfie_matches_document', 'The live picture and the document show the same person') + '<label for="ck-b">Date of birth on the document (used once, never saved)</label><input id="ck-b" type="date" required>' +
@@ -276,10 +285,10 @@
   var ADMIN_GROUPS = [
     ['People and safety', ['members', 'Reports and appeals']],
     ['Verification', ['Verification', 'Universities']],
-    ['Community and product', ['communities', 'updates', 'analytics']],
+    ['Community and product', ['feedback', 'communities', 'updates', 'analytics']],
   ];
   var clusterOf = function (k) { return CLUSTERS.filter(function (c) { return c[2].indexOf(k) >= 0; })[0]; };
-  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', identity: 'Checks done in a live meeting', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
+  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', feedback: 'What members say and what is broken', identity: 'Checks done in a live meeting', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
   O.addHub('profile', function () {
     var a = access() || O.accessHint();
     return a && (a.staffRoles.length) ? '<div class="card list admin-entry"><button type="button" class="rowlink stack" data-do="go" data-to="staff" data-arg="home"><span><strong>Admin</strong><small>Members, reports, reviews, communities, updates</small></span></button></div>' : '';
@@ -378,6 +387,6 @@
     }, 'release');
   };
   O.DO.otaRefresh = function () { OTA.m = null; OTA.err = ''; OTA.busy = false; otaLoad(); O.render(); };
-  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], checks: ['ckq'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
+  var FRESH = { directory: ['dirsub'], reports: ['mq:'], appeals: ['appeals'], checks: ['ckq'], feedback: ['afb'], identity: ['idq'], communities: ['commq'], analytics: ['analytics'] };
   O.DO.staffSection = function (el) { var k = el.getAttribute('data-k'); if (state.sub) { state.sub.arg = k; state.data.idPick = null; state.data.newCode = null; O.staleLike.apply(null, FRESH[k] || []); O.render(); } };
 }(window.Olora));

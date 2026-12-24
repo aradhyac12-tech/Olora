@@ -60,8 +60,8 @@ async function read(front: Uint8Array, back: Uint8Array | null): Promise<{ reada
   if (b) text = await lines(b, zone); if (!zone.readZone(text).ok) { f = decode(front); if (f) text = (await lines(f, zone)) || text; }
   return { readable: back ? !!b : !!f, text };
 }
-async function compare(front: Uint8Array, selfie: Uint8Array): Promise<{ portrait: boolean; toSelfie: number | null }> {
-  const seen = await look(front), a = await embed(seen), c = await embed(await look(selfie)); return { portrait: !!seen?.face, toSelfie: a && c ? similarity(a, c) : null };
+async function compare(front: Uint8Array, selfie: Uint8Array): Promise<{ portrait: boolean; toSelfie: number | null; portraitPoor: boolean }> {
+  const seen = await look(front), a = await embed(seen), c = await embed(await look(selfie)); const p = seen?.facts; return { portrait: !!seen?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
 }
 
 process.on('message', (j: Job) => {

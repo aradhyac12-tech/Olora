@@ -34,7 +34,7 @@ import { timingSafeEqual } from 'node:crypto';
 export interface TrustDeps {
   contact: ContactService; identity: IdentityService; directory: import('../directory/service.ts').DirectoryService; trust: TrustService; reports: ReportService; moderation: ModerationService;
   discovery: DiscoveryService; finding: FindingService; opportunities: OpportunityService; invites: InviteService; offnet: OffnetService; communities: CommunityService; onboarding: OnboardingService; outcomes: OutcomeService; analytics: AnalyticsService;
-  gate: Gate; checks: import('./checks/service.ts').ChecksService; tap: TapService; idv: IdentityVerificationService;
+  gate: Gate; checks: import('./checks/service.ts').ChecksService; feedback: import('../admin/feedback.ts').FeedbackService; tap: TapService; idv: IdentityVerificationService;
   members: AdminMembersService; releases: AppReleaseService; phone: OwnContactService; push?: PushService; email?: import("../email/service.ts").EmailDispatchService;
   capabilities: { emailDelivery: boolean; phoneDelivery: boolean; telegramSecret: string; identityReview: 'manual' | 'provider' | 'unavailable'; requireVerifiedContact: boolean; requireAccountSetup: boolean };
 }
@@ -223,9 +223,16 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/checks/live/:id/cancel', S.Empty, 'live', (r, _b, id) => d.checks.cancelLive(r.userId, id));
   write('POST', '/v1/checks/photo/review', S.PhotoReviewBody, 'review', (r, b) => d.checks.askPhotoReview(r.userId, b.note ?? null), { status: 201, limit: ['photoreview', 3, DAY] });
   write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null }), { status: 201, bodyLimit: 3_900_000, limit: ['document', 6, DAY] });
+  write('POST', '/v1/checks/document/again', S.DocumentAgainBody, 'document', (r, b) => d.checks.againDocument(r.userId, b.front ? bytes(b.front) : null, b.back ? bytes(b.back) : null), { bodyLimit: 3_900_000, limit: ['document', 6, DAY] });
   write('POST', '/v1/checks/document/cancel', S.Empty, 'document', (r) => d.checks.cancelDocument(r.userId));
   write('PUT', '/v1/checks/shown', S.ShownBody, 'checks', (r, b) => d.checks.setShown(r.userId, b.dimension, b.shown));
   write('POST', '/v1/checks/remove', S.DimensionBody, 'checks', (r, b) => d.checks.remove(r.userId, b.dimension));
+  // Stars and bug reports: read by administrators inside Olora, never mailed
+  get('/v1/feedback', 'feedback', (r) => d.feedback.mine(r.userId));
+  write('PUT', '/v1/feedback/rating', S.RatingBody, 'feedback', (r, b) => d.feedback.rate(r.userId, b), { limit: ['rating', 40, DAY] });
+  write('POST', '/v1/feedback/bug', S.BugBody, 'feedback', (r, b) => d.feedback.bug(r.userId, b), { status: 201, limit: ['bug', 10, DAY] });
+  get('/v1/admin/feedback', 'feedback', (r) => d.feedback.list(r.userId));
+  write('POST', '/v1/admin/feedback/:id/done', S.Empty, 'feedback', (r, _b, id) => d.feedback.done(r.userId, id));
   get('/v1/profile/gender', 'gender', (r) => d.checks.gender(r.userId));
   write('PUT', '/v1/profile/gender', S.GenderBody, 'gender', (r, b) => d.checks.setGender(r.userId, b));
   get('/v1/review/checks', 'review', (r) => d.checks.queue(r.userId));

@@ -119,3 +119,8 @@ export const CaseDecisionBody = z.discriminatedUnion('decision', [
 export const CheckRevokeBody = z.object({ dimension: z.enum(['live', 'photo', 'age']), reasonCode: z.enum(['new_evidence', 'issued_in_error', 'impersonation_confirmed']) }).strict();
 export const SignalSeenBody = z.object({ id: z.number().int().positive() }).strict();
 export const GenderBody = z.object({ value: z.enum(['man', 'woman', 'self_described', 'not_said']).nullable(), selfText: line(1, 40).optional(), shown: z.boolean() }).strict();
+// Stars for the app, bug reports (admin/feedback.ts)
+export const RatingBody = z.object({ stars: z.number().int().min(1).max(5), text: z.string().max(1000).optional(), device: z.string().max(160).optional() }).strict();
+export const BugBody = z.object({ text: z.string().min(5).max(1000), place: z.string().max(40).optional(), device: z.string().max(160).optional() }).strict();
+// One picture of a document again, without starting over
+export const DocumentAgainBody = z.object({ front: b64(1_400_000).optional(), back: b64(1_400_000).optional() }).strict().refine((x) => !!x.front || !!x.back);

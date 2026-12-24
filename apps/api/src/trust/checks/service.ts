@@ -25,7 +25,7 @@ export interface CheckView { status: CheckStatus; reason: string | null; verifie
 export interface ChecksView {
   available: { photo: boolean; document: boolean }; live: CheckView; photo: CheckView & { hasPhoto: boolean; canAskReview: boolean }; age: CheckView & { hold: boolean };
   identity: { status: CheckStatus; reason: string | null; verifiedAt: string | null; expiresAt: string | null };
-  document: { id: string; status: string; reason: string | null; docType: string; wantsIdentity: boolean; canAppeal: boolean } | null;
+  document: { id: string; status: string; reason: string | null; docType: string; wantsIdentity: boolean; canAppeal: boolean; /** Only a clearer picture of the document is missing. */ livePassed: boolean } | null;
   session: { id: string; purpose: 'photo' | 'document'; status: string } | null;
 }
 export interface LiveView { id: string; status: 'open' | 'processing'; step: Step | null; n: number; of: number; expiresAt: string }
@@ -65,6 +65,8 @@ export class ChecksService extends BaseService {
     const r = await c.query(`SELECT dimension FROM trust_checks WHERE user_id = $1 AND dimension <> 'age' AND status IN ('processing','under_review')`, [userId]); for (const x of r.rows) await this.set(c, userId, asStr(x.dimension) as Dimension, 'needs_action', { reason, event: 'not_confirmed' });
   }
   private async statusOf(c: PgQueryable, userId: string, dim: Dimension): Promise<string> { const r = await c.query('SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = $2', [userId, dim]); return r.rows[0] ? asStr(r.rows[0].status) : 'not_started'; }
+  /** The birth date from the printed lines, only as a code bound to this case, to compare with the date the reviewer reads on the page. Two readings must agree. Removed with the decision. */
+  private dobCode(caseId: string, d: { y: number; m: number; d: number }): string { return createHmac('sha256', this.fpKey!).update(`dob\0${caseId}\0${d.y}-${d.m}-${d.d}`).digest('hex'); }
   /** Things that ended because time passed. Every read does this first, so nothing can look current when it is not. */
   private async lapse(c: PgQueryable, userId: string): Promise<void> {
     const s = await c.query(`UPDATE live_sessions SET status = 'expired', result_code = CASE WHEN status = 'processing' THEN 'interrupted' ELSE 'too_slow' END, finished_at = now()
@@ -95,7 +97,7 @@ export class ChecksService extends BaseService {
       const age = of('age'), rejected = d?.status === 'rejected';
       return ok({ available: { photo: this.vision.configured, document: this.vision.configured && this.ring !== null },
         live: view(of('live')), photo: { ...view(of('photo')), hasPhoto: !!avatar.rows[0], canAskReview: await this.mayAskReview(c, userId) }, age: { ...view(age), hold: age?.age_hold === true }, identity,
-        document: d ? { id: asStr(d.id), status: asStr(d.status), reason: optStr(d.reason_code), docType: asStr(d.doc_type), wantsIdentity: d.wants_identity === true, canAppeal: rejected && !d.appeal_note } : null,
+        document: d ? { id: asStr(d.id), status: asStr(d.status), reason: optStr(d.reason_code), docType: asStr(d.doc_type), wantsIdentity: d.wants_identity === true, canAppeal: rejected && !d.appeal_note, livePassed: (d.report as { livePassed?: boolean }).livePassed === true } : null,
         session: s ? { id: asStr(s.id), purpose: asStr(s.purpose) as 'photo' | 'document', status: asStr(s.status) } : null });
     });
   }
@@ -127,7 +129,8 @@ export class ChecksService extends BaseService {
     const out = await this.tx<LiveView>('checks.live.frame', async (c) => {
       await this.lapse(c, userId);
       const cur = await c.query(`SELECT * FROM live_sessions WHERE id = $1 AND user_id = $2 FOR UPDATE`, [id, userId]), s = cur.rows[0] as Row | undefined;
-      if (!s) return fail('NOT_FOUND'); if (s.status !== 'open' || Number(s.step) !== n - 1) return fail('INVALID_STATE'); // each movement is answered once, in order
+      if (!s) return fail('NOT_FOUND'); const sent = s.frame_hashes as string[]; if (Number(s.step) === n && sent[n - 1] === hash && (s.status === 'open' || s.status === 'processing')) return ok(this.liveView(s)); // the same picture sent again because the first answer was lost
+      if (s.status !== 'open' || Number(s.step) !== n - 1) return fail('INVALID_STATE'); // each movement is answered once, in order
       const mem = this.frames.get(id); if (!mem || mem.list.length !== n - 1) { await this.failed(c, s, 'interrupted'); return ok({ ...this.liveView(s), status: 'processing', step: null }); } // the server restarted in between
       const again = await c.query(`SELECT 1 FROM live_sessions WHERE frame_hashes && ARRAY[$1]::text[] LIMIT 1`, [hash]);
       if (again.rows[0]) { await this.signal(c, userId, 'replayed_picture'); await this.failed(c, s, 'picture_reused'); return ok({ ...this.liveView(s), status: 'processing', step: null }); } // a camera never makes the same file twice
@@ -158,6 +161,7 @@ export class ChecksService extends BaseService {
   }
   private async broke(s: Row, e: unknown): Promise<void> {
     this.log.error('checks.pictures.failed', errFields(e)); this.frames.delete(asStr(s.id));
+    if (s.purpose === 'document') { const p = await this.pool.query(`SELECT status FROM live_sessions WHERE id = $1`, [s.id]).catch(() => null); if (p?.rows[0]?.status === 'passed') return this.stuck(asStr(s.user_id), asStr(s.case_id), e); }
     await this.tx('checks.pictures.failed', async (c) => { const cur = await c.query(`SELECT status FROM live_sessions WHERE id = $1 FOR UPDATE`, [s.id]); if (cur.rows[0]?.status === 'processing') await this.failed(c, s, e instanceof VisionBusy ? 'busy' : 'try_later'); return ok(null); });
   }
 
@@ -237,6 +241,20 @@ export class ChecksService extends BaseService {
       return ok({ id });
     }, fail('DUPLICATE_OPEN'));
   }
+  /** One clearer picture for a case that is waiting for it. The live pictures and the other side stay. */
+  async againDocument(userId: string, front: Buffer | null, back: Buffer | null): Promise<Out<{ sent: true }>> {
+    if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE'); if ((!front && !back) || [front, back].some((b) => b && !jpegOk(b, MAX_DOC_BYTES, 500))) return fail('INVALID_INPUT');
+    let id = ''; const out = await this.tx<{ sent: true }>('checks.document.again', async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); await this.lapse(c, userId);
+      const k = (await c.query(`SELECT id, doc_type FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status = 'capturing' AND report->>'livePassed' = 'true' FOR UPDATE`, [userId])).rows[0]; if (!k || (back && k.doc_type !== 'national_id')) return fail('INVALID_STATE');
+      id = asStr(k.id); if (front) await this.store(c, id, 'document', front); if (back) await this.store(c, id, 'document_back', back); await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now() WHERE id = $1`, [id]); return ok({ sent: true as const });
+    });
+    if (out.ok) { const w: Promise<void> = this.readDocument(userId, id).catch((e) => this.stuck(userId, id, e)).finally(() => this.working.delete(w)); this.working.add(w); }
+    return out;
+  }
+  private async stuck(userId: string, caseId: string, e: unknown): Promise<void> {
+    this.log.error('checks.document.failed', errFields(e)); await this.tx('checks.document.stuck', async (c) => { const r = await c.query(`UPDATE review_cases SET status = 'capturing', reason_code = $2 WHERE id = $1 AND status = 'processing' RETURNING 1`, [caseId, e instanceof VisionBusy ? 'busy' : 'try_later']); if (r.rows[0] && (await this.statusOf(c, userId, 'age')) !== 'verified') await this.set(c, userId, 'age', 'needs_action', { reason: 'try_later', event: 'interrupted' }); return ok(null); });
+  }
   async cancelDocument(userId: string): Promise<Out<{ cancelled: true }>> {
     if (!validIds(userId)) return fail('NOT_FOUND');
     return this.tx<{ cancelled: true }>('checks.document.cancel', async (c) => {
@@ -253,14 +271,23 @@ export class ChecksService extends BaseService {
     const sid = asStr(s.id), userId = asStr(s.user_id), caseId = asStr(s.case_id), list = this.frames.get(sid)!.list, steps = s.steps as Step[];
     const x = await this.vision.live(list, null), miss = followed(steps, x.frames) ?? (samePersonThroughout(x) ? null : 'face_changed');
     if (miss) { this.frames.delete(sid); await this.tx('checks.document.live', async (c) => { await this.failed(c, s, miss); return ok(null); }); return; } // the document stays; only the live pictures are taken again
-    const rows = (await this.pool.query('SELECT * FROM case_files WHERE case_id = $1', [caseId])).rows as Row[], file = (k: string) => { const f = rows.find((r) => r.kind === k); return f ? this.read(caseId, f) : null; }, front = file('document'); if (!front) throw new Error('case without a document');
-    const f = await this.vision.document(front, file('document_back'), list[0]!), z = readZone(f.text, this.clock()), zone = z.ok ? z.zone : null; this.frames.delete(sid);
+    const odd = s.result_code === 'virtual_camera';
+    const go = await this.tx<boolean>('checks.document.livepassed', async (c) => { const k = await c.query(`SELECT status FROM review_cases WHERE id = $1 FOR UPDATE`, [caseId]); await c.query(`UPDATE live_sessions SET status = 'passed', finished_at = now() WHERE id = $1`, [sid]); if (k.rows[0]?.status !== 'processing') return ok(false); await this.store(c, caseId, 'selfie', list[0]!); await c.query(`UPDATE review_cases SET report = jsonb_build_object('live', $2::text, 'livePassed', true) WHERE id = $1`, [caseId, odd ? 'unusual_camera' : 'followed']); return ok(true); });
+    this.frames.delete(sid); if (go.ok && go.value) await this.readDocument(userId, caseId);
+  }
+  /** Reads the document of a case whose live pictures already passed. Runs again after a clearer picture, without asking for the face again. */
+  private async readDocument(userId: string, caseId: string): Promise<void> {
+    const rows = (await this.pool.query('SELECT * FROM case_files WHERE case_id = $1', [caseId])).rows as Row[], file = (k: string) => { const f = rows.find((r) => r.kind === k); return f ? this.read(caseId, f) : null; }, front = file('document'), selfie = file('selfie'); if (!front || !selfie) throw new Error('case without pictures');
+    const f = await this.vision.document(front, file('document_back'), selfie), z = readZone(f.text, this.clock()), zone = z.ok ? z.zone : null;
     await this.tx('checks.document.finish', async (c) => {
       const cur = await c.query(`SELECT * FROM review_cases WHERE id = $1 FOR UPDATE`, [caseId]), k = cur.rows[0] as Row | undefined, u = await c.query(`SELECT display_name FROM users WHERE id = $1`, [userId]); if (!k || k.status !== 'processing') return ok(null);
-      await c.query(`UPDATE live_sessions SET status = 'passed', finished_at = now() WHERE id = $1`, [sid]);
+      const had = k.report as { live?: string; again?: number }, tries = had.again ?? 0;
       const back = (code: string) => c.query(`UPDATE review_cases SET status = 'needs_action', reason_code = $2, decided_at = now() WHERE id = $1`, [caseId, code]), age = async (to: 'needs_action' | 'under_review', reason: string | null, hold?: boolean) => { const a = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = 'age'`, [userId]); if (a.rows[0]?.status !== 'verified' || hold) await this.set(c, userId, 'age', to, { reason, hold, event: to === 'under_review' ? 'sent_to_reviewer' : 'not_accepted' }); };
       if (!f.readable) { await back('document_unreadable'); await age('needs_action', 'document_unreadable'); return ok(null); }
       if (zone && outOfDate(zone, this.clock())) { await back('document_expired'); await age('needs_action', 'document_expired'); return ok(null); }
+      // Unclear is not wrong. Up to twice the person is asked for one better picture and everything else is kept; after that a reviewer looks at what there is.
+      const unclear = !zone && (k.doc_type === 'passport' || z.ok === false && z.reason === 'zone_unclear') ? 'lines_unreadable' : !f.portrait || f.portraitPoor ? 'portrait_unclear' : null;
+      if (unclear && tries < 2) { await c.query(`UPDATE review_cases SET status = 'capturing', reason_code = $2, report = report || jsonb_build_object('again', $3::int), created_at = now() WHERE id = $1`, [caseId, unclear, tries + 1]); await age('needs_action', unclear); return ok(null); }
       const typed = this.readName(k), names = (n: string) => { const t = tokens(n); return { given: t.slice(0, -1).join(' ') || t[0] || '', family: t[t.length - 1] ?? '' }; }; let same = false;
       // Any order of the same words is the same name here; everything short of that is a person's decision.
       const compare = (n: string | null) => { if (!n || !zone) return null; const a = tokens(n).sort().join(' '), b = tokens(`${zone.given} ${zone.surname}`).sort().join(' '); return a === b ? 'exact' : matchLegalName(names(n), { given: zone.given, family: zone.surname }, undefined); };
@@ -269,8 +296,8 @@ export class ChecksService extends BaseService {
         await c.query(`INSERT INTO document_prints (fingerprint, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [fp, userId]);
         same = !!(await c.query(`SELECT 1 FROM document_prints WHERE fingerprint = $1 AND user_id <> $2 LIMIT 1`, [fp, userId])).rows[0]; if (same) await this.signal(c, userId, 'document_on_other_account');
       }
-      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compare(typed), profileName: compare(asStr(u.rows[0]!.display_name)), portrait: f.portrait ? likeness(f.toSelfie) : 'none', usedElsewhere: same, live: s.result_code === 'virtual_camera' ? 'unusual_camera' : 'followed' };
-      await this.store(c, caseId, 'selfie', list[0]!);
+      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compare(typed), profileName: compare(asStr(u.rows[0]!.display_name)), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), usedElsewhere: same, live: had.live ?? 'followed', support: zone ? 'lines_only' : 'none', // a poor printed photo is "cannot tell", never "someone else"
+        ...(zone && this.fpKey ? { dob: this.dobCode(caseId, zone.dob) } : {}) };
       await c.query(`UPDATE review_cases SET status = 'under_review', report = $2::jsonb, reason_code = NULL, submitted_at = now(), delete_images_at = now() + make_interval(days => $3::int) WHERE id = $1`, [caseId, JSON.stringify(report), IMAGE_DAYS]);
       await age('under_review', null, isAdult === false ? true : undefined); // a document that says "under 18" closes everything involving other members at once; a person then decides
       await this.tellReviewers(c, caseId, userId);
@@ -323,7 +350,7 @@ export class ChecksService extends BaseService {
       const images: CaseDetail['images'] = {}; for (const f of (await c.query('SELECT * FROM case_files WHERE case_id = $1', [id])).rows as Row[]) images[asStr(f.kind) as 'document'] = this.read(id, f).toString('base64');
       if (k.kind === 'photo' && k.photo_sha256) { const a = await c.query(`SELECT image FROM user_avatars WHERE user_id = $1`, [k.user_id]); if (a.rows[0]) images.profile = (a.rows[0].image as Buffer).toString('base64'); }
       const s = await c.query(`SELECT kind FROM integrity_signals WHERE user_id = $1 AND seen_at IS NULL`, [k.user_id]); await trustAudit(c, 'check_evidence_viewed', actorId, 'review_case', id);
-      return ok({ ...this.item(k, actorId), report: k.report as Record<string, unknown>, legalName: this.readName(k), appealNote: optStr(k.appeal_note), memberNote: optStr(k.member_note), wantsPhoto: k.kind === 'photo' && k.photo_sha256 !== null, images, signals: s.rows.map((r) => asStr(r.kind)), deleteAt: iso(k.delete_images_at)! });
+      return ok({ ...this.item(k, actorId), report: Object.fromEntries(Object.entries(k.report as Record<string, unknown>).filter(([x]) => x !== 'dob')), legalName: this.readName(k), appealNote: optStr(k.appeal_note), memberNote: optStr(k.member_note), wantsPhoto: k.kind === 'photo' && k.photo_sha256 !== null, images, signals: s.rows.map((r) => asStr(r.kind)), deleteAt: iso(k.delete_images_at)! });
     });
   }
   async escalate(actorId: string, id: string): Promise<Out<{ escalated: true }>> {
@@ -335,7 +362,7 @@ export class ChecksService extends BaseService {
     return this.tx<{ status: string }>('checks.case.decide', async (c) => {
       const g = await this.gate(c, actorId, id); if (!g.ok) return g; const k = g.value, userId = asStr(k.user_id), admin = await hasRole(c, actorId, 'admin'), photo = k.kind === 'photo', before = k.status;
       if (k.reviewer_id !== actorId) return fail('FORBIDDEN'); // whoever decides has opened the pictures
-      const close = async (status: 'approved' | 'rejected' | 'needs_action', reason: string | null) => { await c.query(`UPDATE review_cases SET status = $2, reason_code = $3, decided_at = now() WHERE id = $1`, [id, status, reason]); await trustAudit(c, `check_${status}`, actorId, 'review_case', id, { kind: asStr(k.kind), from: asStr(before), to: status, reason }); await notify(c, 'check_decided', userId, id); return ok({ status }); };
+      const close = async (status: 'approved' | 'rejected' | 'needs_action', reason: string | null) => { await c.query(`UPDATE review_cases SET status = $2, reason_code = $3, decided_at = now(), report = report - 'dob' WHERE id = $1`, [id, status, reason]); await trustAudit(c, `check_${status}`, actorId, 'review_case', id, { kind: asStr(k.kind), from: asStr(before), to: status, reason }); await notify(c, 'check_decided', userId, id); return ok({ status }); };
       const ended = async (code: string) => { // identity follows only when it was asked for, and never touches an identity confirmed in another way
         if (k.wants_identity !== true) return; const i = await c.query(`SELECT status FROM identity_checks WHERE user_id = $1 FOR UPDATE`, [userId]), from = i.rows[0] ? asStr(i.rows[0].status) : 'none'; if (from === 'verified') return;
         await c.query(`INSERT INTO identity_checks (user_id, status, reason_code, reviewer_id, decided_at) VALUES ($1,'rejected',$2,$3,now()) ON CONFLICT (user_id) DO UPDATE SET status = 'rejected', reason_code = EXCLUDED.reason_code, reviewer_id = EXCLUDED.reviewer_id, decided_at = now(), updated_at = now()`, [userId, code, actorId]); await verificationEvent(c, { userId, dimension: 'identity', event: 'reject', from, to: 'rejected', actorId, reason: code }); };
@@ -353,7 +380,8 @@ export class ChecksService extends BaseService {
         return close('approved', null);
       }
       if (!['document_photo_reviewed', 'selfie_matches_document'].every((x) => d.confirmed.includes(x))) return fail('INVALID_INPUT');
-      const years = ageOn(d.dateOfBirth ?? '', this.clock()), rep = k.report as { adult?: boolean | null }; if (years === null) return fail('INVALID_INPUT');
+      const years = ageOn(d.dateOfBirth ?? '', this.clock()), rep = k.report as { adult?: boolean | null; dob?: string }; if (years === null) return fail('INVALID_INPUT');
+      if (rep.dob && this.fpKey) { const [y, m, dd] = d.dateOfBirth!.split('-').map(Number) as [number, number, number]; if (this.dobCode(id, { y, m, d: dd }) !== rep.dob) return fail('DATES_DIFFER'); } // the page and the printed lines disagree: nobody picks the convenient one
       if (years < MIN_ADULT_AGE) { await this.set(c, userId, 'age', 'rejected', { reason: 'under_18', hold: true, event: 'reject', actor: actorId }); await ended('under_18'); return close('rejected', 'under_18'); }
       if (rep.adult === false && !admin) return fail('INVALID_STATE'); // the printed lines say otherwise: an administrator has to settle that
       const print = await c.query(`UPDATE document_prints p SET approved = true WHERE p.user_id = $1 AND p.created_at >= $2 AND NOT EXISTS (SELECT 1 FROM document_prints o WHERE o.fingerprint = p.fingerprint AND o.approved AND o.user_id <> p.user_id) RETURNING 1`, [userId, k.created_at]);

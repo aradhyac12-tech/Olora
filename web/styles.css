@@ -912,3 +912,11 @@ canvas.orb3d{display:block;width:100%;height:min(92vw,420px);touch-action:none;c
 .ck-report{margin:0 0 12px;padding:0;list-style:none}.ck-report li{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--line)}.ck-report strong{text-align:right}.ck-report .bad{color:var(--err)}.ck-report .ok{color:var(--ok)}
 .ck-act button{min-height:48px}
 .ck-two{margin:12px 0;padding:0;list-style:none}.ck-two li{display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);color:var(--text-2)}.ck-two li.ok strong{color:var(--ok)}
+
+/* stars for the app, bug reports */
+dialog.sheet.fb h2{margin:4px 0 8px;text-align:center}dialog.sheet.fb textarea{user-select:text;-webkit-user-select:text;touch-action:auto}dialog.sheet.fb p{margin:0;padding:0;font-size:.875rem}
+.fb-stars{display:flex;justify-content:center;gap:4px}dialog.sheet .fb-star{width:48px;height:48px;min-height:48px;margin:0;padding:8px;border:0;background:none;color:var(--line);transition:transform .12s ease-out}.fb-star svg{display:block;width:32px;height:32px;fill:currentColor;stroke:var(--text-2);stroke-width:1.2;stroke-linejoin:round}dialog.sheet .fb-star.on{color:#f0b429}.fb-star:active{transform:scale(.88)}
+.fb-word{min-height:1.5em;text-align:center}.fb-err{min-height:1.2em;color:var(--err)}.fb-mini{color:#b77900;letter-spacing:1px}.fb-mini i{color:var(--line);font-style:normal}@media(prefers-reduced-motion:reduce){.fb-star{transition:none}}
+.fb-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.ck-frame{position:relative;width:100%;max-width:420px;aspect-ratio:3/2;margin:0 auto;overflow:hidden;border-radius:14px;background:#000}.ck-frame video{width:100%;height:100%;object-fit:cover}.ck-frame i{position:absolute;inset:5%;border:2px solid #fff;border-radius:10px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
+.ck-file{display:inline-flex;position:relative;align-items:center;min-height:44px;margin:0;text-decoration:underline;cursor:pointer}.ck-file input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.ck-file:focus-within{outline:2px solid var(--accent,#8b7bff);outline-offset:2px}
