@@ -194,6 +194,7 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/admin/members/search', S.MemberSearchBody, 'result', (r, b) => d.members.search(r.userId, b), { limit: ['adminsearch', 120, 10 * MIN] });
   get('/v1/admin/members/:id', 'member', (r) => d.members.detail(r.userId, pid(r)));
   write('POST', '/v1/admin/members/:id/block', S.BlockMemberBody, 'member', (r, b, id) => d.members.block(r.userId, id, b), { limit: ['adminblock', 60, HOUR] });
+  write('POST', '/v1/admin/members/:id/role', S.MemberRoleBody, 'member', (r, b, id) => d.members.setRole(r.userId, id, b.role, b.on), { limit: ['adminrole', 30, HOUR] });
   write('POST', '/v1/admin/members/:id/unblock', S.LiftBody, 'member', (r, b, id) => d.members.unblock(r.userId, id, b.reason), { limit: ['adminblock', 60, HOUR] });
 
   // ---------------------------------------------------------------- university directory (local data only) and the universities a person lists

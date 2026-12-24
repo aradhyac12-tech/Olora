@@ -42,7 +42,8 @@ export const WebPushRemoveBody = z.object({ endpoint: z.string().url().max(1024)
 export const PushTokenBody = z.object({ token: z.string().min(20).max(4096) }).strict();
 export const PasswordAddBody = z.object({ code: z.string().regex(/^[0-9]{6}$/), password: z.string().min(10).max(128) }).strict();
 export const PhoneBody = z.object({ phone: line(1, 32).nullable() }).strict();
-export const MemberSearchBody = z.object({ query: line(0, 120).optional(), blockedOnly: z.boolean().optional(), offset: z.number().int().min(0).max(100000).optional() }).strict();
+export const MemberRoleBody = z.object({ role: z.enum(['admin', 'identity_reviewer']), on: z.boolean() }).strict();
+export const MemberSearchBody = z.object({ query: line(0, 120).optional(), blockedOnly: z.boolean().optional(), staffOnly: z.boolean().optional(), offset: z.number().int().min(0).max(100000).optional() }).strict();
 export const BlockMemberBody = z.object({ reason: text(3, 500), days: z.number().int().min(1).max(90).optional() }).strict();
 export const AppealBody = z.union([
   z.object({ actionId: uuid, reason: text(10, 1000) }).strict(),

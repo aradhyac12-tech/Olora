@@ -23,7 +23,7 @@
     state.conns = state.profile = state.blocks = null; state.load = {}; state.data = Object.create(null); state.draft = {}; state.checks = Object.create(null);
     csrfSet(''); state.pending = Object.create(null); state.connFilter = 'all'; state.changed = Object.create(null); forget();
     state.policy = state.inbox = null; state.consentManage = state.allUpdates = state.checkAccount = false; state.moderation = null; state.fresh = Object.create(null); marking = null;
-    stopTelegram(); state.setupInfo = null; state.secSent = null; try { localStorage.removeItem('olora.setupOk'); localStorage.removeItem('olora.access'); } catch (e) { /* ignore */ }
+    stopTelegram(); state.setupInfo = null; state.secSent = null; try { localStorage.removeItem('olora.setupOk'); localStorage.removeItem('olora.access'); localStorage.removeItem('olora.staff'); } catch (e) { /* ignore */ }
     state.step = null; state.country = null; state.setupView = null; state.inboxFilter = null; state.orbMin = false; state.orbMode = 'all'; state.orbListOpen = false; state.moreOpen = false;
     Object.keys(state.loadVersion).forEach(function (k) { state.loadVersion[k] += 1; }); // late answers for the previous person are ignored
     resetHooks.forEach(function (f) { f(); });
@@ -36,7 +36,7 @@
   var FIELD = { profile: 'profile', conns: 'conns', intros: 'list', inbox: 'inbox', blocks: 'blocks', policy: 'policy' };
   var KEPT = ['profile', 'conns']; // only these two are written to the device; introduction messages and updates are never stored here
   // More saved answers for the same person (people on Home, insights), so a cold server never leaves the Home empty. Same rules as above: this person only, two weeks, wiped on sign-out.
-  var appRan = false, awake = { ok: false, at: 0, busy: false, waiters: [] }, WARM = 'olora.warm', WARM_KEYS = ['week'];
+  var appRan = false, awake = { ok: false, at: 0, busy: false, waiters: [] }, WARM = 'olora.warm', WARM_KEYS = ['week', 'trust', 'finding', 'notifprefs', 'uniMine', 'mydisc']; // own settings and status, so that these screens open with their buttons; never documents, messages or sessions
   function warmGet(name) { var c = load(WARM), s = load(KEY); if (!c || !s || c.userId !== s.userId || !c.data || !(Date.now() - c.at < CACHE_MS)) return null; if (s.expiresAt && new Date(s.expiresAt).getTime() <= Date.now()) return null; return c.data[name] || null; }
   function warmSet(name, v) { var s = load(KEY); if (!s || !s.userId || v === undefined || v === null) return; var c = load(WARM); if (!c || c.userId !== s.userId) c = { userId: s.userId, at: Date.now(), data: {} }; c.data[name] = v; c.at = Date.now(); save(WARM, c); }
   function forget() { try { localStorage.removeItem(WARM); localStorage.removeItem(CACHE); } catch (e) { /* storage unavailable */ } }
@@ -52,7 +52,7 @@
     var data = {}; KEPT.forEach(function (k) { if (!state.changed[k] && state[FIELD[k]]) data[k] = state[FIELD[k]]; });
     save(CACHE, { userId: s.userId, at: Date.now(), data: data });
   }
-  var ACCESS_KEY = 'olora.access';
+  var ACCESS_KEY = 'olora.staff'; // its own name: "olora.access" belongs to the permission step (network.js), which used to overwrite this and make the Admin button come late
   function rememberAccess() { try { var t = state.data.trust, s = load(KEY); if (t && t.access && s && s.userId) localStorage.setItem(ACCESS_KEY, JSON.stringify({ who: s.userId, roles: t.access.staffRoles || [], inst: !!t.access.institutionAdmin })); } catch (e) { /* a hint only */ } }
   /** What this device last learned about staff access, so the profile does not grow new cards after it first paints. Never used to allow anything. */
   function accessHint() { try { var h = JSON.parse(localStorage.getItem(ACCESS_KEY) || 'null'), s = load(KEY); return h && s && h.who === s.userId ? { staffRoles: h.roles || [], institutionAdmin: !!h.inst } : null; } catch (e) { return null; } }
@@ -433,6 +433,14 @@
   function skeleton(title, shape) { return (title ? '<h2 class="sect">' + esc(title) + '</h2>' : '') + waiting(SHAPE[shape || 'people']()); }
   /** A whole tab, for a launch with nothing saved on the device yet. */
   function skeletonPage(tab) {
+    // The thread, the orb and the introduction picture stay on screen while the server wakes: only what has to come from it is a placeholder.
+    var say = '<p class="lead" role="status">Connecting to Olora…</p>';
+    if (tab === 'home') return { top: '<header class="page"><h1 tabindex="-1" data-heading>' + esc(greeting()) + '</h1></header><section class="card home-moment" data-mood="loading" aria-label="Your network">' + thread(0) + say + '</section>', rest: SHAPE.list(2) };
+    if (tab === 'connections' && window.Olora.orbWaiting) return { top: pageHead('Connections', 'People you know. Both of you confirm.') + window.Olora.orbWaiting(), rest: SHAPE.people(3) };
+    if (tab === 'introductions') return { top: pageHead('Introduction', 'Nobody is introduced until each person agrees.') + '<div class="constel-slot"></div>', rest: SHAPE.intros(1) };
+    return { top: '', rest: placeholders(tab) };
+  }
+  function placeholders(tab) {
     var title = '<span class="sk-title">' + bar('sk-h1') + '</span>';
     if (tab === 'home') return '<span class="sk-title">' + bar('sk-h1') + '</span>' + bar('w55') + SHAPE.list(2);
     if (tab === 'connections') return title + '<span class="sk-seg">' + times(4, function () { return bar(); }) + '</span>' + SHAPE.people(3);
@@ -443,8 +451,8 @@
   /** The header and tabs, as they will be, around placeholders for the chosen tab. */
   var waitingSince = 0; // so that a redraw part-way through does not start the "still connecting" delay again
   function loadingView() {
-    if (!waitingSince) waitingSince = Date.now();
-    return chrome('<div class="view-shell" data-loading>' + waiting(skeletonPage(state.tab)) +
+    if (!waitingSince) waitingSince = Date.now(); var pg = skeletonPage(state.sub ? 'sub' : state.tab);
+    return chrome('<div class="view-shell" data-loading>' + pg.top + waiting(pg.rest) +
       '<p class="meta center sk-slow' + (Date.now() - waitingSince >= 6000 ? ' now' : '') + '">Still connecting. The server may be waking up, which can take a minute.</p></div>', false);
   }
   /** Shown when the server could not be reached and saved or earlier data is on screen. */
@@ -453,6 +461,12 @@
     if (!old.length) return '';
     var why = state.load[old[0]].slice(4);
     return '<div class="offline" role="status"><span>' + esc(why === 'NETWORK' ? 'Cannot reach the server.' : status(why)) + ' Showing what was last loaded.</span><button type="button" class="sec small" data-do="refresh">Try again</button></div>';
+  }
+  /** Once the first screen stands and the server is awake, the screens behind it are asked for quietly, one after another, so they open with all their buttons. Once per launch. */
+  var AHEAD = [['trust', '/v1/trust', 'trust'], ['checks', '/v1/checks', 'checks'], ['finding', '/v1/finding', 'finding'], ['phone', '/v1/contact/phone', 'contact'], ['security', '/v1/account/security', 'security'], ['notifprefs', '/v1/notifications/preferences', 'preferences'], ['uniMine', '/v1/me/universities', 'universities'], ['mydisc', '/v1/profile/discovery', 'discovery']], aheadFor = null;
+  function ahead() {
+    if (aheadFor === state.owner || state.load.profile !== 'ok') return; var who = aheadFor = state.owner, i = 0;
+    (function next() { setTimeout(function () { if (state.owner !== who || i >= AHEAD.length) return; var a = AHEAD[i]; if (document.hidden || awake.busy) return next(); i++; if (!state.load[a[0]]) res(a[0], a[1], a[2]); next(); }, i ? 350 : 1500); }());
   }
   /** Ask again for everything that could not be refreshed. */
   function retryOld() {
@@ -592,7 +606,8 @@
     var known = (c || []).filter(function (x) { return x.status === 'confirmed'; }).length;
     var waitI = n ? n.waiting.introductions : 0, waitC = n ? n.waiting.connections : 0, unread = n ? n.unread : 0;
     var text, mood;
-    if ((!n || !c) && !errs) { mood = 'loading'; text = 'Loading your network…'; }
+    if (!c && !errs) { mood = 'loading'; text = 'Connecting to Olora…'; }
+    else if (c && !n) { mood = known ? 'quiet' : 'empty'; text = known ? 'You have ' + (known === 1 ? 'one confirmed connection.' : known + ' confirmed connections.') : 'Your network starts with people you know.'; } // the people are known from last time; what is waiting is not, so nothing is said about it
     else if (waitI > 0) { mood = 'waiting'; text = waitI === 1 ? 'One introduction is waiting for your answer.' : waitI + ' introductions are waiting for your answer.'; }
     else if (waitC > 0) { mood = 'waiting'; text = waitC === 1 ? 'One connection request is waiting for you.' : waitC + ' connection requests are waiting for you.'; }
     else if (unread > 0) { mood = 'active'; text = unread === 1 ? 'You have one new update.' : 'You have ' + unread + ' new updates.'; }
@@ -1299,7 +1314,7 @@
       if (window.console) console.warn('screen failed', state.sub && state.sub.name || state.tab, err);
       body = '<section class="card" role="alert"><h2>This screen could not open</h2><p class="sub">Something went wrong in the app, not with your account or data. Go back and try again. If it keeps happening, update the app.</p><div class="actions"><button type="button" data-do="tab" data-k="home">Go to Home</button></div></section>';
     }
-    waitingSince = 0;
+    waitingSince = 0; ahead();
     setView(chrome('<div class="view-shell">' + offlineNote() + (window.Olora.updateNote ? window.Olora.updateNote() : '') + body + '</div>', true));
     if (finished) { window.scrollTo(0, 0); arrive(); }
     markSeen();
@@ -1721,7 +1736,7 @@
       /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },
     subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, cameraOff: cameraOff, apiBase: apiBase, KEY: KEY,
     siteUrl: function () { return cfg.publicUrl ? cfg.publicUrl.replace(/#.*$/, '') : cap() ? 'https://heyolora.com/' : location.origin + '/'; }, // links made in the Android app must lead to the website, not to the app's own inner address
-    views: views, hubs: hubs, accessHint: accessHint, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
+    views: views, hubs: hubs, accessHint: accessHint, waking: function () { return awake.busy; }, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
    
     openPlace: openPlace, notifyLater: function () { devMarkAsked(); render(); }, notifyAsk: function () { var P = devPlug(); if (!P) return Promise.resolve(); devMarkAsked(); return P.check().then(function (r) { return r.notifications === 'granted' ? r : P.request(); }).then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); } }).catch(function () { /* refused or unavailable: fine */ }); },
     addHub: function (tab, f) { (hubs[tab] = hubs[tab] || []).push(f); },

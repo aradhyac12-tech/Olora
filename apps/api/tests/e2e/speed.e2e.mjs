@@ -47,7 +47,7 @@ release = await hold(mira); await mira.page.reload(); await mira.page.waitForSel
 // the header and tabs are already in place, and each tab has placeholders of its own shape
 assert.equal(await mira.page.locator('.topbar .brand').count(), 1); assert.equal(await mira.page.locator('nav.tabs button.tab').count(), 4);
 const slow = mira.page.locator('.sk-slow'); assert.equal(await slow.isVisible(), false, 'no waiting message at first');
-for (const [label, shape] of [['Home', '.sk-title'], ['Connections', '.sk-av'], ['Introduction', '.sk-block'], ['Profile', '.sk-face']]) {
+for (const [label, shape] of [['Home', '.thread'], ['Connections', 'canvas.orb3d'], ['Introduction', '.constel canvas'], ['Profile', '.sk-face']]) {
   await t.tab(mira, label); await mira.page.waitForSelector(`[data-loading] ${shape}`); await mira.page.waitForTimeout(350);
   await mira.page.emulateMedia({ colorScheme: 'dark' }); await mira.page.waitForTimeout(300); await t.shot(mira, `3-skeleton-${label}`); await t.noSideScroll(mira, `${label} placeholders`); await mira.page.emulateMedia({ colorScheme: 'light' });
   await mira.page.setViewportSize({ width: 320, height: 700 }); await t.noSideScroll(mira, `${label} placeholders at 320`); await mira.page.setViewportSize(t.PHONE);
