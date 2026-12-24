@@ -4,9 +4,14 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closeDb, num, q, skip, world, type Member, type WorldOptions } from './trustHarness.ts';
 import type { DocumentFacts, LiveAnswer, Vision } from '../../src/vision/client.ts';
+import type { Prepared } from '../../src/vision/prepare.ts';
+import { pictureKind } from '../../src/vision/kind.ts';
+import { createHash } from 'node:crypto';
 import type { FrameFacts, Step } from '../../src/trust/checks/decide.ts';
 import { jpeg, segment } from '../jpegFixture.ts';
 import { Country, list, passport, zipOf, type Made } from '../support/chipMaker.ts';
+import { keyringOf } from '../../src/trust/sealed.ts';
+import { PictureProofs } from '../../src/trust/checks/source.ts';
 import { checkDigit } from '../../src/trust/idv/passport.ts';
 after(closeDb);
 
@@ -18,6 +23,7 @@ class Eyes implements Vision {
   configured = true; steps: Step[] = []; same = 0.8; change: Partial<LiveAnswer> = {}; frames: ((f: FrameFacts[]) => FrameFacts[]) | null = null; doc: Partial<DocumentFacts> = {}; hash = 'a1b2c3d4e5f60718'; hold: Promise<void> | null = null; boom = false;
   async live(_f: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer> { if (this.hold) await this.hold; if (this.boom) throw new Error('secret text'); const f = this.steps.map(at); return { frames: this.frames ? this.frames(f) : f, profile: other ? good : null, toProfile: other ? this.same : null, toTurned: 0.7, toLast: 0.95, otherHash: other ? this.hash : null, ...this.change }; }
   chipLike: number | null = 0.8; async chip(): Promise<number | null> { return this.chipLike; }
+  opened = 0; async prepare(f: Uint8Array, h: { turns: number; cut: object | null }): Promise<Prepared> { this.opened++; if (this.boom) throw new Error('secret text'); return { ok: true, jpeg: Buffer.from(pic(700 + h.turns), 'base64'), kind: pictureKind(f)!, from: { width: 4000, height: 3000 }, width: 700, height: 700, upright: true, smaller: true, program: Buffer.from(f).includes('Photoshop'), issues: ['blurry'] }; }
   async document(): Promise<DocumentFacts> { return { readable: true, text: zone({}), portrait: true, toSelfie: 0.6, ...this.doc }; }
 }
 function zone(z: { dob?: string; exp?: string; number?: string; name?: string; spoil?: boolean }): string {
@@ -197,12 +203,57 @@ test('time limits, deletion, export and gender', { skip }, async () => {
 
 test('an unclear document asks for one better picture, keeps the face part, and after two tries a reviewer gets what there is', { skip }, async () => {
   const x = await start(), a = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'); x.eyes.doc = { text: 'HELLO' }; const tilts = [pic(400), pic(400), pic(400)];
-  await send(a, x, { tilts, fromFile: true, edited: true }); await live(a, x, 'document'); let s = await state(a, x); assert.equal(s.document.status, 'capturing'); assert.equal(s.document.reason, 'lines_unreadable'); assert.equal(s.document.livePassed, true); assert.equal((await caseOf(rev, x)).length, 0);
+  const cam = async (d: string, side = 'front') => { const t = (await x.w.expect(200, a, 'POST', '/v1/checks/document/camera', { side })).camera.ticket; return (await x.w.expect(200, a, 'POST', '/v1/checks/document/camera/taken', { side, ticket: t, sha256: createHash('sha256').update(Buffer.from(d, 'base64')).digest('hex') })).camera.proof; }; const f1 = pic(700), f2 = pic(700);
+  await send(a, x, { front: f1, frontProof: await cam(f1), tilts, fromFile: true, edited: true }); await live(a, x, 'document'); let s = await state(a, x); assert.equal(s.document.status, 'capturing'); assert.equal(s.document.reason, 'lines_unreadable'); assert.equal(s.document.livePassed, true); assert.equal((await caseOf(rev, x)).length, 0);
   assert.ok((await x.w.call(a, 'POST', '/v1/checks/document/again', {})).status >= 400); assert.ok((await x.w.call(a, 'POST', '/v1/checks/document/again', { front: pic(700), back: pic(700) })).status >= 400, 'a passport has no back');
-  await again(a, x); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE kind LIKE 'tilt%'`), 0, 'old tilted pictures go with the old picture'); x.eyes.doc = { portraitPoor: true }; assert.equal((await state(a, x)).document.status, 'capturing'); await again(a, x, { front: pic(700), tilts });
-  s = await state(a, x); assert.equal(s.document.status, 'under_review'); const [k] = await caseOf(rev, x), d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.deepEqual([d.report.lines, d.report.fromFile, d.report.edited, d.report.dob], ['read', true, true, undefined]); assert.ok(d.images.tilt_1 && d.images.tilt_3 && d.images.selfie);
+  await again(a, x); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE kind LIKE 'tilt%'`), 0, 'old tilted pictures go with the old picture'); x.eyes.doc = { portraitPoor: true }; assert.equal((await state(a, x)).document.status, 'capturing'); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE source = 'gallery_import'`), 1, 'without a note it never counts as the camera'); await again(a, x, { front: f2, frontProof: await cam(f2), tilts });
+  s = await state(a, x); assert.equal(s.document.status, 'under_review'); const [k] = await caseOf(rev, x), d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.deepEqual([d.report.lines, d.report.fromFile, d.report.edited, d.report.dob, d.sources.document.source], ['read', undefined, undefined, undefined, 'camera_capture']); assert.ok(d.images.tilt_1 && d.images.tilt_3 && d.images.selfie);
   await x.w.refused(409, 'DATES_DIFFER', rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-16' }); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' });
   assert.equal(await num('SELECT count(*)::int AS n FROM case_files'), 0); assert.equal(await num(`SELECT count(*)::int AS n FROM review_cases WHERE report ? 'dob'`), 0); assert.ok((await x.w.call(a, 'POST', '/v1/checks/document', { docType: 'passport', country: 'KG', front: pic(700), consent: true, tilts: [1, 2, 3, 4].map(() => pic(400)) })).status >= 400);
+});
+
+const importOf = async (m: Member, x: W, side = 'front', more: object = {}, file = Buffer.from(pic(900), 'base64')) => (await x.w.expect(200, m, 'POST', '/v1/checks/document/import', { side, file: file.toString('base64'), consent: true, ...more })).picture;
+test('a photo from the gallery: the server says where it came from, an app cannot, and it confirms nothing by itself', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Bob Other'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer');
+  // who may, and what is refused before anything is opened
+  assert.equal((await x.w.call(null, 'POST', '/v1/checks/document/import', { side: 'front', file: pic(900), consent: true })).status, 401); assert.ok((await x.w.call(a, 'POST', '/v1/checks/document/import', { side: 'front', file: pic(900) })).status >= 400, 'no consent');
+  assert.deepEqual(await importOf(a, x, 'front', {}, Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(400, 32)])), { problem: 'unsupported' }); assert.equal(x.eyes.opened, 0); assert.ok((await x.w.call(a, 'POST', '/v1/checks/document/import', { side: 'front', file: pic(900), consent: true, path: '../case_files/1' })).status >= 400, 'no paths');
+  const p = await importOf(a, x, 'front', {}, Buffer.concat([Buffer.from(pic(900), 'base64'), Buffer.from('Photoshop')])); assert.deepEqual(p.issues, ['blurry']); assert.ok(p.image && p.proof && !p.proof.includes('gallery') && !Buffer.from(p.proof, 'base64url').includes('Photoshop'), 'sealed');
+  // uploading changes nothing about the member, and nothing is kept
+  assert.equal(await num('SELECT count(*)::int AS n FROM case_files'), 0); assert.equal(await num('SELECT count(*)::int AS n FROM trust_checks'), 0);
+  // the app claims the opposite, and tilted pictures that make no sense for a gallery photo
+  assert.ok((await x.w.call(a, 'POST', '/v1/checks/document', { docType: 'passport', country: 'KG', front: p.image, consent: true, source: 'camera_capture' })).status >= 400, 'there is no such field');
+  const first = (await send(a, x, { front: p.image, frontProof: p.proof, fromFile: false, edited: false, tilts: [pic(400)], legalName: 'Ann Member' })).document; assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE kind LIKE 'tilt%'`), 0);
+  const row = (await q(`SELECT source, facts, received_at, blob FROM case_files WHERE kind = 'document'`))[0] as unknown as { source: string; facts: Record<string, unknown>; received_at: Date; blob: Buffer }; assert.equal(row.source, 'gallery_import'); assert.deepEqual([row.facts.format, row.facts.fromWidth, row.facts.width, row.facts.program, row.facts.sha256], ['jpeg', 4000, 700, true, createHash('sha256').update(Buffer.from(p.image, 'base64')).digest('hex')]); assert.ok(Date.now() - row.received_at.getTime() < 60_000); assert.ok(!row.blob.includes(Buffer.from(p.image, 'base64').subarray(0, 40)), 'encrypted');
+  // the same request again after a lost answer: the same case, no second one
+  assert.equal((await send(a, x, { front: p.image, frontProof: p.proof, legalName: 'Ann Member' })).document.id, first.id); assert.equal(await num('SELECT count(*)::int AS n FROM review_cases'), 1);
+  // no live pictures, no review: a photograph alone goes nowhere
+  let s = await state(a, x); assert.equal(s.document.status, 'capturing'); assert.equal((await caseOf(rev, x)).length, 0); assert.ok((await x.w.call(rev, 'POST', `/v1/review/checks/${first.id}/open`, {})).status >= 400); assert.ok((await x.w.call(b, 'POST', `/v1/review/checks/${first.id}/open`, {})).status >= 400, 'another member'); assert.equal((await state(b, x)).document, null);
+  await live(a, x, 'document'); s = await state(a, x); assert.equal(s.document.status, 'under_review'); assert.deepEqual([s.age.status, s.identity.status], ['under_review', 'under_review']); assert.equal(await num(`SELECT count(*)::int AS n FROM trust_checks WHERE status = 'verified'`) + await num(`SELECT count(*)::int AS n FROM identity_checks WHERE status = 'verified'`), 0, 'read, compared, and still nothing is confirmed');
+  const d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${first.id}/open`, {})).case; assert.equal(d.sources.document.source, 'gallery_import'); assert.equal(d.sources.document.facts.program, true); assert.equal(d.sources.document.facts.sha256, undefined); assert.ok(d.sources.document.receivedAt); assert.equal(await num(`SELECT count(*)::int AS n FROM trust_audit_events WHERE event_type = 'check_evidence_viewed'`), 1, 'opening is recorded');
+  // the very same file on a second account is a reason to look
+  await send(b, x, { front: p.image }); assert.equal(await num(`SELECT count(*)::int AS n FROM integrity_signals WHERE kind = 'replayed_picture'`), 1); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE facts->>'note' = 'none'`), 1);
+  await x.w.expect(200, a, 'POST', '/v1/checks/document/cancel', {}); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files f JOIN review_cases k ON k.id = f.case_id WHERE k.id = '${first.id}'`), 0);
+});
+
+test('the note about a camera picture is for one member, one side, one file, once and not for long', { skip }, async () => {
+  let now = Date.now(); const ring = keyringOf(new Map([[1, Buffer.alloc(32, 1)]])), P = new PictureProofs(ring, () => new Date(now)), A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b', sha = 'a'.repeat(64), t = P.ticket(A, 'front');
+  assert.equal(P.taken(B, 'front', t, sha), null); assert.equal(P.taken(A, 'back', t, sha), null); assert.equal(P.taken(A, 'front', t.slice(0, -3) + 'AAA', sha), null); const n = P.taken(A, 'front', t, sha)!; assert.ok(n); assert.equal(P.taken(A, 'front', t, sha), null, 'once');
+  assert.equal(P.read(A, 'front', n, sha)!.source, 'camera_capture'); for (const [u, s, h] of [[B, 'front', sha], [A, 'back', sha], [A, 'front', 'b'.repeat(64)]] as const) assert.equal(P.read(u, s, n, h), null); assert.equal(P.read(A, 'front', t, sha), null, 'a ticket is not a note');
+  assert.equal(new PictureProofs(keyringOf(new Map([[1, Buffer.alloc(32, 2)]])), () => new Date(now)).read(A, 'front', n, sha), null, 'made with another key'); const g = P.write(A, 'front', { source: 'gallery_import', sha256: sha, facts: {} }); assert.equal(P.read(A, 'front', g, sha)!.source, 'gallery_import');
+  const late = P.ticket(A, 'front'); now += 11 * 60_000; assert.equal(P.taken(A, 'front', late, sha), null); now += 2 * 3_600_000; assert.equal(P.read(A, 'front', n, sha), null);
+  const x = await start(), a = await x.w.member('Ann Member'), one = await importOf(a, x); // over the API: a gallery note cannot be turned into a camera one
+  assert.ok((await x.w.call(a, 'POST', '/v1/checks/document/camera/taken', { side: 'front', ticket: one.proof, sha256: sha })).status >= 400);
+});
+
+test('front and back: both needed where the document has two, the same photo twice is refused, swapped sides are asked for again', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), f = await importOf(a, x), b = await importOf(a, x, 'back'), card = { docType: 'national_id', country: 'KG', consent: true };
+  assert.ok((await x.w.call(a, 'POST', '/v1/checks/document', { ...card, front: f.image })).status >= 400, 'no back'); await x.w.refused(409, 'SAME_PICTURE', a, 'POST', '/v1/checks/document', { ...card, front: f.image, back: f.image }); assert.ok((await x.w.call(a, 'POST', '/v1/checks/document', { ...card, docType: 'passport', front: f.image, back: b.image })).status >= 400, 'a passport has one side');
+  x.eyes.doc = { sidesAlike: true }; await x.w.expect(201, a, 'POST', '/v1/checks/document', { ...card, front: f.image, back: b.image, frontProof: f.proof, backProof: b.proof }); await live(a, x, 'document'); let s = await state(a, x); assert.deepEqual([s.document.status, s.document.reason, s.document.livePassed], ['capturing', 'wrong_side', true]);
+  await q('TRUNCATE rate_limit_buckets'); x.eyes.doc = { linesInFront: true, portrait: false }; const f2 = await importOf(a, x), b2 = await importOf(a, x, 'back'); await again(a, x, { front: f2.image, back: b2.image, frontProof: f2.proof, backProof: b2.proof }); assert.equal((await state(a, x)).document.reason, 'wrong_side');
+  x.eyes.doc = { sidesAlike: true }; const f3 = await importOf(a, x), last = { front: f3.image, frontProof: f3.proof }; await again(a, x, last); s = await state(a, x); assert.equal(s.document.status, 'under_review', 'after that a person looks, nobody is refused');
+  await q('TRUNCATE rate_limit_buckets'); await again(a, x, last); assert.equal((await state(a, x)).document.status, 'under_review', 'sent twice counts once'); const [k] = await caseOf(rev, x); const d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.equal(d.report.sidesAlike, true); assert.deepEqual([d.sources.document.source, d.sources.document_back.source], ['gallery_import', 'gallery_import']);
+  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'again', reasonCode: 'picture_unclear' }); assert.equal(await num('SELECT count(*)::int AS n FROM case_files'), 0); await x.w.expect(201, a, 'POST', '/v1/checks/document', { ...card, front: f3.image, back: b2.image }); // a reviewer asked for better pictures: at once, no waiting
 });
 
 test('the same live picture sent again after a lost answer counts once', { skip }, async () => {

@@ -1,4 +1,5 @@
 // Request contracts for the Slice 5.3 routes. Same rules as contracts/index.ts: every body is parsed, unknown keys are rejected.
+import { MAX_IMPORT_BYTES } from '../vision/kind.ts';
 import { z } from 'zod';
 import { RELATIONSHIP_TYPES, SubjectSchema, normalizeUsername } from './index.ts';
 import { IDENTITY_METHODS, IDENTITY_CHECKS } from '../trust/identity.ts';
@@ -108,7 +109,12 @@ const b64 = (max: number) => z.string().min(1000).max(Math.ceil(max / 3) * 4 + 4
 const yes = z.literal(true); // consent is given in the request itself, never assumed
 export const LiveStartBody = z.object({ purpose: z.enum(['photo', 'document']), consent: yes }).strict();
 export const LiveFrameBody = z.object({ n: z.number().int().min(1).max(6), image: b64(260 * 1024), virtualCamera: z.boolean().optional() }).strict();
-export const DocumentBody = z.object({ docType: z.enum(['passport', 'national_id', 'driving_licence', 'residence_permit', 'travel_document']), country: z.string().regex(/^[A-Z]{2}$/), front: b64(1_400_000), back: b64(1_400_000).optional(), legalName: line(1, 120).optional(), appeal: text(10, 500).optional(), fromFile: z.boolean().optional(), edited: z.boolean().optional(), tilts: z.array(b64(260 * 1024)).max(3).optional(), consent: yes }).strict();
+// Where a picture came from: sealed by the server when it saw the picture, opened by the server when it is sent. `fromFile` and `edited` are still accepted from older apps and count for nothing.
+const proof = z.string().min(40).max(1200).regex(/^[A-Za-z0-9_-]+$/), side = z.enum(['front', 'back']), share = z.number().min(0).max(1);
+export const PictureImportBody = z.object({ side, file: z.string().min(100).max(Math.ceil(MAX_IMPORT_BYTES / 3) * 4 + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/), turns: z.number().int().min(0).max(3).optional(), cut: z.object({ x: share, y: share, w: z.number().min(0.05).max(1), h: z.number().min(0.05).max(1) }).strict().optional(), consent: yes }).strict();
+export const CameraOpenBody = z.object({ side }).strict();
+export const CameraTakenBody = z.object({ side, ticket: proof, sha256: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const DocumentBody = z.object({ docType: z.enum(['passport', 'national_id', 'driving_licence', 'residence_permit', 'travel_document']), country: z.string().regex(/^[A-Z]{2}$/), front: b64(1_400_000), back: b64(1_400_000).optional(), frontProof: proof.optional(), backProof: proof.optional(), legalName: line(1, 120).optional(), appeal: text(10, 500).optional(), fromFile: z.boolean().optional(), edited: z.boolean().optional(), tilts: z.array(b64(260 * 1024)).max(3).optional(), consent: yes }).strict();
 const small = (max: number) => z.string().min(4).max(Math.ceil(max / 3) * 4 + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/);
 export const ChipBody = z.object({ sod: small(24_000), dg1: small(400), dg2: small(180_000), dg14: small(8_000).optional(), dg15: small(4_000).optional(), answer: small(1_024).optional() }).strict();
 export const TrustListBody = z.object({ file: b64(5_000_000) }).strict();
@@ -126,4 +132,4 @@ export const GenderBody = z.object({ value: z.enum(['man', 'woman', 'self_descri
 export const RatingBody = z.object({ stars: z.number().int().min(1).max(5), text: z.string().max(1000).optional(), device: z.string().max(160).optional() }).strict();
 export const BugBody = z.object({ text: z.string().min(5).max(1000), place: z.string().max(40).optional(), device: z.string().max(160).optional() }).strict();
 // One picture of a document again, without starting over
-export const DocumentAgainBody = z.object({ front: b64(1_400_000).optional(), back: b64(1_400_000).optional(), tilts: z.array(b64(260 * 1024)).max(3).optional(), fromFile: z.boolean().optional(), edited: z.boolean().optional() }).strict().refine((x) => !!x.front || !!x.back);
+export const DocumentAgainBody = z.object({ front: b64(1_400_000).optional(), back: b64(1_400_000).optional(), frontProof: proof.optional(), backProof: proof.optional(), tilts: z.array(b64(260 * 1024)).max(3).optional(), fromFile: z.boolean().optional(), edited: z.boolean().optional() }).strict().refine((x) => !!x.front || !!x.back);

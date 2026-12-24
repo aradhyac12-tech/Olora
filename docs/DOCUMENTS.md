@@ -1,6 +1,6 @@
 # Government documents, and people without one
 
-A passport is one possible document, never a requirement. Code: `trust/checks/documents.ts` (the list), `service.ts` (rules), `barcode.ts`, `mrz.ts`, `printed.ts`, `chip.ts`. Database: 0064.
+A passport is one possible document, never a requirement. Code: `trust/checks/documents.ts` (the list), `service.ts` (rules), `barcode.ts`, `mrz.ts`, `printed.ts`, `chip.ts`. Database: 0064, 0065.
 
 ## What the audit found (2026-12-24)
 | Place | Passport-only assumption | Now |
@@ -36,6 +36,29 @@ Everything else is not listed and cannot be sent. **A reviewer decides every cas
 
 ### To add a document
 Write a profile in `documents.ts`, try real examples of every version in use, write down what cannot be checked, add it to `documents.unit.test.ts`. Never copy a neighbour's profile.
+
+## A photo from the gallery
+For people who do not have the document with them. It is the same check, case, storage and reviewer. Code: `vision/kind.ts`, `vision/prepare.ts` (worker), `trust/checks/source.ts`, `service.ts`; Android: `plugins/gallery`. Database: 0065.
+
+1. After "I agree", `POST /v1/checks/document/import` takes **one original file** (8 MB at most). The server looks at its bytes, not its name: JPEG, PNG, WebP, HEIC. The picture worker opens it, turns it upright, cuts what the member marked, makes it at most 2000 px and 3 megapixels, and drops all other data in the file. Nothing is improved or invented.
+2. The answer is a plain JPEG, hints (small, blurred, dark, reflection) and a **sealed note**. The server keeps nothing at this point.
+3. The picture and its note go into the existing document request. The note is opened only for the same member, the same side and the same SHA-256, for two hours.
+
+**Camera pictures** get a ticket when Olora's camera opens (one use, ten minutes) and are named by SHA-256 the moment they are taken. **Without a valid note a picture counts as `gallery_import`** and the reviewer reads "Not known". `fromFile` and `edited` from older apps are accepted and ignored.
+
+**What the note cannot do:** a changed app can still push a file through the camera way. No web page or ordinary app can prove that a lens saw a document. So a camera note never confirms anything either; the live pictures and the reviewer do.
+
+| Limit | Value |
+|---|---|
+| Pixels before opening | JPEG 64, PNG 40, WebP 25, HEIC 17 million. The phone makes larger photos smaller first where it can |
+| Shortest side afterwards | 400 px; below 700 px only a hint |
+| At the same time | two uploads in memory, one picture opened |
+| Measured in this workspace (not on Render) | highest memory of the opener process: 144 MB for a 50 megapixel JPEG, 204 MB for a 12 megapixel HEIC; 0.1 to 1 second on a fast processor. Render's free plan has far less processor time, so expect several seconds |
+
+- **Cut-off documents are not detected.** The form asks the member to look at the four corners.
+- Front and back alike, or swapped: asked for again, at most twice, then a person looks. The very same file on both sides is refused; the same file waiting on another account is a signal for the reviewer.
+- A photo that lost its data in a messenger is normal and never a reason to refuse. "Names an editing program" is easy to remove, so its absence means nothing.
+- Very large photos are made smaller on the phone first; then the server cannot see which program the original named.
 
 ## Digital identity
 | | Decision | Why |

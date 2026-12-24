@@ -6,6 +6,9 @@ import { errFields, type Logger } from '../../introductions/logger.ts';
 import { notify } from '../../account/events.ts';
 import { asStr, fail, ok, sqlState, type Out, type SocialPool } from '../../social/db.ts';
 import { jpegSize, MAX_PIXELS } from '../../vision/size.ts';
+import { MAX_IMPORT_BYTES, pictureKind } from '../../vision/kind.ts';
+import type { Cut, PictureIssue, PictureProblem } from '../../vision/prepare.ts';
+import { PictureProofs, type PictureNote, type Side } from './source.ts';
 import { VisionBusy, type Vision } from '../../vision/client.ts';
 import { BaseService, hasRole, iso, optStr, trustAudit, validIds, verificationEvent } from '../common.ts';
 import { ageOn, IDENTITY_VALID_MONTHS, MIN_ADULT_AGE } from '../identity.ts';
@@ -21,7 +24,7 @@ import { readLicence } from './barcode.ts';
 import { parseYmd, utcToday, cmp } from '../idv/age.ts';
 
 export const CHECK_CONSENT = 'checks-v1';
-export const STEP_SECONDS = 25, SESSION_MINUTES = 4, CAPTURE_MINUTES = 60, WORK_MINUTES = 12, IMAGE_DAYS = 14, PHOTO_VALID_MONTHS = 12, MAX_FRAME_BYTES = 260 * 1024, MAX_DOC_BYTES = 1_400_000, REVIEW_AFTER_FAILURES = 2, CHIP_MINUTES = 15;
+export const STEP_SECONDS = 25, SESSION_MINUTES = 4, CAPTURE_MINUTES = 60, WORK_MINUTES = 12, IMAGE_DAYS = 14, PHOTO_VALID_MONTHS = 12, MAX_FRAME_BYTES = 260 * 1024, MAX_DOC_BYTES = 1_400_000, REVIEW_AFTER_FAILURES = 2, CHIP_MINUTES = 15, DOC_SIDE = 400, IMPORTS_AT_ONCE = 2;
 export type CheckStatus = 'not_started' | 'pending' | 'processing' | 'needs_action' | 'under_review' | 'verified' | 'rejected' | 'expired' | 'revoked';
 export type Dimension = 'live' | 'photo' | 'age';
 export const REJECT_REASONS = ['under_18', 'document_not_acceptable', 'document_looks_altered', 'person_mismatch', 'name_mismatch', 'suspected_fraud', 'other'] as const;
@@ -36,9 +39,12 @@ export interface ChecksView {
 }
 export interface LiveView { id: string; status: 'open' | 'processing'; step: Step | null; n: number; of: number; expiresAt: string }
 export interface CaseItem { id: string; kind: 'photo' | 'document'; displayName: string; username: string | null; docType: string | null; country: string | null; wantsIdentity: boolean; submittedAt: string; mine: boolean; taken: boolean; escalated: boolean; appeal: boolean }
-export interface CaseDetail extends CaseItem { profile: DocProfile | null; report: Record<string, unknown>; legalName: string | null; appealNote: string | null; memberNote: string | null; /** The photo result is asked for too, not only "a live person". */ wantsPhoto: boolean; images: Partial<Record<'document' | 'document_back' | 'selfie' | 'selfie_2' | 'selfie_3' | 'tilt_1' | 'tilt_2' | 'tilt_3' | 'profile', string>>; signals: string[]; deleteAt: string }
+export interface CaseDetail extends CaseItem { profile: DocProfile | null; report: Record<string, unknown>; legalName: string | null; appealNote: string | null; memberNote: string | null; /** The photo result is asked for too, not only "a live person". */ wantsPhoto: boolean; /** Where each document picture came from and what was done to it, as the server recorded it. */ sources: Partial<Record<'document' | 'document_back', { source: 'camera_capture' | 'gallery_import' | null; receivedAt: string | null; facts: Record<string, unknown> }>>; images: Partial<Record<'document' | 'document_back' | 'selfie' | 'selfie_2' | 'selfie_3' | 'tilt_1' | 'tilt_2' | 'tilt_3' | 'profile', string>>; signals: string[]; deleteAt: string }
 export type CaseDecision = { decision: 'approve'; dateOfBirth?: string; /** Read by the reviewer where software could not read the document. Used once. */ documentNumber?: string; expiryDate?: string; noExpiry?: boolean; dateChecked?: boolean; confirmed: string[]; identity?: boolean; expectedName?: string } | { decision: 'reject' | 'again'; reasonCode: string };
 
+/** One picture from the gallery, ready to be looked at by its owner. `problem`: it cannot be used, and why. */
+export type PictureView = { image: string; proof: string; width: number; height: number; issues: PictureIssue[] } | { problem: PictureProblem | 'busy' };
+interface HowTaken { frontProof?: string | undefined; backProof?: string | undefined }
 type Row = Record<string, unknown>;
 const hex = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 const jpegOk = (b: Buffer, max: number, minSide: number): boolean => { if (b.length < 1000 || b.length > max || b[b.length - 2] !== 0xff || b[b.length - 1] !== 0xd9) return false; const s = jpegSize(b); return !!s && Math.min(s.width, s.height) >= minSide && s.width * s.height <= MAX_PIXELS; };
@@ -58,8 +64,8 @@ export class ChecksService extends BaseService {
   private readonly frames = new Map<string, { at: number; list: Buffer[] }>();
   /** Between reading the page and reading the chip: the chip's key (from the printed lines) and our one-time number. Only in memory. */
   private readonly chips = new Map<string, { at: number; caseId: string; key: ChipKey | null; challenge: Buffer | null }>();
-  private readonly working = new Set<Promise<void>>();
-  constructor(pool: SocialPool, o: { vision: Vision; keyring: Keyring | null; fingerprintKey: Buffer | null; logger?: Logger; clock?: () => Date; sources?: Sources }) { super(pool, o.logger); this.vision = o.vision; this.ring = o.keyring; this.fpKey = o.fingerprintKey; this.clock = o.clock ?? (() => new Date()); this.sources = o.sources ?? officialSources; }
+  private readonly working = new Set<Promise<void>>(); private readonly proofs: PictureProofs | null; private importing = 0;
+  constructor(pool: SocialPool, o: { vision: Vision; keyring: Keyring | null; fingerprintKey: Buffer | null; logger?: Logger; clock?: () => Date; sources?: Sources }) { super(pool, o.logger); this.vision = o.vision; this.ring = o.keyring; this.fpKey = o.fingerprintKey; this.clock = o.clock ?? (() => new Date()); this.sources = o.sources ?? officialSources; this.proofs = o.keyring ? new PictureProofs(o.keyring, this.clock) : null; }
   /** Tests and shutdown: waits for pictures being looked at. */
   async settled(): Promise<void> { while (this.working.size) await Promise.all([...this.working]); }
 
@@ -233,18 +239,48 @@ export class ChecksService extends BaseService {
     const v = this.ring!.current, s = seal(this.ring!.get(v)!, b, `${caseId}:${kind}`);
     await c.query(`INSERT INTO case_files (case_id, kind, blob, iv, tag, key_version) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (case_id, kind) DO UPDATE SET blob = EXCLUDED.blob, iv = EXCLUDED.iv, tag = EXCLUDED.tag, key_version = EXCLUDED.key_version`, [caseId, kind, s.blob, s.iv, s.tag, v]);
   }
+  /** A document picture with the note about where it came from. What the app says about that is never asked: without a valid note of our own it counts as a gallery picture, the weaker of the two. */
+  private async storeSide(c: PgQueryable, userId: string, caseId: string, side: Side, b: Buffer, proof: string | undefined): Promise<void> {
+    const kind = side === 'front' ? 'document' : 'document_back', n = this.noteOf(userId, side, b, proof), size = jpegSize(b)!; await this.store(c, caseId, kind, b);
+    await c.query(`UPDATE case_files SET source = $3, facts = $4::jsonb, received_at = now() WHERE case_id = $1 AND kind = $2`, [caseId, kind, n?.source ?? 'gallery_import', JSON.stringify({ ...(n?.facts ?? { note: 'none' }), width: size.width, height: size.height, sha256: hex(b) })]);
+    if ((await c.query(`SELECT 1 FROM case_files f JOIN review_cases k ON k.id = f.case_id WHERE f.facts->>'sha256' = $1 AND k.user_id <> $2 LIMIT 1`, [hex(b), userId])).rows[0]) await this.signal(c, userId, 'replayed_picture'); // the very same file is waiting on another account
+  }
+  private noteOf(userId: string, side: Side, b: Buffer, proof: string | undefined): PictureNote | null { return proof && this.proofs ? this.proofs.read(userId, side, proof, hex(b)) : null; }
+  /** The very same pictures as in this case? Then a request is a repeat after a lost answer. */
+  private async samePictures(c: PgQueryable, caseId: string, front: Buffer | null, back: Buffer | null): Promise<boolean> {
+    const have = new Map((await c.query(`SELECT kind, facts->>'sha256' AS sha FROM case_files WHERE case_id = $1 AND kind IN ('document','document_back')`, [caseId])).rows.map((r) => [asStr(r.kind), optStr(r.sha)]));
+    return (!front || have.get('document') === hex(front)) && (!back || have.get('document_back') === hex(back));
+  }
+
+  // ------------------------------------------------------------------ one document picture, before it is sent
+  /** From the gallery. The file is opened by the picture worker, never kept, and its place, time and other text are dropped. Uploading is not verifying: nothing about the member changes here. */
+  async importPicture(userId: string, side: Side, file: Buffer, how: { turns: number; cut: Cut | null }): Promise<Out<PictureView>> {
+    if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.proofs) return fail('REVIEW_UNAVAILABLE');
+    if (file.length > MAX_IMPORT_BYTES) return ok({ problem: 'too_large' as const }); if (!pictureKind(file)) return ok({ problem: 'unsupported' as const });
+    if (this.importing >= IMPORTS_AT_ONCE) return ok({ problem: 'busy' as const }); this.importing++; // large files: only two wait in memory at a time
+    try {
+      const p = await this.vision.prepare(file, how); if (!p.ok) return ok({ problem: p.problem }); const jpeg = Buffer.from(p.jpeg);
+      const facts = { format: p.kind, fromWidth: p.from.width, fromHeight: p.from.height, ...(p.upright ? { upright: true } : {}), ...(p.smaller ? { smaller: true } : {}), ...(how.turns ? { turned: true } : {}), ...(how.cut ? { cut: true } : {}), ...(p.program ? { program: true } : {}), ...(p.issues.length ? { issues: p.issues } : {}) };
+      return ok({ image: jpeg.toString('base64'), proof: this.proofs.write(userId, side, { source: 'gallery_import', sha256: hex(jpeg), facts }), width: p.width, height: p.height, issues: p.issues });
+    } catch (e) { if (e instanceof VisionBusy) return ok({ problem: 'busy' as const }); this.log.error('checks.import.failed', errFields(e)); return ok({ problem: 'corrupt' as const }); } finally { this.importing--; }
+  }
+  /** The camera of Olora is about to open. The ticket is for this member and side, once, for ten minutes. */
+  openCamera(userId: string, side: Side): Out<{ ticket: string }> { return !validIds(userId) ? fail('NOT_FOUND') : !this.proofs ? fail('REVIEW_UNAVAILABLE') : ok({ ticket: this.proofs.ticket(userId, side) }); }
+  /** The picture was taken: its SHA-256 is fixed now, so a different file sent later does not count as this one. It shows the way a picture came, not that a changed app could not have used this way. */
+  cameraTook(userId: string, side: Side, ticket: string, sha256: string): Out<{ proof: string }> { if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.proofs) return fail('REVIEW_UNAVAILABLE'); const p = this.proofs.taken(userId, side, ticket, sha256); return p ? ok({ proof: p }) : fail('EXPIRED'); }
   private async storeTilts(c: PgQueryable, id: string, tilts: Buffer[] = []): Promise<void> { await c.query(`DELETE FROM case_files WHERE case_id = $1 AND kind LIKE 'tilt%'`, [id]); for (const [i, b] of tilts.entries()) await this.store(c, id, `tilt_${i + 1}`, b); }
   private async tellReviewers(c: PgQueryable, caseId: string, except: string): Promise<void> { const r = await c.query(`SELECT DISTINCT user_id FROM staff_roles WHERE role IN ('admin','identity_reviewer') AND user_id <> $1 LIMIT 20`, [except]); for (const x of r.rows) await notify(c, 'check_waiting', asStr(x.user_id), caseId); }
 
   // ------------------------------------------------------------------ documents
-  async submitDocument(userId: string, d: { docType: DocType; country: string; front: Buffer; back: Buffer | null; legalName: string | null; appeal: string | null; fromFile?: boolean; edited?: boolean; tilts?: Buffer[] }): Promise<Out<{ id: string }>> {
+  async submitDocument(userId: string, d: { docType: DocType; country: string; front: Buffer; back: Buffer | null; legalName: string | null; appeal: string | null; tilts?: Buffer[] } & HowTaken): Promise<Out<{ id: string }>> {
     if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE');
-    const profile = documentProfile(d.country, d.docType); if (!jpegOk(d.front, MAX_DOC_BYTES, 500) || (d.back && !jpegOk(d.back, MAX_DOC_BYTES, 500)) || !profile || (profile.back !== !!d.back) || !tiltsOk(d.tilts)) return fail('INVALID_INPUT');
+    const profile = documentProfile(d.country, d.docType); if (!jpegOk(d.front, MAX_DOC_BYTES, DOC_SIDE) || (d.back && !jpegOk(d.back, MAX_DOC_BYTES, DOC_SIDE)) || !profile || (profile.back !== !!d.back) || !tiltsOk(d.tilts)) return fail('INVALID_INPUT'); if (d.back && hex(d.front) === hex(d.back)) return fail('SAME_PICTURE');
     const name = d.legalName ? d.legalName.normalize('NFC').replace(/\s+/g, ' ').trim() : null; if (name !== null && (tokens(name).length < 1 || name.length > 120)) return fail('INVALID_INPUT');
     return this.tx<{ id: string }>('checks.document.submit', async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); await this.lapse(c, userId);
-      const open = await c.query(`SELECT id, status FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status IN ('capturing','processing','under_review')`, [userId]);
+      const open = await c.query(`SELECT * FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status IN ('capturing','processing','under_review')`, [userId]);
       if (open.rows[0] && open.rows[0].status !== 'capturing') return fail('DUPLICATE_OPEN');
+      const was = open.rows[0] as Row | undefined; if (was && was.doc_type === d.docType && was.issuing_country === d.country && this.readName(was) === name && optStr(was.appeal_note) === d.appeal && was.reason_code === null && await this.samePictures(c, asStr(was.id), d.front, d.back)) return ok({ id: asStr(was.id) }); // sent again because the first answer was lost
       if (open.rows[0]) await c.query(`UPDATE review_cases SET status = 'cancelled', reason_code = 'started_again', decided_at = now() WHERE id = $1`, [open.rows[0].id]);
       const age = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = 'age'`, [userId]), idc = await c.query(`SELECT 1 FROM identity_checks WHERE user_id = $1 AND status = 'verified' AND expires_at > now()`, [userId]);
       if (age.rows[0]?.status === 'verified' && (name === null || idc.rows[0])) return fail('INVALID_STATE'); // nothing left to confirm
@@ -252,21 +288,23 @@ export class ChecksService extends BaseService {
       if (d.appeal && (last?.status !== 'rejected' || last.appeal_note !== null)) return fail('INVALID_STATE'); if (!d.appeal && last?.status === 'rejected' && last.recent === true) return fail('COOLDOWN');
       const id = asStr((await c.query('SELECT gen_random_uuid() AS id')).rows[0]!.id), v = this.ring!.current, s = name ? seal(this.ring!.get(v)!, Buffer.from(name), `${id}:name`) : null;
       await c.query(`INSERT INTO review_cases (id, user_id, kind, status, doc_type, wants_identity, sealed_name, name_iv, name_tag, key_version, appeal_note, previous_reviewer_id, consent_version, delete_images_at, report, issuing_country)
-        VALUES ($1,$2,'document','capturing',$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + make_interval(days => $12::int), $13::jsonb, $14)`, [id, userId, d.docType, name !== null, s?.blob ?? null, s?.iv ?? null, s?.tag ?? null, v, d.appeal, d.appeal ? last!.reviewer_id : null, CHECK_CONSENT, IMAGE_DAYS, JSON.stringify({ ...(d.fromFile ? { fromFile: true } : {}), ...(d.edited ? { edited: true } : {}) }), d.country]);
-      await this.store(c, id, 'document', d.front); if (d.back) await this.store(c, id, 'document_back', d.back); await this.storeTilts(c, id, d.tilts);
+        VALUES ($1,$2,'document','capturing',$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + make_interval(days => $12::int), $13::jsonb, $14)`, [id, userId, d.docType, name !== null, s?.blob ?? null, s?.iv ?? null, s?.tag ?? null, v, d.appeal, d.appeal ? last!.reviewer_id : null, CHECK_CONSENT, IMAGE_DAYS, '{}', d.country]);
+      await this.storeSide(c, userId, id, 'front', d.front, d.frontProof); if (d.back) await this.storeSide(c, userId, id, 'back', d.back, d.backProof); await this.storeTilts(c, id, this.noteOf(userId, 'front', d.front, d.frontProof)?.source === 'camera_capture' ? d.tilts : []); // tilting only means something with the camera
       if (age.rows[0]?.status !== 'verified') await this.set(c, userId, 'age', 'pending', { event: d.appeal ? 'appealed' : 'started', actor: userId });
       return ok({ id });
     }, fail('DUPLICATE_OPEN'));
   }
   /** One clearer picture for a case that is waiting for it. The live pictures and the other side stay. */
-  async againDocument(userId: string, front: Buffer | null, back: Buffer | null, tilts: Buffer[] = [], how: { fromFile?: boolean; edited?: boolean } = {}): Promise<Out<{ sent: true }>> {
-    if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE'); if ((!front && !back) || [front, back].some((b) => b && !jpegOk(b, MAX_DOC_BYTES, 500)) || !tiltsOk(tilts)) return fail('INVALID_INPUT');
-    let id = ''; const out = await this.tx<{ sent: true }>('checks.document.again', async (c) => {
+  async againDocument(userId: string, front: Buffer | null, back: Buffer | null, tilts: Buffer[] = [], how: HowTaken = {}): Promise<Out<{ sent: true }>> {
+    if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE'); if ((!front && !back) || [front, back].some((b) => b && !jpegOk(b, MAX_DOC_BYTES, DOC_SIDE)) || !tiltsOk(tilts)) return fail('INVALID_INPUT'); if (front && back && hex(front) === hex(back)) return fail('SAME_PICTURE');
+    let id = '', repeat = false; const out = await this.tx<{ sent: true }>('checks.document.again', async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); await this.lapse(c, userId);
-      const k = (await c.query(`SELECT id, doc_type, issuing_country FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status = 'capturing' AND report->>'livePassed' = 'true' FOR UPDATE`, [userId])).rows[0]; if (!k || (back && !documentProfile(asStr(k.issuing_country), asStr(k.doc_type))?.back)) return fail('INVALID_STATE');
-      id = asStr(k.id); if (front) { await this.store(c, id, 'document', front); await this.storeTilts(c, id, tilts); } if (back) await this.store(c, id, 'document_back', back); await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now(), report = report || $2::jsonb WHERE id = $1`, [id, JSON.stringify({ ...(how.fromFile ? { fromFile: true } : {}), ...(how.edited ? { edited: true } : {}) })]); return ok({ sent: true as const });
+      const k = (await c.query(`SELECT id, status, doc_type, issuing_country FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status IN ('capturing','processing','under_review') AND (report->>'livePassed' = 'true' OR report ? 'live') FOR UPDATE`, [userId])).rows[0];
+      if (k && k.status !== 'capturing' && await this.samePictures(c, asStr(k.id), front, back)) { repeat = true; return ok({ sent: true as const }); } // the first answer was lost
+      if (!k || k.status !== 'capturing' || (back && !documentProfile(asStr(k.issuing_country), asStr(k.doc_type))?.back)) return fail('INVALID_STATE');
+      id = asStr(k.id); if (front) { await this.storeSide(c, userId, id, 'front', front, how.frontProof); await this.storeTilts(c, id, this.noteOf(userId, 'front', front, how.frontProof)?.source === 'camera_capture' ? tilts : []); } if (back) await this.storeSide(c, userId, id, 'back', back, how.backProof); await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now() WHERE id = $1`, [id]); return ok({ sent: true as const });
     });
-    if (out.ok) { const w: Promise<void> = this.readDocument(userId, id).catch((e) => this.stuck(userId, id, e)).finally(() => this.working.delete(w)); this.working.add(w); }
+    if (out.ok && !repeat) { const w: Promise<void> = this.readDocument(userId, id).catch((e) => this.stuck(userId, id, e)).finally(() => this.working.delete(w)); this.working.add(w); }
     return out;
   }
   private async stuck(userId: string, caseId: string, e: unknown): Promise<void> {
@@ -299,15 +337,15 @@ export class ChecksService extends BaseService {
     const f = await this.vision.document(front, file('document_back'), selfie, ['tilt_1', 'tilt_2', 'tilt_3'].map(file).filter((b): b is Buffer => b !== null), { lines: profile.lines !== 'none', barcode: profile.barcode !== null }), z = readZone(profile.lines === 'none' ? '' : f.text, this.clock()), zone = z.ok ? z.zone : profile.barcode && f.barcode ? readLicence(f.barcode, profile.country) : null;
     await this.tx('checks.document.finish', async (c) => {
       const cur = await c.query(`SELECT * FROM review_cases WHERE id = $1 FOR UPDATE`, [caseId]), k = cur.rows[0] as Row | undefined, u = await c.query(`SELECT display_name FROM users WHERE id = $1`, [userId]); if (!k || k.status !== 'processing') return ok(null);
-      const had = k.report as { live?: string; again?: number; fromFile?: boolean; edited?: boolean }, tries = had.again ?? 0;
+      const had = k.report as { live?: string; again?: number }, tries = had.again ?? 0;
       const back = (code: string) => c.query(`UPDATE review_cases SET status = 'needs_action', reason_code = $2, decided_at = now() WHERE id = $1`, [caseId, code]), age = async (to: 'needs_action' | 'under_review', reason: string | null, hold?: boolean) => { const a = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = 'age'`, [userId]); if (a.rows[0]?.status !== 'verified' || hold) await this.set(c, userId, 'age', to, { reason, hold, event: to === 'under_review' ? 'sent_to_reviewer' : 'not_accepted' }); };
       if (!f.readable) { await back('document_unreadable'); await age('needs_action', 'document_unreadable'); return ok(null); }
       if (zone && outOfDate(zone, this.clock())) { await back('document_expired'); await age('needs_action', 'document_expired'); return ok(null); }
       // Unclear is not wrong. Up to twice the person is asked for one better picture and everything else is kept; after that a reviewer looks at what there is.
-      const unclear = !zone && profile.barcode ? 'barcode_unreadable' : !zone && (profile.lines === 'always' || z.ok === false && z.reason === 'zone_unclear') ? 'lines_unreadable' : !f.portrait || f.portraitPoor ? 'portrait_unclear' : null;
+      const unclear = f.sidesAlike || (f.linesInFront && !f.portrait) ? 'wrong_side' : !zone && profile.barcode ? 'barcode_unreadable' : !zone && (profile.lines === 'always' || z.ok === false && z.reason === 'zone_unclear') ? 'lines_unreadable' : !f.portrait || f.portraitPoor ? 'portrait_unclear' : null;
       if (unclear && tries < 2) { await c.query(`UPDATE review_cases SET status = 'capturing', reason_code = $2, report = report || jsonb_build_object('again', $3::int), created_at = now() WHERE id = $1`, [caseId, unclear, tries + 1]); await age('needs_action', unclear); return ok(null); }
       const typed = this.readName(k), same = zone ? await this.print(c, userId, this.printOf(zone)) : false;
-      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : profile.lines === 'none' ? 'none' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compareName(typed, zone), profileName: compareName(asStr(u.rows[0]!.display_name), zone), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), usedElsewhere: same, live: had.live ?? 'followed', source: !zone ? 'none' : zone.format === 'AAMVA' ? 'barcode' : 'lines', ...(zone ? { stateSame: sameState(zone.country, profile.country), kindSame: this.zoneClass(zone) === documentClass(profile.type) } : {}), printed: f.printed ?? null, colourless: f.colourless === true, secondPhoto: f.secondPhoto ?? 'none', tilted: f.tilted ?? 'none', ...(had.fromFile ? { fromFile: true } : {}), ...(had.edited ? { edited: true } : {}), // a poor printed photo is "cannot tell", never "someone else"
+      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : profile.lines === 'none' ? 'none' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compareName(typed, zone), profileName: compareName(asStr(u.rows[0]!.display_name), zone), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), usedElsewhere: same, live: had.live ?? 'followed', source: !zone ? 'none' : zone.format === 'AAMVA' ? 'barcode' : 'lines', ...(zone ? { stateSame: sameState(zone.country, profile.country), kindSame: this.zoneClass(zone) === documentClass(profile.type) } : {}), printed: f.printed ?? null, colourless: f.colourless === true, secondPhoto: f.secondPhoto ?? 'none', tilted: f.tilted ?? 'none', ...(f.sidesAlike ? { sidesAlike: true } : {}), // a poor printed photo is "cannot tell", never "someone else"
         ...(this.fpKey ? zone ? { dob: this.dobCode(caseId, zone.dob) } : { dates: [...new Set((f.dates ?? []).slice(0, 40).map((d) => this.dobCode(caseId, d)))] } : {}) };
       await c.query(`UPDATE review_cases SET status = 'under_review', report = $2::jsonb, reason_code = NULL, submitted_at = now(), delete_images_at = now() + make_interval(days => $3::int) WHERE id = $1`, [caseId, JSON.stringify(report), IMAGE_DAYS]);
       await age('under_review', null, isAdult === false ? true : undefined); // a document that says "under 18" closes everything involving other members at once; a person then decides
@@ -462,10 +500,10 @@ export class ChecksService extends BaseService {
       const g = await this.gate(c, actorId, id); if (!g.ok) return g; const k = g.value;
       if (k.reviewer_id !== null && k.reviewer_id !== actorId && !(await hasRole(c, actorId, 'admin'))) return fail('FORBIDDEN');
       if (k.reviewer_id !== actorId) { await c.query('UPDATE review_cases SET reviewer_id = $2 WHERE id = $1', [id, actorId]); k.reviewer_id = actorId; }
-      const images: CaseDetail['images'] = {}; for (const f of (await c.query('SELECT * FROM case_files WHERE case_id = $1', [id])).rows as Row[]) images[asStr(f.kind) as 'document'] = this.read(id, f).toString('base64');
+      const images: CaseDetail['images'] = {}, sources: CaseDetail['sources'] = {}; for (const f of (await c.query('SELECT * FROM case_files WHERE case_id = $1', [id])).rows as Row[]) { images[asStr(f.kind) as 'document'] = this.read(id, f).toString('base64'); if (f.kind === 'document' || f.kind === 'document_back') { const { sha256: _, ...facts } = f.facts as Record<string, unknown>; sources[f.kind] = { source: (f.source ?? null) as 'camera_capture' | null, receivedAt: iso(f.received_at), facts }; } }
       if (k.kind === 'photo' && k.photo_sha256) { const a = await c.query(`SELECT image FROM user_avatars WHERE user_id = $1`, [k.user_id]); if (a.rows[0]) images.profile = (a.rows[0].image as Buffer).toString('base64'); }
       const s = await c.query(`SELECT kind FROM integrity_signals WHERE user_id = $1 AND seen_at IS NULL`, [k.user_id]); await trustAudit(c, 'check_evidence_viewed', actorId, 'review_case', id);
-      return ok({ ...this.item(k, actorId), profile: documentProfile(optStr(k.issuing_country) ?? '', optStr(k.doc_type) ?? ''), report: Object.fromEntries(Object.entries(k.report as Record<string, unknown>).filter(([x]) => x !== 'dob' && x !== 'dates')), legalName: this.readName(k), appealNote: optStr(k.appeal_note), memberNote: optStr(k.member_note), wantsPhoto: k.kind === 'photo' && k.photo_sha256 !== null, images, signals: s.rows.map((r) => asStr(r.kind)), deleteAt: iso(k.delete_images_at)! });
+      return ok({ ...this.item(k, actorId), profile: documentProfile(optStr(k.issuing_country) ?? '', optStr(k.doc_type) ?? ''), report: Object.fromEntries(Object.entries(k.report as Record<string, unknown>).filter(([x]) => x !== 'dob' && x !== 'dates')), legalName: this.readName(k), appealNote: optStr(k.appeal_note), memberNote: optStr(k.member_note), wantsPhoto: k.kind === 'photo' && k.photo_sha256 !== null, sources, images, signals: s.rows.map((r) => asStr(r.kind)), deleteAt: iso(k.delete_images_at)! });
     });
   }
   async escalate(actorId: string, id: string): Promise<Out<{ escalated: true }>> {
