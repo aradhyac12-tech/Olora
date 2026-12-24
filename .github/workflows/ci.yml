@@ -125,7 +125,8 @@ jobs:
           grep -q olora-chip android/capacitor.settings.gradle
       - name: Build the app
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tail -150
+        run: | # the public library server sometimes answers "too many requests": what was already fetched is kept, so trying again is cheap
+          for i in 1 2 3; do ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tail -150 && exit 0; sleep 60; done; exit 1
       - name: The chip reader and its libraries are inside
         run: |
           apk=$(ls android/app/build/outputs/apk/debug/*.apk | head -1); ls -la "$apk"
