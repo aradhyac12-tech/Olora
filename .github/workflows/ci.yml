@@ -134,5 +134,7 @@ jobs:
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" | grep -q android.permission.NFC
           # one photo is chosen in the system picker: the app must never hold a right to the whole gallery
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" > /tmp/perms; if grep -E "READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL" /tmp/perms; then echo "gallery permission found"; exit 1; fi
+          # declared, or Android refuses without asking (this was missing until 2026-12-25)
+          grep -q android.permission.CAMERA /tmp/perms || { echo "camera permission missing"; exit 1; }
           mkdir -p /tmp/apk && unzip -q -o "$apk" 'classes*.dex' -d /tmp/apk
           for c in com/heyolora/chip/OloraChipPlugin com/heyolora/gallery/OloraGalleryPlugin org/jmrtd/PassportService net/sf/scuba/smartcards/IsoDepCardService org/bouncycastle/jce/provider/BouncyCastleProvider; do grep -aqF "$c" /tmp/apk/classes*.dex || { echo "missing in the app: $c"; exit 1; }; done

@@ -174,10 +174,10 @@
     if (kind && kind !== C.kind) reset(kind);
     var title = C.kind === 'photo' ? 'Live check' : 'Verify identity', d = data();
     if (!d) return O.subHeader('', title) + O.skeleton();
-    var ses = d.session, mine = ses && ses.status === 'processing' && (ses.purpose === 'photo') === !isDoc();
+    var off = O.cameraOff(), ses = d.session, mine = ses && ses.status === 'processing' && (ses.purpose === 'photo') === !isDoc();
     if (C.phase === 'intro' && (mine || (isDoc() && d.document && d.document.status === 'processing'))) { C.phase = 'working'; poll(); }
     if (C.phase === 'intro' && isDoc() && !C.appeal && !C.front && d.document && d.document.status === 'capturing') C.phase = 'result'; // reopened in the middle: go on from there
-    return O.subHeader('', title) + (C.err ? '<p class="notice" role="alert">' + esc(C.err) + '</p>' : '') + (C.phase === 'camera' ? camera() : C.phase === 'doccam' ? docCamera() : C.phase === 'working' ? working() : C.phase === 'result' ? result(d) : C.phase === 'none' ? without() : intro(d));
+    return O.subHeader('', title) + (C.err ? '<p class="notice" role="alert">' + esc(C.err) + '</p>' + (C.err === off.text && off.settings ? '<div class="actions">' + btn('Open settings', 'ckSettings', 'sec') + '</div>' : '') : '') + (C.phase === 'camera' ? camera() : C.phase === 'doccam' ? docCamera() : C.phase === 'working' ? working() : C.phase === 'result' ? result(d) : C.phase === 'none' ? without() : intro(d));
   };
 
   // ------------------------------------------------------------ the camera
@@ -188,7 +188,7 @@
       if (g !== C.gen) { s.getTracks().forEach(function (t) { t.stop(); }); return; }
       C.stream = s; C.phase = 'camera'; C.live = null; O.render(); attach();
       return call('POST', '/v1/checks/live', { purpose: isDoc() ? 'document' : 'photo', consent: true }).then(function (j) { if (g !== C.gen) return; C.busy = false; C.live = j.live; O.render(); attach(); countdown(g, 3); });
-    }).catch(function (e) { if (g !== C.gen) return; stopCamera(); C.busy = false; C.phase = isDoc() ? 'result' : 'intro'; C.err = e && e.name === 'NotAllowedError' ? 'Allow the camera for Olora in your phone’s settings, then try again.' : e && /NotFound|NotReadable/.test(e.name || '') ? 'The camera is not available. Close other apps that use it.' : e && e.status === 429 ? 'That is enough for today. Please try again tomorrow.' : O.explain(e); fresh(); O.render(); });
+    }).catch(function (e) { if (g !== C.gen) return; stopCamera(); C.busy = false; C.phase = isDoc() ? 'result' : 'intro'; C.err = e && e.name === 'NotAllowedError' ? O.cameraOff().text : e && /NotFound|NotReadable/.test(e.name || '') ? 'The camera is not available. Close other apps that use it.' : e && e.status === 429 ? 'That is enough for today. Please try again tomorrow.' : O.explain(e); fresh(); O.render(); });
   }
   function attach() { var v = document.getElementById('ckVideo'); if (v && C.stream && v.srcObject !== C.stream) { v.srcObject = C.stream; v.muted = true; v.play().catch(function () {}); } }
   function countdown(g, n) {
@@ -272,7 +272,7 @@
     ckDocCam: function (el) {
       if (!C.back2 && !agreed()) return; keep(); C.side = el.getAttribute('data-k'); var k = C.side; if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { C.err = 'This device cannot open the camera here. Import a photo from your gallery instead.'; return O.render(); }
       var g = ++C.gen; call('POST', '/v1/checks/document/camera', { side: k }).then(function (j) { P(k).ticket = j.camera.ticket; }, function () { /* the camera still works; the reviewer then sees that the way is not known */ });
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false }).then(function (s) { if (g !== C.gen) { s.getTracks().forEach(function (t) { t.stop(); }); return; } C.stream = s; C.lastL = null; C.tilting = false; C.phase = 'doccam'; C.err = ''; O.render(); attach(); watch(g, 0); }, function () { C.err = 'The camera could not be opened. Allow it in your phone’s settings, or import a photo from your gallery.'; O.render(); });
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false }).then(function (s) { if (g !== C.gen) { s.getTracks().forEach(function (t) { t.stop(); }); return; } C.stream = s; C.lastL = null; C.tilting = false; C.phase = 'doccam'; C.err = ''; O.render(); attach(); watch(g, 0); }, function (e) { if (g !== C.gen) return; C.err = e && e.name === 'NotAllowedError' ? O.cameraOff().text : 'The camera could not be opened. Close other apps that use it, or import a photo from your gallery.'; O.render(); });
     },
     ckGallery: function (el) {
       if (!C.back2 && !agreed()) return; keep(); var k = el.getAttribute('data-k'), G = gallery(), p = P(k), n = ++p.n; if (!G) return;
@@ -284,6 +284,7 @@
     ckCrop: function (el) { keep(); P(el.getAttribute('data-k')).crop = { x: 0.06, y: 0.06, w: 0.88, h: 0.88 }; O.render(); }, ckCropNo: function (el) { keep(); P(el.getAttribute('data-k')).crop = null; O.render(); },
     ckCropAll: function (el) { keep(); var k = el.getAttribute('data-k'), p = P(k); bring(k, p.src, p.turns, null); },
     ckCropUse: function (el) { keep(); var k = el.getAttribute('data-k'), p = P(k), b = p.crop, c = p.cut || { x: 0, y: 0, w: 1, h: 1 }, one = function (v) { return Math.min(1, Math.max(0, v)); }; bring(k, p.src, p.turns, { x: one(c.x + b.x * c.w), y: one(c.y + b.y * c.h), w: Math.max(0.05, one(b.w * c.w)), h: Math.max(0.05, one(b.h * c.h)) }); },
+    ckSettings: function () { gallery().openSettings().catch(function () { O.toast('Open your phone’s settings, then Apps, Olora, Permissions.'); }); },
     ckNone: function () { keep(); C.phase = 'none'; O.render(); }, ckPick: function () { C.phase = 'intro'; O.render(); }, ckPeople: function () { O.go('invites'); },
     ckShoot: shoot, ckTiltEnd: docDone,
     ckDocStop: function () { stopCamera(); C.gen++; C.tilting = false; C.phase = C.back2 ? 'result' : 'intro'; O.render(); },

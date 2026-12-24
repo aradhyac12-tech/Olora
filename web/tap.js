@@ -105,7 +105,7 @@
           p.then(function (text) { var t = tokenFrom(text); if (t && T.scanning) redeem(t); else if (T.scanning) setTimeout(frame, 200); });
         } else setTimeout(frame, 120);
       }());
-    }).catch(function (e) { if (g !== T.gen) return; T.phase = 'idle'; T.manual = true; T.err = e && e.name === 'NotAllowedError' ? 'Camera access was declined. You can paste the link instead.' : 'The camera could not be opened. You can paste the link instead.'; O.render(); });
+    }).catch(function (e) { if (g !== T.gen) return; T.phase = 'idle'; T.manual = true; T.err = e && e.name === 'NotAllowedError' ? O.cameraOff().text + ' You can also paste the link.' : 'The camera could not be opened. You can paste the link instead.'; O.render(); });
   }
 
   // ------------------------------------------------------------ NFC (Android, native plugin; never on while this screen is closed)

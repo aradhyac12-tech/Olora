@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- No permission: the system Photo Picker hands over the one photo a person taps, and nothing else in the gallery can be seen. -->
+    <!-- The live check, document pictures and the code scanner open the camera inside the web view. Without this line Android refuses at once and never asks. The question itself appears only when a person opens a camera screen. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- No gallery permission: the system Photo Picker hands over the one photo a person taps, and nothing else in the gallery can be seen. -->
     <application>
         <!-- Asks Google Play services for the same picker on Android 4.4 to 10. Without it the system file chooser opens instead. -->
         <service android:name="com.google.android.gms.metadata.ModuleDependencies" android:enabled="false" android:exported="false">
