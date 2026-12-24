@@ -75,4 +75,4 @@ await sheet('bug'); await page.click('[data-fb=send]'); await t.see(p, 'Write a 
 execFileSync('node', ['scripts/grant-role.mjs', 'grant', r.email, 'admin'], { stdio: 'pipe', env: process.env }); await R.reload(); await R.waitForSelector('.tabs'); await R.evaluate(() => window.Olora.go('staff', 'feedback')); await t.see(r, '4.0 of 5'); await t.see(r, 'The map <img src=x> stays empty'); await t.see(r, 'Lovely thread'); assert.deepEqual(await R.evaluate(audit, true), [], 'stars and bugs'); await t.shot(r, 'admin-feedback'); await R.click('button[data-do=fbDone]'); await R.waitForSelector('text=No open bug reports.');
 await R.evaluate(() => window.Olora.go('staff', 'chips')); await t.see(r, 'No certificates yet'); await t.see(r, 'Update now'); assert.deepEqual(await R.evaluate(audit, true), [], 'passport chips'); await t.shot(r, 'admin-chips');
 await page.request.get(`${t.base}/__test/seeing?on=0`);
-assert.deepEqual(t.errors, []); console.log('checks e2e: ok'); await t.stop(); process.exit(0);
+assert.deepEqual(t.errors, []); console.log('checks e2e: PASSED'); await t.stop(); process.exit(0);
