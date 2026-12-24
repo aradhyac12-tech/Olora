@@ -13,7 +13,7 @@ import { matchLegalName, tokens } from '../idv/names.ts';
 import { open as unseal, seal, type Keyring } from '../sealed.ts';
 import { followed, likeness, newSteps, samePersonThroughout, verdict, type Step } from './decide.ts';
 import { adult, outOfDate, readZone, type Zone } from './mrz.ts';
-import { chipPhoto, chipZone, masterList, TRUST_LIST_DAYS, verifyChip, type ChipFiles, type TrustStore } from './chip.ts';
+import { cancelledList, type CancelledList, chipPhoto, chipZone, masterList, TRUST_LIST_DAYS, verifyChip, type ChipFiles, type TrustStore } from './chip.ts';
 import { sameState } from './country.ts';
 
 export const CHECK_CONSENT = 'checks-v1';
@@ -32,15 +32,16 @@ export interface ChecksView {
 }
 export interface LiveView { id: string; status: 'open' | 'processing'; step: Step | null; n: number; of: number; expiresAt: string }
 export interface CaseItem { id: string; kind: 'photo' | 'document'; displayName: string; username: string | null; docType: string | null; wantsIdentity: boolean; submittedAt: string; mine: boolean; taken: boolean; escalated: boolean; appeal: boolean }
-export interface CaseDetail extends CaseItem { report: Record<string, unknown>; legalName: string | null; appealNote: string | null; memberNote: string | null; /** The photo result is asked for too, not only "a live person". */ wantsPhoto: boolean; images: Partial<Record<'document' | 'document_back' | 'selfie' | 'selfie_2' | 'selfie_3' | 'profile', string>>; signals: string[]; deleteAt: string }
+export interface CaseDetail extends CaseItem { report: Record<string, unknown>; legalName: string | null; appealNote: string | null; memberNote: string | null; /** The photo result is asked for too, not only "a live person". */ wantsPhoto: boolean; images: Partial<Record<'document' | 'document_back' | 'selfie' | 'selfie_2' | 'selfie_3' | 'tilt_1' | 'tilt_2' | 'tilt_3' | 'profile', string>>; signals: string[]; deleteAt: string }
 export type CaseDecision = { decision: 'approve'; dateOfBirth?: string; confirmed: string[]; identity?: boolean; expectedName?: string } | { decision: 'reject' | 'again'; reasonCode: string };
 
 type Row = Record<string, unknown>;
 const hex = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex');
 const jpegOk = (b: Buffer, max: number, minSide: number): boolean => { if (b.length < 1000 || b.length > max || b[b.length - 2] !== 0xff || b[b.length - 1] !== 0xd9) return false; const s = jpegSize(b); return !!s && Math.min(s.width, s.height) >= minSide && s.width * s.height <= MAX_PIXELS; };
+const tiltsOk = (t: Buffer[] = []): boolean => t.length <= 3 && t.every((b) => jpegOk(b, MAX_FRAME_BYTES, 300));
 const missingTable = (e: unknown): boolean => ['42P01', '42703', '42883'].includes(sqlState(e) ?? '');
 export interface ChipKey { number: string; dob: string; expiry: string }
-export interface TrustListView { loaded: { signedBy: string; signer: string; certificates: number; countries: number; at: string; old: boolean } | null }
+export interface TrustListView { loaded: { signedBy: string; signer: string; certificates: number; countries: number; at: string; old: boolean; /** Countries whose list of cancelled certificates is loaded, and how many of those are still current. */ cancelled: { countries: number; current: number } } | null }
 /** Any order of the same words is the same name here; everything short of that is a person's decision. */
 function compareName(n: string | null, zone: Zone | null): string | null {
   if (!n || !zone) return null; const t = tokens(n), a = [...t].sort().join(' '), b = tokens(`${zone.given} ${zone.surname}`).sort().join(' ');
@@ -228,12 +229,13 @@ export class ChecksService extends BaseService {
     const v = this.ring!.current, s = seal(this.ring!.get(v)!, b, `${caseId}:${kind}`);
     await c.query(`INSERT INTO case_files (case_id, kind, blob, iv, tag, key_version) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (case_id, kind) DO UPDATE SET blob = EXCLUDED.blob, iv = EXCLUDED.iv, tag = EXCLUDED.tag, key_version = EXCLUDED.key_version`, [caseId, kind, s.blob, s.iv, s.tag, v]);
   }
+  private async storeTilts(c: PgQueryable, id: string, tilts: Buffer[] = []): Promise<void> { await c.query(`DELETE FROM case_files WHERE case_id = $1 AND kind LIKE 'tilt%'`, [id]); for (const [i, b] of tilts.entries()) await this.store(c, id, `tilt_${i + 1}`, b); }
   private async tellReviewers(c: PgQueryable, caseId: string, except: string): Promise<void> { const r = await c.query(`SELECT DISTINCT user_id FROM staff_roles WHERE role IN ('admin','identity_reviewer') AND user_id <> $1 LIMIT 20`, [except]); for (const x of r.rows) await notify(c, 'check_waiting', asStr(x.user_id), caseId); }
 
   // ------------------------------------------------------------------ documents
-  async submitDocument(userId: string, d: { docType: 'passport' | 'national_id'; front: Buffer; back: Buffer | null; legalName: string | null; appeal: string | null; fromFile?: boolean; edited?: boolean }): Promise<Out<{ id: string }>> {
+  async submitDocument(userId: string, d: { docType: 'passport' | 'national_id'; front: Buffer; back: Buffer | null; legalName: string | null; appeal: string | null; fromFile?: boolean; edited?: boolean; tilts?: Buffer[] }): Promise<Out<{ id: string }>> {
     if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE');
-    if (!jpegOk(d.front, MAX_DOC_BYTES, 500) || (d.back && !jpegOk(d.back, MAX_DOC_BYTES, 500)) || (d.docType === 'national_id' && !d.back)) return fail('INVALID_INPUT');
+    if (!jpegOk(d.front, MAX_DOC_BYTES, 500) || (d.back && !jpegOk(d.back, MAX_DOC_BYTES, 500)) || (d.docType === 'national_id' && !d.back) || !tiltsOk(d.tilts)) return fail('INVALID_INPUT');
     const name = d.legalName ? d.legalName.normalize('NFC').replace(/\s+/g, ' ').trim() : null; if (name !== null && (tokens(name).length < 1 || name.length > 120)) return fail('INVALID_INPUT');
     return this.tx<{ id: string }>('checks.document.submit', async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); await this.lapse(c, userId);
@@ -247,18 +249,18 @@ export class ChecksService extends BaseService {
       const id = asStr((await c.query('SELECT gen_random_uuid() AS id')).rows[0]!.id), v = this.ring!.current, s = name ? seal(this.ring!.get(v)!, Buffer.from(name), `${id}:name`) : null;
       await c.query(`INSERT INTO review_cases (id, user_id, kind, status, doc_type, wants_identity, sealed_name, name_iv, name_tag, key_version, appeal_note, previous_reviewer_id, consent_version, delete_images_at, report)
         VALUES ($1,$2,'document','capturing',$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + make_interval(days => $12::int), $13::jsonb)`, [id, userId, d.docType, name !== null, s?.blob ?? null, s?.iv ?? null, s?.tag ?? null, v, d.appeal, d.appeal ? last!.reviewer_id : null, CHECK_CONSENT, IMAGE_DAYS, JSON.stringify({ ...(d.fromFile ? { fromFile: true } : {}), ...(d.edited ? { edited: true } : {}) })]);
-      await this.store(c, id, 'document', d.front); if (d.back) await this.store(c, id, 'document_back', d.back);
+      await this.store(c, id, 'document', d.front); if (d.back) await this.store(c, id, 'document_back', d.back); await this.storeTilts(c, id, d.tilts);
       if (age.rows[0]?.status !== 'verified') await this.set(c, userId, 'age', 'pending', { event: d.appeal ? 'appealed' : 'started', actor: userId });
       return ok({ id });
     }, fail('DUPLICATE_OPEN'));
   }
   /** One clearer picture for a case that is waiting for it. The live pictures and the other side stay. */
-  async againDocument(userId: string, front: Buffer | null, back: Buffer | null): Promise<Out<{ sent: true }>> {
-    if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE'); if ((!front && !back) || [front, back].some((b) => b && !jpegOk(b, MAX_DOC_BYTES, 500))) return fail('INVALID_INPUT');
+  async againDocument(userId: string, front: Buffer | null, back: Buffer | null, tilts: Buffer[] = [], how: { fromFile?: boolean; edited?: boolean } = {}): Promise<Out<{ sent: true }>> {
+    if (!validIds(userId)) return fail('NOT_FOUND'); if (!this.vision.configured || !this.ring) return fail('REVIEW_UNAVAILABLE'); if ((!front && !back) || [front, back].some((b) => b && !jpegOk(b, MAX_DOC_BYTES, 500)) || !tiltsOk(tilts)) return fail('INVALID_INPUT');
     let id = ''; const out = await this.tx<{ sent: true }>('checks.document.again', async (c) => {
       await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`live:${userId}`]); await this.lapse(c, userId);
       const k = (await c.query(`SELECT id, doc_type FROM review_cases WHERE user_id = $1 AND kind = 'document' AND status = 'capturing' AND report->>'livePassed' = 'true' FOR UPDATE`, [userId])).rows[0]; if (!k || (back && k.doc_type !== 'national_id')) return fail('INVALID_STATE');
-      id = asStr(k.id); if (front) await this.store(c, id, 'document', front); if (back) await this.store(c, id, 'document_back', back); await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now() WHERE id = $1`, [id]); return ok({ sent: true as const });
+      id = asStr(k.id); if (front) { await this.store(c, id, 'document', front); await this.storeTilts(c, id, tilts); } if (back) await this.store(c, id, 'document_back', back); await c.query(`UPDATE review_cases SET status = 'processing', submitted_at = now(), report = report || $2::jsonb WHERE id = $1`, [id, JSON.stringify({ ...(how.fromFile ? { fromFile: true } : {}), ...(how.edited ? { edited: true } : {}) })]); return ok({ sent: true as const });
     });
     if (out.ok) { const w: Promise<void> = this.readDocument(userId, id).catch((e) => this.stuck(userId, id, e)).finally(() => this.working.delete(w)); this.working.add(w); }
     return out;
@@ -289,7 +291,7 @@ export class ChecksService extends BaseService {
   /** Reads the document of a case whose live pictures already passed. Runs again after a clearer picture, without asking for the face again. */
   private async readDocument(userId: string, caseId: string): Promise<void> {
     const rows = (await this.pool.query('SELECT * FROM case_files WHERE case_id = $1', [caseId])).rows as Row[], file = (k: string) => { const f = rows.find((r) => r.kind === k); return f ? this.read(caseId, f) : null; }, front = file('document'), selfie = file('selfie'); if (!front || !selfie) throw new Error('case without pictures');
-    const f = await this.vision.document(front, file('document_back'), selfie), z = readZone(f.text, this.clock()), zone = z.ok ? z.zone : null;
+    const f = await this.vision.document(front, file('document_back'), selfie, ['tilt_1', 'tilt_2', 'tilt_3'].map(file).filter((b): b is Buffer => b !== null)), z = readZone(f.text, this.clock()), zone = z.ok ? z.zone : null;
     await this.tx('checks.document.finish', async (c) => {
       const cur = await c.query(`SELECT * FROM review_cases WHERE id = $1 FOR UPDATE`, [caseId]), k = cur.rows[0] as Row | undefined, u = await c.query(`SELECT display_name FROM users WHERE id = $1`, [userId]); if (!k || k.status !== 'processing') return ok(null);
       const had = k.report as { live?: string; again?: number; fromFile?: boolean; edited?: boolean }, tries = had.again ?? 0;
@@ -300,7 +302,7 @@ export class ChecksService extends BaseService {
       const unclear = !zone && (k.doc_type === 'passport' || z.ok === false && z.reason === 'zone_unclear') ? 'lines_unreadable' : !f.portrait || f.portraitPoor ? 'portrait_unclear' : null;
       if (unclear && tries < 2) { await c.query(`UPDATE review_cases SET status = 'capturing', reason_code = $2, report = report || jsonb_build_object('again', $3::int), created_at = now() WHERE id = $1`, [caseId, unclear, tries + 1]); await age('needs_action', unclear); return ok(null); }
       const typed = this.readName(k), same = zone ? await this.print(c, userId, zone) : false;
-      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compareName(typed, zone), profileName: compareName(asStr(u.rows[0]!.display_name), zone), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), usedElsewhere: same, live: had.live ?? 'followed', support: zone ? 'lines_only' : 'none', printed: f.printed ?? null, colourless: f.colourless === true, ...(had.fromFile ? { fromFile: true } : {}), ...(had.edited ? { edited: true } : {}), // a poor printed photo is "cannot tell", never "someone else"
+      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compareName(typed, zone), profileName: compareName(asStr(u.rows[0]!.display_name), zone), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), usedElsewhere: same, live: had.live ?? 'followed', support: zone ? 'lines_only' : 'none', printed: f.printed ?? null, colourless: f.colourless === true, secondPhoto: f.secondPhoto ?? 'none', tilted: f.tilted ?? 'none', ...(had.fromFile ? { fromFile: true } : {}), ...(had.edited ? { edited: true } : {}), // a poor printed photo is "cannot tell", never "someone else"
         ...(zone && this.fpKey ? { dob: this.dobCode(caseId, zone.dob) } : {}) };
       await c.query(`UPDATE review_cases SET status = 'under_review', report = $2::jsonb, reason_code = NULL, submitted_at = now(), delete_images_at = now() + make_interval(days => $3::int) WHERE id = $1`, [caseId, JSON.stringify(report), IMAGE_DAYS]);
       await age('under_review', null, isAdult === false ? true : undefined); // a document that says "under 18" closes everything involving other members at once; a person then decides
@@ -328,12 +330,13 @@ export class ChecksService extends BaseService {
   }
   private async trust(): Promise<TrustStore> {
     const l = (await this.pool.query(`SELECT loaded_at FROM chip_trust_lists ORDER BY loaded_at DESC LIMIT 1`)).rows[0];
-    return { age: l ? (this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime()) / 86_400_000 : null, issuers: async (land) => (await this.pool.query(`SELECT der FROM chip_trust WHERE country = $1 LIMIT 60`, [land])).rows.map((r) => r.der as Buffer) };
+    return { age: l ? (this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime()) / 86_400_000 : null, issuers: async (land) => (await this.pool.query(`SELECT der FROM chip_trust WHERE country = $1 LIMIT 60`, [land])).rows.map((r) => r.der as Buffer),
+      cancelled: async (key, serial) => { const r = (await this.pool.query(`SELECT COALESCE(next_at, issued_at + interval '90 days') > now() AS current, EXISTS (SELECT 1 FROM chip_revoked x WHERE x.key_sha256 = l.key_sha256 AND x.serial = $2) AS revoked FROM chip_crl l WHERE l.key_sha256 = $1`, [key, serial])).rows[0]; return { revoked: r?.revoked === true, current: r?.current === true }; } };
   }
   /** The bytes from the chip. They are looked at once and never stored; the case keeps coded results. A reviewer still decides. */
   async submitChip(userId: string, f: ChipFiles): Promise<Out<{ result: string }>> {
     if (!validIds(userId)) return fail('NOT_FOUND'); const m = this.chips.get(userId); if (!m?.challenge || Date.now() - m.at > CHIP_MINUTES * 60_000 || !this.fpKey) return fail('INVALID_STATE'); const challenge = m.challenge; m.challenge = null; // one answer for one number
-    let missing = false; const store = await this.trust().catch((e): TrustStore => { if (!missingTable(e)) throw e; missing = true; return { age: null, issuers: async () => [] }; }), now = this.clock();
+    let missing = false; const store = await this.trust().catch((e): TrustStore => { if (!missingTable(e)) throw e; missing = true; return { age: null, issuers: async () => [], cancelled: async () => ({ revoked: false, current: false }) }; }), now = this.clock();
     const v = await verifyChip(f, challenge, store, now), z = chipZone(f.dg1, now); let result = !z ? 'chip_unreadable' : v.ok ? (sameState(z.country, v.country) ? 'genuine' : 'country_mismatch') : v.reason, face: string | null = null; if (missing) this.log.warn('chip.no_table');
     if (result === 'genuine' && this.vision.chip) { // a photo is opened only after the country's signature on it was confirmed
       const photo = chipPhoto(f.dg2), s = (await this.pool.query(`SELECT * FROM case_files WHERE case_id = $1 AND kind = 'selfie'`, [m.caseId])).rows[0] as Row | undefined; face = 'none'; if (photo && s) try { face = likeness(await this.vision.chip(photo, this.read(m.caseId, s))); } catch (e) { this.log.warn('chip.photo.failed', errFields(e)); }
@@ -341,10 +344,10 @@ export class ChecksService extends BaseService {
     return this.tx<{ result: string }>('checks.chip', async (c) => {
       const k = (await c.query(`SELECT * FROM review_cases WHERE id = $1 AND user_id = $2 FOR UPDATE`, [m.caseId, userId])).rows[0] as Row | undefined; if (!k || k.status !== 'under_review') return fail('INVALID_STATE');
       const rep = k.report as { lines?: string; adult?: boolean | null; dob?: string }, add: Record<string, unknown> = { chip: result };
-      if (result === 'hash_mismatch' || result === 'signature_invalid' || result === 'country_mismatch') await this.signal(c, userId, 'chip_changed');
+      if (result === 'hash_mismatch' || result === 'signature_invalid' || result === 'country_mismatch' || result === 'certificate_revoked') await this.signal(c, userId, 'chip_changed');
       if (z && v.ok && result === 'genuine') {
         const read = rep.lines === 'read', same = read ? !!(await c.query(`SELECT 1 FROM document_prints WHERE fingerprint = $1 AND user_id = $2 AND created_at >= $3`, [this.printOf(z), userId, k.created_at])).rows[0] && (!rep.dob || rep.dob === this.dobCode(m.caseId, z.dob)) : null;
-        Object.assign(add, { chipSame: same, chipFace: face, chipOriginal: v.original, chipCountry: v.country, chipExpired: outOfDate(z, now) });
+        Object.assign(add, { chipSame: same, chipFace: face, chipOriginal: v.original, chipCancelledChecked: v.cancelledChecked, chipCountry: v.country, chipExpired: outOfDate(z, now) });
         if (same !== false) { // the same passport as in the picture, or a page nobody could read: the chip's word counts
           const isAdult = adult(z, now); Object.assign(add, { adult: isAdult, dob: this.dobCode(m.caseId, z.dob) });
           if (!read) { const u = await c.query(`SELECT display_name FROM users WHERE id = $1`, [userId]); Object.assign(add, { usedElsewhere: await this.print(c, userId, z), legalName: compareName(this.readName(k), z), profileName: compareName(asStr(u.rows[0]!.display_name), z) }); }
@@ -358,7 +361,7 @@ export class ChecksService extends BaseService {
     if (!validIds(actorId)) return fail('NOT_FOUND');
     return this.guard('chip.list', async () => {
       if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND');
-      try { const l = (await this.pool.query(`SELECT * FROM chip_trust_lists ORDER BY loaded_at DESC LIMIT 1`)).rows[0]; if (!l) return ok({ loaded: null }); const n = await this.pool.query(`SELECT count(DISTINCT country)::int AS n FROM chip_trust`); return ok({ loaded: { signedBy: asStr(l.signed_by), signer: asStr(l.signer_sha256), certificates: Number(l.certificates), countries: Number(n.rows[0]!.n), at: iso(l.loaded_at)!, old: this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime() > TRUST_LIST_DAYS * 86_400_000 } }); }
+      try { const l = (await this.pool.query(`SELECT * FROM chip_trust_lists ORDER BY loaded_at DESC LIMIT 1`)).rows[0]; if (!l) return ok({ loaded: null }); const n = await this.pool.query(`SELECT count(DISTINCT country)::int AS n FROM chip_trust`), x = (await this.pool.query(`SELECT count(DISTINCT country)::int AS n, (count(DISTINCT country) FILTER (WHERE COALESCE(next_at, issued_at + interval '90 days') > now()))::int AS cur FROM chip_crl`)).rows[0]!; return ok({ loaded: { signedBy: asStr(l.signed_by), signer: asStr(l.signer_sha256), certificates: Number(l.certificates), countries: Number(n.rows[0]!.n), at: iso(l.loaded_at)!, old: this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime() > TRUST_LIST_DAYS * 86_400_000, cancelled: { countries: Number(x.n), current: Number(x.cur) } } }); }
       catch (e) { if (missingTable(e)) return ok(null); throw e; }
     });
   }
@@ -370,6 +373,18 @@ export class ChecksService extends BaseService {
       const id = asStr((await c.query(`INSERT INTO chip_trust_lists (signed_by, signer_sha256, certificates, loaded_by) VALUES ($1,$2,$3,$4) RETURNING id`, [l.signedBy, l.signer, l.certs.length, actorId])).rows[0]!.id);
       await c.query(`INSERT INTO chip_trust (sha256, list_id, country, der, valid_until) SELECT s, $1::uuid, k, decode(d, 'base64'), u FROM unnest($2::text[], $3::text[], $4::text[], $5::timestamptz[]) AS x(s, k, d, u)`, [id, l.certs.map((x) => x.sha256), l.certs.map((x) => x.country), l.certs.map((x) => x.der.toString('base64')), l.certs.map((x) => x.until.toISOString())]);
       await trustAudit(c, 'chip_list_loaded', actorId, 'chip_list', id, { signedBy: l.signedBy, certificates: l.certs.length }); return ok({ signedBy: l.signedBy, certificates: l.certs.length });
+    });
+  }
+  /** Lists of cancelled certificates. Each one must be signed by a country certificate that is already loaded; the others are left out and counted. An older list never replaces a newer one. */
+  async loadCancelled(actorId: string, files: Buffer[]): Promise<Out<{ taken: number; skipped: number }>> {
+    if (!validIds(actorId)) return fail('NOT_FOUND'); if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND');
+    const t = await this.trust(); let skipped = 0; const good: CancelledList[] = []; for (const f of files) { const l = await cancelledList(f, (land) => t.issuers(land)); if (l) good.push(l); else skipped++; await new Promise((r) => setImmediate(r)); } // other requests get their turn in between
+    return this.tx<{ taken: number; skipped: number }>('chip.cancelled.load', async (c) => {
+      let taken = 0; for (const l of good) {
+        const r = await c.query(`INSERT INTO chip_crl (key_sha256, country, issued_at, next_at, loaded_by) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (key_sha256) DO UPDATE SET issued_at = EXCLUDED.issued_at, next_at = EXCLUDED.next_at, loaded_by = EXCLUDED.loaded_by, loaded_at = now() WHERE chip_crl.issued_at <= EXCLUDED.issued_at RETURNING 1`, [l.key, l.country, l.issuedAt.toISOString(), l.nextAt?.toISOString() ?? null, actorId]); if (!r.rows[0]) continue; taken++;
+        await c.query('DELETE FROM chip_revoked WHERE key_sha256 = $1', [l.key]); await c.query(`INSERT INTO chip_revoked (key_sha256, serial) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`, [l.key, l.serials]);
+      }
+      await trustAudit(c, 'chip_cancelled_loaded', actorId, 'chip_list', actorId, { taken, skipped }); return ok({ taken, skipped });
     });
   }
 
@@ -449,7 +464,7 @@ export class ChecksService extends BaseService {
       }
       if (!['document_photo_reviewed', 'selfie_matches_document'].every((x) => d.confirmed.includes(x))) return fail('INVALID_INPUT');
       const years = ageOn(d.dateOfBirth ?? '', this.clock()), rep = k.report as { adult?: boolean | null; dob?: string; chip?: string; chipSame?: boolean | null }; if (years === null) return fail('INVALID_INPUT');
-      if ((rep.chipSame === false || ['hash_mismatch', 'signature_invalid', 'country_mismatch'].includes(rep.chip ?? '')) && !admin) return fail('INVALID_STATE'); // the chip contradicts the page: an administrator has to settle that
+      if ((rep.chipSame === false || ['hash_mismatch', 'signature_invalid', 'country_mismatch', 'certificate_revoked'].includes(rep.chip ?? '')) && !admin) return fail('INVALID_STATE'); // the chip contradicts the page: an administrator has to settle that
       if (rep.dob && this.fpKey) { const [y, m, dd] = d.dateOfBirth!.split('-').map(Number) as [number, number, number]; if (this.dobCode(id, { y, m, d: dd }) !== rep.dob) return fail('DATES_DIFFER'); } // the page and the printed lines disagree: nobody picks the convenient one
       if (years < MIN_ADULT_AGE) { await this.set(c, userId, 'age', 'rejected', { reason: 'under_18', hold: true, event: 'reject', actor: actorId }); await ended('under_18'); return close('rejected', 'under_18'); }
       if (rep.adult === false && !admin) return fail('INVALID_STATE'); // the printed lines say otherwise: an administrator has to settle that

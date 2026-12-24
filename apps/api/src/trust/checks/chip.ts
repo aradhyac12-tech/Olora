@@ -2,15 +2,15 @@
 //   1. every data group is hashed and compared with the signed list on the chip (EF.SOD);  2. the list's signature is checked with the signer's certificate;
 //   3. that certificate must come from the issuing country's own certificate (CSCA), taken from an official master list an administrator loaded.
 // This proves that the DATA is genuine and unchanged. It does not prove that the CHIP is the original one: that is Active Authentication, a separate result, which many passports do not support.
-// Not done: revocation lists, Chip Authentication, Terminal Authentication (fingerprints are never read).
+// Cancelled signer certificates are refused when the country's list (CRL) was loaded. Not done: Chip Authentication, Terminal Authentication (fingerprints are never read).
 import { constants, createHash, createPublicKey, publicDecrypt, verify, X509Certificate, type KeyObject } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { child, children, element, octets, oid, type Der } from './der.ts';
 import { readZone, type Zone } from './mrz.ts';
 
 export interface ChipFiles { sod: Buffer; dg1: Buffer; dg2: Buffer; dg14?: Buffer | null; dg15?: Buffer | null; /** The chip's answer to our one-time challenge. */ answer?: Buffer | null }
-export type ChipProblem = 'chip_unreadable' | 'hash_mismatch' | 'signature_invalid' | 'unknown_issuer' | 'certificate_expired' | 'trust_list_missing' | 'trust_list_outdated' | 'unsupported_algorithm' | 'country_mismatch';
-export type ChipVerdict = { ok: true; country: string; original: 'yes' | 'no' | 'not_answered' | 'not_supported' } | { ok: false; reason: ChipProblem };
+export type ChipProblem = 'chip_unreadable' | 'hash_mismatch' | 'signature_invalid' | 'unknown_issuer' | 'certificate_expired' | 'certificate_revoked' | 'trust_list_missing' | 'trust_list_outdated' | 'unsupported_algorithm' | 'country_mismatch';
+export type ChipVerdict = { ok: true; country: string; original: 'yes' | 'no' | 'not_answered' | 'not_supported'; /** Was a current list of cancelled certificates of this country at hand? */ cancelledChecked: boolean } | { ok: false; reason: ChipProblem };
 class Unsupported extends Error {}
 
 const HASH: Record<string, string> = { '1.3.14.3.2.26': 'sha1', '2.16.840.1.101.3.4.2.4': 'sha224', '2.16.840.1.101.3.4.2.1': 'sha256', '2.16.840.1.101.3.4.2.2': 'sha384', '2.16.840.1.101.3.4.2.3': 'sha512' };
@@ -34,6 +34,9 @@ function signatureOk(s: Signed, signer: Der, key: KeyObject): boolean {
     const md = value('1.2.840.113549.1.9.4'), ct = value('1.2.840.113549.1.9.3'); if (!md || !octets(md).equals(digest(hash, s.content))) return false; if (ct && oid(ct) !== s.type) return false;
     data = Buffer.from(attrs.raw); data[0] = 0x31;
   }
+  return algorithmOk(alg, hash, data, key, sig);
+}
+function algorithmOk(alg: Der, hash: string | null, data: Buffer, key: KeyObject, sig: Buffer): boolean {
   const id = oid(child(alg, 0));
   if (id === `${RSA}10`) { // RSASSA-PSS names its own hashes
     const params = children(alg)[1], q = params ? children(params) : [], h0 = q.find((x) => x.tag === 0xa0), m0 = q.find((x) => x.tag === 0xa1), h = h0 ? hashOf(child(h0, 0)) : 'sha1', m = m0 ? hashOf(child(child(m0, 0), 1)) : 'sha1'; if (h !== m) throw new Unsupported();
@@ -42,6 +45,8 @@ function signatureOk(s: Signed, signer: Der, key: KeyObject): boolean {
   const h = id === `${RSA}1` || id === '1.2.840.10045.2.1' ? hash : SIGN[id]; if (!h) throw new Unsupported();
   return verify(h, data, id.startsWith(PLAIN) ? { key, dsaEncoding: 'ieee-p1363' } : key, sig);
 }
+const keyId = (c: X509Certificate): string => createHash('sha256').update(c.publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+const serialOf = (hex: string): string => hex.toUpperCase().replace(/^0+(?=.)/, '');
 const country = (dn: string): string => (/^C=([A-Za-z]{2})\s*$/m.exec(dn)?.[1] ?? '').toUpperCase();
 const issuedBy = (c: X509Certificate, parent: X509Certificate): boolean => { try { return c.verify(parent.publicKey); } catch { return false; } };
 const within = (c: X509Certificate, t: number): boolean => t >= Date.parse(c.validFrom) && t <= Date.parse(c.validTo);
@@ -56,7 +61,7 @@ export function chipPhoto(dg2: Buffer): Buffer | null {
   const at = (hex: string): number => dg2.indexOf(Buffer.from(hex, 'hex')), found = [at('0000000c6a5020200d0a870a'), at('ff4fff51'), at('ffd8ff')].filter((i) => i >= 0).sort((a, b) => a - b); return found.length ? dg2.subarray(found[0]!) : null;
 }
 /** Country certificates by two-letter code, and how old the list is. */
-export interface TrustStore { age: number | null; issuers(country: string): Promise<Buffer[]> }
+export interface TrustStore { age: number | null; issuers(country: string): Promise<Buffer[]>; /** By signing key: is this serial number cancelled, and is there a current list at all? */ cancelled(key: string, serial: string): Promise<{ revoked: boolean; current: boolean }> }
 export const TRUST_LIST_DAYS = 400;
 
 export async function verifyChip(f: ChipFiles, challenge: Buffer, trust: TrustStore, now: Date): Promise<ChipVerdict> {
@@ -74,8 +79,9 @@ export async function verifyChip(f: ChipFiles, challenge: Buffer, trust: TrustSt
     const land = country(by.issuer), t = now.getTime(); let parent: X509Certificate | null = null;
     for (const d of await trust.issuers(land)) { let c: X509Certificate; try { c = new X509Certificate(d); } catch { continue; } if (issuedBy(by, c) && within(c, Date.parse(by.validFrom))) { parent = c; break; } }
     if (!parent || by.ca) return bad('unknown_issuer'); if (!within(by, t)) return bad('certificate_expired');
+    const gone = await trust.cancelled(keyId(parent), serialOf(by.serialNumber)); if (gone.revoked) return bad('certificate_revoked');
     const original = !hashes.has(15) ? 'not_supported' : !f.dg15 || !f.answer ? 'not_answered' : answered(f.dg15, f.answer, challenge);
-    return { ok: true, country: land, original };
+    return { ok: true, country: land, original, cancelledChecked: gone.current };
   } catch (e) { return bad(e instanceof Unsupported ? 'unsupported_algorithm' : 'chip_unreadable'); }
 }
 /** Active Authentication: the chip signs our one-time number with a key that never leaves it. A copied chip cannot. */
@@ -101,6 +107,18 @@ export function masterList(file: Buffer): MasterList | null {
     const by = s.certs.map((d) => new X509Certificate(d)).find((c) => { try { return s.signers.some((x) => signatureOk(s, x, c.publicKey)); } catch { return false; } }); if (!by || certs.length < 5) return null;
     const land = country(by.issuer), root = certs.some((c) => c.country === land && issuedBy(by, new X509Certificate(c.der))); if (!root) return null;
     return { signedBy: land, signer: createHash('sha256').update(by.raw).digest('hex'), certs };
+  } catch { return null; }
+}
+// ------------------------------------------------------------------ cancelled certificates (CRL), signed by the same country certificates
+export interface CancelledList { key: string; country: string; issuedAt: Date; nextAt: Date | null; serials: string[] }
+const time = (d: Der): Date => { const s = d.body.toString('latin1'), t = d.tag === 0x17 ? `${+s.slice(0, 2) < 50 ? '20' : '19'}${s}` : s, m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)?/.exec(t); if (!m) throw new Error('der'); return new Date(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +(m[6] ?? 0))); };
+/** Null when the list is not signed by a certificate we already trust. */
+export async function cancelledList(b: Buffer, issuers: (country: string) => Promise<Buffer[]>): Promise<CancelledList | null> {
+  try {
+    const top = element(b).der, [tbs, alg, bits] = children(top), p = children(tbs!), i = p[0]!.tag === 0x02 ? 2 : 1, name = p[i]!, rest = p.slice(i + 1), times = rest.filter((x) => x.tag === 0x17 || x.tag === 0x18), gone = rest.find((x) => x.tag === 0x30);
+    const land = children(name).flatMap(children).find((a) => oid(child(a, 0)) === '2.5.4.6'), c2 = land ? child(land, 1).body.toString('latin1').toUpperCase() : ''; if (!/^[A-Z]{2}$/.test(c2) || !times[0] || bits!.tag !== 0x03) return null;
+    for (const d of await issuers(c2)) try { const c = new X509Certificate(d); if (algorithmOk(alg!, null, Buffer.from(tbs!.raw), c.publicKey, bits!.body.subarray(1))) return { key: keyId(c), country: c2, issuedAt: time(times[0]), nextAt: times[1] ? time(times[1]) : null, serials: gone ? children(gone).map((x) => serialOf(child(x, 0, 0x02).body.toString('hex'))) : [] }; } catch { /* the next certificate of this country */ }
+    return null;
   } catch { return null; }
 }
 /** The .ml file inside the published zip. */

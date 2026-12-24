@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { covering, decode, dhash, FaceEngine, pose, quality, similarity, type Face, type Pixels } from './faces.ts';
-import type { FrameFacts, LiveFacts } from '../trust/checks/decide.ts';
+import { SAME_PERSON, type FrameFacts, type LiveFacts } from '../trust/checks/decide.ts';
 import type { Job, Answer } from './client.ts';
 import type { Printed } from '../trust/checks/printed.ts';
 import { MAX_PIXELS } from './size.ts';
@@ -14,7 +14,7 @@ let engine: Promise<FaceEngine> | null = null;
 const faces = (): Promise<FaceEngine> => (engine ??= FaceEngine.load(model('face_detection_yunet_2023mar_320.onnx'), model('face_recognition_sface_2021dec_int8.onnx')));
 
 const NONE: FrameFacts = { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0, covered: null, glare: false, detail: 0, cut: false };
-interface Seen { px: Pixels; face: Face | null; facts: FrameFacts }
+interface Seen { px: Pixels; face: Face | null; facts: FrameFacts; /** The next largest face, if any. */ second?: Face }
 async function look(b: Uint8Array, beside = 0.12): Promise<Seen | null> {
   const px = decode(b); return px ? seen(px, beside) : null;
 }
@@ -22,7 +22,7 @@ async function seen(px: Pixels, beside = 0.12): Promise<Seen> {
   const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
   const f = all[0]; if (!f) return { px, face: null, facts: NONE };
   const n = all.filter((o) => o.w * o.h > f.w * f.h * beside).length, p = pose(f), q = quality(px, f), k = covering(px, f), out = Math.max(-f.x, -f.y, f.x + f.w - px.width, f.y + f.h - px.height) / f.w; // a tiny face far behind is not a second person in the picture
-  return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
+  return { px, face: f, ...(all[1] ? { second: all[1] } : {}), facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
 }
 const embed = async (s: Seen | null | undefined): Promise<Float32Array | null> => (s?.face ? (await faces()).embed(s.px, s.face) : null);
 
@@ -81,8 +81,12 @@ async function read(front: Uint8Array, back: Uint8Array | null): Promise<{ reada
   let more: Printed | null = null; if (f) try { more = await printed(f, turns, text, zone); } catch { /* an extra, never a reason to fail */ }
   return { readable: !!f && (!back || !!b), text, printed: more, colourless: !!f && colourless(f) };
 }
-async function compare(front: Uint8Array, selfie: Uint8Array): Promise<{ portrait: boolean; toSelfie: number | null; portraitPoor: boolean }> {
-  const s = await look(front), a = await embed(s), c = await embed(await look(selfie)); const p = s?.facts; return { portrait: !!s?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
+async function compare(front: Uint8Array, selfie: Uint8Array, tilts: Uint8Array[]): Promise<{ portrait: boolean; toSelfie: number | null; portraitPoor: boolean; secondPhoto: 'yes' | 'look' | 'none'; tilted: 'yes' | 'look' | 'none' }> {
+  const s = await look(front), a = await embed(s), c = await embed(await look(selfie)); const p = s?.facts;
+  // Only "same" is ever said by the computer here. Faint repeated photos and tilted pictures are hard to compare, so everything else means "please look".
+  const second = a && s?.second ? (similarity(a, await (await faces()).embed(s.px, s.second)) >= SAME_PERSON ? 'yes' : 'look') : 'none'; let tilted: 'yes' | 'look' | 'none' = 'none';
+  if (a) for (const t of tilts) { const e = await embed(await look(t)); if (!e || similarity(a, e) < SAME_PERSON) { tilted = 'look'; break; } tilted = 'yes'; }
+  return { secondPhoto: second, tilted, portrait: !!s?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
 }
 
 // ---- the photo from a passport chip, against the live picture
@@ -100,7 +104,7 @@ async function chip(photo: Uint8Array, selfie: Uint8Array): Promise<{ toSelfie: 
 process.on('message', (j: Job) => {
   void (async () => {
     let a: Answer;
-    try { a = j.kind === 'live' ? { id: j.id, ok: true, value: await live(j.frames, j.other) } : j.kind === 'read' ? { id: j.id, ok: true, value: await read(j.front, j.back) } : j.kind === 'chip' ? { id: j.id, ok: true, value: await chip(j.photo, j.selfie) } : j.kind === 'compare' ? { id: j.id, ok: true, value: await compare(j.front, j.selfie) } : { id: j.id, ok: true, value: { rss: process.memoryUsage().rss } }; }
+    try { a = j.kind === 'live' ? { id: j.id, ok: true, value: await live(j.frames, j.other) } : j.kind === 'read' ? { id: j.id, ok: true, value: await read(j.front, j.back) } : j.kind === 'chip' ? { id: j.id, ok: true, value: await chip(j.photo, j.selfie) } : j.kind === 'compare' ? { id: j.id, ok: true, value: await compare(j.front, j.selfie, j.tilts) } : { id: j.id, ok: true, value: { rss: process.memoryUsage().rss } }; }
     catch (e) { a = { id: j.id, ok: false, error: e instanceof Error ? e.name : 'unknown' }; } // never the message: it could quote the text that was read
     process.send!(a);
   })();

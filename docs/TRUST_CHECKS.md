@@ -129,13 +129,25 @@ Optional, after the document picture, in the Android app only. `plugins/chip` op
 - "Genuine" means genuine data. Without Active Authentication a copied chip is possible; the face comparison is what stands against that.
 - Nothing from the chip is stored. The chip's key and the one-time number are in memory for 15 minutes.
 - Country certificates: Admin > Verification > Passport chips. The file must be a signed master list; the administrator must take it from the official website. Older than 400 days: not used.
-- **Not done:** revocation lists, Chip Authentication, deviation lists. Fingerprints are never read.
+- Cancelled signing certificates: an administrator loads the ICAO collection (.ldif) or a .crl. Each list must be signed by a loaded country certificate. The reviewer sees whether a current list was there.
+- **Not done:** Chip Authentication, deviation lists. Fingerprints are never read.
 - Needs a **new APK**. JMRTD is LGPL (see THIRD_PARTY_NOTICES). The plugin could not be compiled where it was written (no Android tools there); its syntax was checked only.
 
 ## Printed text and picture facts (added 2026-12-24, NOT TESTED)
 - The rest of the page is read too, and the reviewer sees whether number, surname, birth date and expiry were also found there. "?" means not found, which is common.
 - Facts for the reviewer: the picture came from a file; the file names an editing program; hardly any colour. Easy to avoid, so they are reasons to look, never a result.
-- **Still not built:** automatic detection of skilled forgeries, replaced portraits, photographed screens, holograms or AI-made documents. No free tool with known error rates was found, and security patterns on real passports look like screen patterns. The chip is the answer to these.
+- After the document picture three smaller ones are taken while it is tilted (skippable; none for a chosen file). The reviewer sees shiny marks change, or not. The computer only says "same photo" or "please look".
+- If a second, smaller face is on the page it is compared with the main photo. Only "same" is ever said; a faint print is hard to compare.
+- The reviewer can enlarge every picture and has a short list of what to look for (swapped photo, copy or screen, changed text, AI).
+- **Still no automatic verdict** on skilled forgeries, holograms, screens or AI-made documents. There are no known error rates for real documents here, and security patterns look like screen patterns. A person decides; the chip is the strong proof.
+
+### Where it works
+| | Android app | Website on Android | Website on iPhone | Computer |
+|---|---|---|---|---|
+| Live person, photo, document, tilt, review, stars, bugs | yes | yes | yes | yes, with a camera |
+| Passport chip | yes, new APK | no: browsers cannot | no: needs an iPhone app, which does not exist | no |
+
+This table is what the code is written for. None of it has been tried on a real phone.
 
 ## Before a public launch
 - Kyrgyz Republic: the Digital Code (No. 178 of 31 July 2025) replaced the 2008 personal data law in February 2026, and Cabinet Resolution No. 384 of 2 June 2026 sets protection requirements. **Nobody has assessed Olora against them.** Ask a lawyer about face images as sensitive data, the form of consent, storage abroad (Render in Singapore, Supabase) and any notification duty. Members elsewhere bring their own country's rules.
