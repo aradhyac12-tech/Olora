@@ -256,6 +256,12 @@ test('front and back: both needed where the document has two, the same photo twi
   await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'again', reasonCode: 'picture_unclear' }); assert.equal(await num('SELECT count(*)::int AS n FROM case_files'), 0); await x.w.expect(201, a, 'POST', '/v1/checks/document', { ...card, front: f3.image, back: b2.image }); // a reviewer asked for better pictures: at once, no waiting
 });
 
+test('a reviewer sees that their own check waits for someone else, and whether there is anyone', { skip }, async () => {
+  const x = await start(), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), own = async (m: Member) => (await x.w.expect(200, m, 'GET', '/v1/review/checks')).review; assert.deepEqual((await own(rev)).own, { waiting: 0, otherReviewers: 0 });
+  await send(rev, x); await live(rev, x, 'document'); let r = await own(rev); assert.deepEqual([r.cases.length, r.own], [0, { waiting: 1, otherReviewers: 0 }]);
+  const second = await x.w.staff('Sam Reviewer', 'identity_reviewer'); r = await own(rev); assert.deepEqual([r.cases.length, r.own.otherReviewers], [0, 1]); r = await own(second); assert.deepEqual([r.cases.length, r.own.waiting], [1, 0]);
+});
+
 test('the same live picture sent again after a lost answer counts once', { skip }, async () => {
   const x = await start(), a = await x.w.member('Ann Member'); await photoOf(a, x); const l = (await x.w.expect(201, a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).live, image = pic();
   const one = (await x.w.expect(200, a, 'POST', `/v1/checks/live/${l.id}/frame`, { n: 1, image })).live, two = (await x.w.expect(200, a, 'POST', `/v1/checks/live/${l.id}/frame`, { n: 1, image })).live; assert.deepEqual([two.n, two.step], [one.n, one.step]); assert.ok((await x.w.call(a, 'POST', `/v1/checks/live/${l.id}/frame`, { n: 1, image: pic() })).status >= 400, 'another picture for the same movement does not'); assert.equal(await num('SELECT count(*)::int AS n FROM integrity_signals'), 0);
