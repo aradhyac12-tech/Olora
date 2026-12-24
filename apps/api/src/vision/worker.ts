@@ -85,14 +85,16 @@ async function barcode(p: Pixels): Promise<string | null> {
   const z = await import('zxing-wasm/reader'), wasm = readFileSync(createRequire(import.meta.url).resolve('zxing-wasm/reader/zxing_reader.wasm')); z.prepareZXingModule({ overrides: { wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer } });
   const r = await z.readBarcodes({ data: new Uint8ClampedArray(p.data.buffer, p.data.byteOffset, p.data.byteLength), width: p.width, height: p.height, colorSpace: 'srgb' } as ImageData, { formats: ['PDF417'], tryHarder: true, maxNumberOfSymbols: 1, textMode: 'Plain' }); return r[0]?.isValid ? r[0].text : null;
 }
-async function read(front: Uint8Array, back: Uint8Array | null, parts: DocumentParts): Promise<{ readable: boolean; text: string; barcode: string | null; dates: Ymd[]; printed: Printed | null; colourless: boolean }> {
-  const zone = await import('../trust/checks/mrz.ts'), b = back ? decode(back) : null; let text = '', turns = 0; const f = decode(front);
+/** In how many of its 64 points two picture hashes differ. */
+const apart = (a: string, b: string): number => [...a].reduce((n, c, i) => n + [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4][parseInt(c, 16) ^ parseInt(b[i] ?? '0', 16)]!, 0);
+async function read(front: Uint8Array, back: Uint8Array | null, parts: DocumentParts): Promise<{ readable: boolean; text: string; barcode: string | null; dates: Ymd[]; printed: Printed | null; colourless: boolean; sidesAlike: boolean; linesInFront: boolean }> {
+  const zone = await import('../trust/checks/mrz.ts'), b = back ? decode(back) : null; let text = '', turns = 0, linesInFront = false; const f = decode(front);
   let code: string | null = null;
   if (parts.barcode) for (const p of [b, f]) if (p && !code) try { code = await barcode(p); } catch { /* then it was not read */ }
-  if (parts.lines && b) text = (await lines(b, zone)).text; if (parts.lines && !zone.readZone(text).ok && f) { const l = await lines(f, zone); text = l.text || text; turns = l.turns; }
+  if (parts.lines && b) text = (await lines(b, zone)).text; if (parts.lines && !zone.readZone(text).ok && f) { const l = await lines(f, zone); text = l.text || text; turns = l.turns; linesInFront = !!b && zone.readZone(text).ok; }
   const r = zone.readZone(text), known = r.ok ? r.zone : code ? (await import('../trust/checks/barcode.ts')).readLicence(code) : null; let seenDates: Ymd[] = [];
   let more: Printed | null = null; if (f) try { if (known) more = await printed(f, turns, known); else seenDates = await dates(f); } catch { /* an extra, never a reason to fail */ }
-  return { readable: !!f && (!back || !!b), text, barcode: code, dates: seenDates, printed: more, colourless: !!f && colourless(f) };
+  return { readable: !!f && (!back || !!b), text, barcode: code, dates: seenDates, printed: more, colourless: !!f && colourless(f), sidesAlike: !!f && !!b && apart(dhash(f), dhash(b)) <= 4, linesInFront };
 }
 function part(p: Pixels, x: number, y: number, w: number, h: number): Pixels { const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y)), W = Math.min(p.width - x0, Math.floor(w)), H = Math.min(p.height - y0, Math.floor(h)), data = new Uint8Array(W * H * 4); for (let r = 0; r < H; r++) data.set(p.data.subarray(((y0 + r) * p.width + x0) * 4, ((y0 + r) * p.width + x0 + W) * 4), r * W * 4); return { width: W, height: H, data }; }
 /** The small repeated photo of many passports: searched beside the main one, then looked at up close, because its points are too coarse from afar. */
@@ -124,7 +126,7 @@ async function chip(photo: Uint8Array, selfie: Uint8Array): Promise<{ toSelfie: 
 process.on('message', (j: Job) => {
   void (async () => {
     let a: Answer;
-    try { a = j.kind === 'live' ? { id: j.id, ok: true, value: await live(j.frames, j.other) } : j.kind === 'read' ? { id: j.id, ok: true, value: await read(j.front, j.back, j.parts) } : j.kind === 'chip' ? { id: j.id, ok: true, value: await chip(j.photo, j.selfie) } : j.kind === 'compare' ? { id: j.id, ok: true, value: await compare(j.front, j.selfie, j.tilts) } : { id: j.id, ok: true, value: { rss: process.memoryUsage().rss } }; }
+    try { a = j.kind === 'live' ? { id: j.id, ok: true, value: await live(j.frames, j.other) } : j.kind === 'read' ? { id: j.id, ok: true, value: await read(j.front, j.back, j.parts) } : j.kind === 'chip' ? { id: j.id, ok: true, value: await chip(j.photo, j.selfie) } : j.kind === 'prepare' ? { id: j.id, ok: true, value: await (await import('./prepare.ts')).prepare(j.file, { turns: j.turns, cut: j.cut }) } : j.kind === 'compare' ? { id: j.id, ok: true, value: await compare(j.front, j.selfie, j.tilts) } : { id: j.id, ok: true, value: { rss: process.memoryUsage().rss } }; }
     catch (e) { a = { id: j.id, ok: false, error: e instanceof Error ? e.name : 'unknown' }; } // never the message: it could quote the text that was read
     process.send!(a);
   })();

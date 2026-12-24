@@ -2,7 +2,7 @@
 - **Verification has five lines:** Account, Live person, Profile photo, Age, Identity, each with one state and one action. Everything about it, including limits and what is NOT proven: `docs/TRUST_CHECKS.md`.
 - Photo: live movements compared with the profile photo on our own server (open models in `apps/api/models`, separate process `src/vision/worker.ts`). Age and identity: document picture plus live pictures, **always decided by a reviewer** (Admin > Verification). Pictures are encrypted and deleted with the decision.
 - A document that says "under 18" closes the account to other members at once, through `wcim_has_restriction`.
-- **The live database has 0058 to 0062 (applied 2026-12-24 in another session, as the owner reported). 0063 and 0064 must still be applied by hand,** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
+- **The live database has 0058 to 0062 (applied 2026-12-24 in another session, as the owner reported). 0063, 0064 and 0065 must still be applied by hand,** in the Supabase SQL editor. Without it nothing changes for anyone. `PHOTO_CHECKS=false` on Render switches the feature off.
 - Live person and profile photo are separate results of one session. No photo, dark glasses, a mask or a missed movement never refuses anybody: there is "Move the phone instead of my head" and "Ask a person to look".
 - **Stars and bug reports:** `web/feedback.js` (one small sheet), `apps/api/src/admin/feedback.ts`, Admin > Community and product > Stars and bugs. No email.
 - **Documents:** a passport is not required. List per country in `trust/checks/documents.ts`, all rules in docs/DOCUMENTS.md. No profile was tried with a real document.

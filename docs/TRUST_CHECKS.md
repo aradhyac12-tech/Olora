@@ -137,7 +137,7 @@ Optional, after the document picture, in the Android app only. `plugins/chip` op
 
 ## Printed text and picture facts (added 2026-12-24)
 - The rest of the page is read too, and the reviewer sees whether number, surname, birth date and expiry were also found there. "?" means not found, which is common.
-- Facts for the reviewer: the picture came from a file; the file names an editing program; hardly any colour. Easy to avoid, so they are reasons to look, never a result.
+- Facts for the reviewer: where the picture came from and whether the file names an editing program, both noted by the server (docs/DOCUMENTS.md); hardly any colour. Easy to avoid, so they are reasons to look, never a result.
 - After the document picture three smaller ones are taken while it is tilted (skippable; none for a chosen file). The reviewer sees shiny marks change, or not. The computer only says "same photo" or "please look".
 - If a second, smaller face is on the page it is compared with the main photo. Only "same" is ever said; a faint print is hard to compare.
 - The reviewer can enlarge every picture and has a short list of what to look for (swapped photo, copy or screen, changed text, AI).

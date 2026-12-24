@@ -17,3 +17,10 @@ Access: an operator grants the role: `node scripts/grant-role.mjs grant <email> 
 - Type the number, the expiry date and the birth date exactly as printed. They are used once and not saved.
 - "Software could not find this birth date": read it again. Remember that some countries write the month first.
 - A residence permit does not show a citizenship. A poor picture, an old card or a missing chip is not fraud: ask for new pictures.
+
+## Where the pictures came from
+- **Olora camera:** taken on Olora's camera screen a moment before it was sent. A changed app could imitate this.
+- **From gallery:** a photo the member already had. It may be real, old, borrowed or a copy. It does not show that they have the document. That alone is no reason to refuse: many people do not have their document with them.
+- **Not known:** sent by an older app, or without a valid note. Treat it like a gallery photo.
+
+Always compare the face with the live picture. If something is unclear, ask for new pictures.

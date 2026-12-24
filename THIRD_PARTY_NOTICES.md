@@ -42,6 +42,8 @@ Phone number parsing and validation (server and browser). MIT licence (catamphet
 - **onnxruntime-web** (Microsoft), MIT. **jpeg-js** (Eugene Ware and contributors), BSD-3-Clause. **tesseract.js-core** (Tesseract authors, tesseract.js contributors), Apache License 2.0.
 - **eng** reading model (tesseract-ocr/tessdata_fast), Apache License 2.0, unchanged. **@cornerstonejs/codec-openjpeg** (Chris Hafey and contributors), MIT, containing **OpenJPEG**, BSD-2-Clause: opens the JPEG 2000 photo of a passport chip.
 - **zxing-wasm** (Ze-Zheng Wu), MIT, containing **zxing-cpp**, Apache License 2.0: reads the barcode on the back of a licence, on the server.
+- **sharp** (Lovell Fuller and contributors), Apache License 2.0, with prebuilt **libvips**, LGPL-3.0-or-later, as a separate library: opens and makes smaller the photos imported from a gallery, on the server.
+- **libheif-js** (Kiril Vatev), containing **libheif** and **libde265** (struktur AG), LGPL-3.0: opens HEIC photos, on the server. Used unchanged as a separate npm package and WebAssembly file, so anyone can replace it. HEVC, the format inside HEIC, is covered by patents in some countries; the owner should decide whether that matters where Olora is offered.
 - Test portraits `apps/api/tests/fixtures/face-a.jpg` and `face-b.jpg`: official portraits by the United States government, public domain. The people shown have no connection to Olora.
 
 ## Passport chip (Android app only, `plugins/chip`)

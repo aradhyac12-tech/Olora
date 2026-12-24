@@ -1,0 +1,122 @@
+package com.heyolora.gallery;
+
+import android.content.ContentResolver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import android.os.Build;
+import android.util.Base64;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.RequiresApi;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Opens the Android Photo Picker and gives the web code the one photo that was tapped. No gallery permission exists or is asked for, no file is written, and no list of photos is ever seen.
+ * The photo's own bytes go on unchanged, because the server decides what kind of file it is. Only a photo that is too large to send is made smaller here first.
+ */
+@CapacitorPlugin(name = "OloraGallery")
+public class OloraGalleryPlugin extends Plugin {
+    private static final int MAX_BYTES = 7_900_000, LONG_SIDE = 3200;
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+    private ActivityResultLauncher<PickVisualMediaRequest> picker;
+    private PluginCall waiting;
+
+    @Override
+    public void load() {
+        picker = bridge.registerForActivityResult(new ActivityResultContracts.PickVisualMedia(), this::picked);
+    }
+
+    @PluginMethod
+    public void pick(PluginCall call) {
+        synchronized (this) {
+            if (waiting != null) waiting.reject("cancelled", "cancelled"); // a second tap replaces the first
+            waiting = call;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                picker.launch(new PickVisualMediaRequest.Builder().setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
+            } catch (RuntimeException e) {
+                PluginCall c = take();
+                if (c != null) c.reject("unavailable", "unavailable");
+            }
+        });
+    }
+
+    private synchronized PluginCall take() { PluginCall c = waiting; waiting = null; return c; }
+
+    private void picked(Uri uri) {
+        PluginCall call = take();
+        if (call == null) return; // the app was closed in between: nothing is sent
+        if (uri == null) { call.reject("cancelled", "cancelled"); return; }
+        work.execute(() -> {
+            try {
+                byte[] data = read(uri);
+                boolean smaller = data == null || heavy(data);
+                if (smaller) {
+                    if (Build.VERSION.SDK_INT < 28) { call.reject("too_large", "too_large"); return; }
+                    data = shrink(uri); // also HEIC and WebP photos with more pixels than the server opens
+                }
+                JSObject r = new JSObject();
+                r.put("data", Base64.encodeToString(data, Base64.NO_WRAP));
+                r.put("smaller", smaller);
+                call.resolve(r);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                call.reject("unreadable", "unreadable"); // never the message: it can hold a file name
+            }
+        });
+    }
+
+    /** The file as it is, or null when it is larger than the server accepts. */
+    private byte[] read(Uri uri) throws IOException {
+        ContentResolver c = getContext().getContentResolver();
+        try (InputStream in = c.openInputStream(uri)) {
+            if (in == null) throw new IOException("closed");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] part = new byte[65536];
+            for (int n; (n = in.read(part)) > 0; ) {
+                if (out.size() + n > MAX_BYTES) return null;
+                out.write(part, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** JPEG can be opened in strips on the server; the other kinds need the whole photo in memory there. */
+    private static boolean heavy(byte[] data) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        return o.outMimeType != null && !"image/jpeg".equals(o.outMimeType) && (long) o.outWidth * o.outHeight > 16_000_000L && Build.VERSION.SDK_INT >= 28;
+    }
+
+    /** Android opens it smaller from the start and turns it upright. */
+    @RequiresApi(28)
+    private byte[] shrink(Uri uri) throws IOException {
+        Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContext().getContentResolver(), uri), (d, info, src) -> {
+            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+            double k = Math.min(1.0, (double) LONG_SIDE / Math.max(w, h));
+            d.setTargetSize(Math.max(1, (int) Math.round(w * k)), Math.max(1, (int) Math.round(h * k)));
+            d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.JPEG, 92, out);
+            return out.toByteArray();
+        } finally { b.recycle(); }
+    }
+
+    @Override
+    protected void handleOnDestroy() { work.shutdown(); }
+}

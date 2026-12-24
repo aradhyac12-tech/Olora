@@ -59,13 +59,13 @@ jobs:
       - name: Unit tests (no skips allowed)
         run: |
           npm test 2>&1 | tee "$RUNNER_TEMP/unit.log"
-          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 344   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 350   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
       - name: Migrations - apply, constraint tests, rollback, re-apply
         run: bash database/run-db-tests.sh 2>&1 | tee "$RUNNER_TEMP/db.log"
       - name: PostgreSQL store tests (separate group; no skips allowed)
         run: |
           npm run test:pgstore 2>&1 | tee "$RUNNER_TEMP/pgstore.log"
-          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 398   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. tls.integration is NOT in this group
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 401   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. tls.integration is NOT in this group
       - name: PostgreSQL server binaries (TLS group starts its own throwaway server)
         run: |
           if [ ! -x "$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)/initdb" ]; then sudo apt-get update && sudo apt-get install -y postgresql; fi
@@ -123,6 +123,7 @@ jobs:
           npx cap add android
           npx cap sync android
           grep -q olora-chip android/capacitor.settings.gradle
+          grep -q olora-gallery android/capacitor.settings.gradle
       - name: Build the app
         working-directory: android
         run: | # the public library server sometimes answers "too many requests": what was already fetched is kept, so trying again is cheap
@@ -131,5 +132,7 @@ jobs:
         run: |
           apk=$(ls android/app/build/outputs/apk/debug/*.apk | head -1); ls -la "$apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" | grep -q android.permission.NFC
+          # one photo is chosen in the system picker: the app must never hold a right to the whole gallery
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" > /tmp/perms; if grep -E "READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL" /tmp/perms; then echo "gallery permission found"; exit 1; fi
           mkdir -p /tmp/apk && unzip -q -o "$apk" 'classes*.dex' -d /tmp/apk
-          for c in com/heyolora/chip/OloraChipPlugin org/jmrtd/PassportService net/sf/scuba/smartcards/IsoDepCardService org/bouncycastle/jce/provider/BouncyCastleProvider; do grep -aqF "$c" /tmp/apk/classes*.dex || { echo "missing in the app: $c"; exit 1; }; done
+          for c in com/heyolora/chip/OloraChipPlugin com/heyolora/gallery/OloraGalleryPlugin org/jmrtd/PassportService net/sf/scuba/smartcards/IsoDepCardService org/bouncycastle/jce/provider/BouncyCastleProvider; do grep -aqF "$c" /tmp/apk/classes*.dex || { echo "missing in the app: $c"; exit 1; }; done

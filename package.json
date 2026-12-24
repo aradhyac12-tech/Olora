@@ -48,6 +48,7 @@
     "olora-passkey": "file:plugins/passkey",
     "olora-tap": "file:plugins/tap",
     "olora-touch": "file:plugins/touch",
-    "olora-chip": "file:plugins/chip"
+    "olora-chip": "file:plugins/chip",
+    "olora-gallery": "file:plugins/gallery"
   }
 }
