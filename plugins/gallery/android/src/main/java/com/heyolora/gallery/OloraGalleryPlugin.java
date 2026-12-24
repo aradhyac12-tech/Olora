@@ -1,11 +1,13 @@
 package com.heyolora.gallery;
 
 import android.content.ContentResolver;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Base64;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.PickVisualMediaRequest;
@@ -52,6 +54,15 @@ public class OloraGalleryPlugin extends Plugin {
                 if (c != null) c.reject("unavailable", "unavailable");
             }
         });
+    }
+
+    /** Olora's own page in the phone's settings, for someone who said no to the camera and changed their mind. An app that has this method also declares the camera. */
+    @PluginMethod
+    public void openSettings(PluginCall call) {
+        try {
+            getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getContext().getPackageName(), null)));
+            call.resolve();
+        } catch (RuntimeException e) { call.reject("no settings"); }
     }
 
     private synchronized PluginCall take() { PluginCall c = waiting; waiting = null; return c; }

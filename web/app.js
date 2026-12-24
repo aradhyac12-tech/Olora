@@ -241,6 +241,8 @@
   var PKCE = 'wcim.pkce';
   function b64url(buf) { var s = ''; new Uint8Array(buf).forEach(function (b) { s += String.fromCharCode(b); }); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function randomVerifier() { var a = new Uint8Array(48); crypto.getRandomValues(a); return b64url(a); }
+  // The camera was refused. Three different reasons, three different ways out: an app from before the camera was declared can never open it, so sending someone to a switch that does not exist would be wrong.
+  function cameraOff() { var c = window.Olora.cap(); return !c ? { text: 'The camera is blocked for this website. Tap the icon beside the address, allow the camera, then try again.' } : c.OloraGallery && typeof c.OloraGallery.openSettings === 'function' ? { text: 'The camera is off for Olora. Turn on Camera in your phone’s settings, then try again.', settings: true } : { text: 'This version of the app cannot open the camera. Get the newest Olora app, or open heyolora.com in Chrome and sign in with the same account. Everything you sent is kept for an hour.' }; }
   function cap() { return window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; }
   function redirectUri() { return cap() ? (cfg.appScheme || 'olora') + '://auth/callback' : location.origin + location.pathname; }
   function oauthEnabled() { return !!(cfg.supabaseUrl && cfg.supabaseAnonKey && window.crypto && crypto.subtle); }
@@ -1717,7 +1719,7 @@
     refresh: refresh, calm: calm, phoneBlock: phoneBlock, root: root, setView: setView, signedIn: signedIn, signOutHere: function () { pushLocalClear(); localStorage.removeItem(KEY); wipe(); },
     google: { enabled: oauthEnabled, logo: GLOGO, start: function () { startGoogle().catch(function () { toast('Could not start Google sign-in.'); }); },
       /** Google asks who is here; `done` gets (purpose, token). The person stays signed in all along. */ confirm: function (purpose) { startGoogle(purpose).catch(function () { toast('Could not start Google sign-in.'); }); }, onConfirmed: function (f) { googleConfirmed = f; } },
-    subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, apiBase: apiBase, KEY: KEY,
+    subHeader: subHeader, pageHead: pageHead, skeleton: skeleton, doRouteSearch: doRouteSearch, routeBlock: routeBlock, cleanUsername: cleanUsername, cap: cap, cameraOff: cameraOff, apiBase: apiBase, KEY: KEY,
     siteUrl: function () { return cfg.publicUrl ? cfg.publicUrl.replace(/#.*$/, '') : cap() ? 'https://heyolora.com/' : location.origin + '/'; }, // links made in the Android app must lead to the website, not to the app's own inner address
     views: views, hubs: hubs, accessHint: accessHint, DO: DO, FORMS: FORMS, overrides: overrides, introExtras: introExtras, resetHooks: resetHooks, afterRender: afterRender, avatarUrl: safeAvatarUrl, changeHooks: changeHooks, linkHooks: linkHooks, authHooks: authHooks, thread: thread,
    
