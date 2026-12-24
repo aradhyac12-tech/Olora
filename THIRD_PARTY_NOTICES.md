@@ -38,7 +38,7 @@ Phone number parsing and validation (server and browser). MIT licence (catamphet
 
 ## Photo and document checks (`apps/api`)
 
-- **YuNet** face detection model (Shiqi Yu, OpenCV Zoo), MIT licence, input size changed. **SFace** face recognition model (Yaoyao Zhong, OpenCV Zoo), Apache License 2.0, unchanged. **ocrb_int** reading model (Shreeshrii), Apache License 2.0, unchanged. Licence texts are in `apps/api/models`.
+- **YuNet** face detection model (Shiqi Yu, OpenCV Zoo), MIT licence, input size changed; also in `web/face-net.bin` for the camera guide, saved as 16-bit numbers. **SFace** face recognition model (Yaoyao Zhong, OpenCV Zoo), Apache License 2.0, unchanged. **ocrb_int** reading model (Shreeshrii), Apache License 2.0, unchanged. Licence texts are in `apps/api/models`.
 - **onnxruntime-web** (Microsoft), MIT. **jpeg-js** (Eugene Ware and contributors), BSD-3-Clause. **tesseract.js-core** (Tesseract authors, tesseract.js contributors), Apache License 2.0.
 - **eng** reading model (tesseract-ocr/tessdata_fast), Apache License 2.0, unchanged. **@cornerstonejs/codec-openjpeg** (Chris Hafey and contributors), MIT, containing **OpenJPEG**, BSD-2-Clause: opens the JPEG 2000 photo of a passport chip.
 - **zxing-wasm** (Ze-Zheng Wu), MIT, containing **zxing-cpp**, Apache License 2.0: reads the barcode on the back of a licence, on the server.

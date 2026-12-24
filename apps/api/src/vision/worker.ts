@@ -20,9 +20,11 @@ interface Seen { px: Pixels; face: Face | null; facts: FrameFacts }
 async function look(b: Uint8Array, beside = 0.12): Promise<Seen | null> {
   const px = decode(b); return px ? seen(px, beside) : null;
 }
+/** Of the whole picture: tells a black picture from one without a face. */
+function brightness(p: Pixels): number { let s = 0, n = 0; for (let i = 0; i < p.width * p.height; i += 97) { s += 0.299 * p.data[i * 4]! + 0.587 * p.data[i * 4 + 1]! + 0.114 * p.data[i * 4 + 2]!; n++; } return s / (n || 1); }
 async function seen(px: Pixels, beside = 0.12): Promise<Seen> {
   const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
-  const f = all[0]; if (!f) return { px, face: null, facts: NONE };
+  const f = all[0]; if (!f) return { px, face: null, facts: { ...NONE, light: brightness(px) } };
   const n = all.filter((o) => o.w * o.h > f.w * f.h * beside).length, p = pose(f), q = quality(px, f), k = covering(px, f), out = Math.max(-f.x, -f.y, f.x + f.w - px.width, f.y + f.h - px.height) / f.w; // a tiny face far behind is not a second person in the picture
   return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
 }

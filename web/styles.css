@@ -929,3 +929,9 @@ dialog.sheet.fb h2{margin:4px 0 8px;text-align:center}dialog.sheet.fb textarea{u
 .ck-zoom{display:block;width:100%;min-height:0;padding:0;border:0;border-radius:10px;overflow:hidden;background:none;cursor:zoom-in}.ck-ev.big{grid-column:1/-1;max-height:70vh;overflow:auto}.ck-ev.big .ck-zoom{width:260%;cursor:zoom-out}
 details.card>summary,.card details>summary{min-height:44px;padding:11px 0;box-sizing:border-box;cursor:pointer}
 .ck-ev img,.ck-shot img{content-visibility:visible}
+.ck-way{display:flex;gap:8px;margin:0 0 16px;padding:0;list-style:none;counter-reset:w}.ck-way li{flex:1;padding-top:10px;border-top:3px solid var(--line);font-size:.8125rem;color:var(--text-2);counter-increment:w}.ck-way li::before{content:counter(w) ". "}
+.ck-tips{margin:16px 0}.ck-help{min-height:1.6em;margin:16px 0 0;font-size:1.0625rem;font-weight:550}
+.ck-oval{transition:box-shadow .15s}.ck-oval.seen{box-shadow:0 0 0 4px #e0a100}.ck-oval.good{box-shadow:0 0 0 6px var(--ok)}
+.ck-arrow{position:absolute;top:50%;width:34px;height:34px;margin-top:-17px;border:solid #fff;border-width:5px 0 0 5px;filter:drop-shadow(0 0 4px #000)}.ck-arrow.left{left:22px;transform:rotate(-45deg);animation:cknl .9s ease-in-out infinite alternate}.ck-arrow.right{right:22px;transform:rotate(135deg);animation:cknr .9s ease-in-out infinite alternate}
+@keyframes cknl{to{left:10px}}@keyframes cknr{to{right:10px}}@media (prefers-reduced-motion:reduce){.ck-arrow.left,.ck-arrow.right{animation:none}}
+#ckNow[hidden]{display:none}
