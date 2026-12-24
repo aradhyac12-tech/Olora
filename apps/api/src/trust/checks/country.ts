@@ -3,3 +3,7 @@ const ISO = 'ABWAW AFGAF AGOAO AIAAI ALAAX ALBAL ANDAD AREAE ARGAR ARMAM ASMAS A
 const MAP = new Map(ISO.split(' ').map((x) => [x.slice(0, 3).replace(/_/g, ''), x.slice(3)]));
 /** Kosovo's certificates have used KS and XK. */
 export const sameState = (printed: string, certificate: string): boolean => { const a = MAP.get(printed) ?? '', b = certificate.toUpperCase(); return a !== '' && (a === b || (a === 'KS' && b === 'XK')); };
+/** The two-letter code of what is printed in the lines; empty when unknown. */
+export const twoLetters = (printed: string): string => { const a = MAP.get(printed) ?? ''; return a === 'KS' ? 'XK' : a; };
+/** Every country and territory that can issue a document (ISO 3166), and Kosovo. */
+export const COUNTRIES: string[] = [...new Set([...MAP.values()].map((x) => (x === 'KS' ? 'XK' : x)))].filter((x) => !['EU', 'UN', 'XO', 'XP', 'BV', 'HM', 'TF', 'AQ', 'GS', 'IO', 'UM'].includes(x)).sort();

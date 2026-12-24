@@ -11,3 +11,9 @@ Access: an operator grants the role: `node scripts/grant-role.mjs grant <email> 
    - **Revoke** (written reason) if you learn it was wrong.
 4. Screenshots and photos can never be confirmed. Do not copy document contents anywhere. You cannot review your own evidence.
 5. Appeals appear in the case; decide them with a written reason. You cannot decide an appeal against your own rejection. Upholding returns the case to the queue; the original decision stays on record.
+
+## Documents without printed lines (2026-12-24)
+- The case shows which document was chosen, from which country, and what it should look like. If you do not know this kind of document, look it up on an official site or pass the case on. Never refuse because of the country or the kind.
+- Type the number, the expiry date and the birth date exactly as printed. They are used once and not saved.
+- "Software could not find this birth date": read it again. Remember that some countries write the month first.
+- A residence permit does not show a citizenship. A poor picture, an old card or a missing chip is not fraud: ask for new pictures.

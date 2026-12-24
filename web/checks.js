@@ -3,7 +3,7 @@
 (function (O) {
   'use strict';
   var esc = O.esc, call = O.call, state = O.state, val = O.val;
-  var C = { kind: '', phase: 'intro', gen: 0, err: '', stream: null, live: null, front: '', back: '', type: 'passport', timer: 0, count: 0, busy: false, appeal: false, phone: false, side: 'front', back2: false, lastL: null, file: {}, odd: {}, chip: null, tilts: [], tilting: false };
+  var C = { kind: '', phase: 'intro', gen: 0, err: '', stream: null, live: null, front: '', back: '', type: '', country: '', only: false, timer: 0, count: 0, busy: false, appeal: false, phone: false, side: 'front', back2: false, lastL: null, file: {}, odd: {}, chip: null, tilts: [], tilting: false };
   var STEP = { straight: 'Look straight at the camera', left: 'Turn your head to your left', right: 'Turn your head to your right', closer: 'Move closer to the camera' };
   // The same view of the face, for someone who cannot turn the head: the phone goes round it instead.
   var PHONE = { straight: 'Hold the phone straight in front of you', left: 'Keep still. Move the phone to your right, pointing at your face', right: 'Keep still. Move the phone to your left, pointing at your face', closer: 'Bring the phone closer to your face' };
@@ -12,8 +12,26 @@
   function fresh() { if (O.stale) O.stale('checks'); O.staleLike('trust'); }
   function btn(label, act, cls, off) { return '<button type="button"' + (cls ? ' class="' + cls + '"' : '') + ' data-do="' + act + '"' + (off ? ' disabled' : '') + '>' + esc(label) + '</button>'; }
   function stopCamera() { clearTimeout(C.timer); if (C.stream) { C.stream.getTracks().forEach(function (t) { t.stop(); }); C.stream = null; } var v = document.getElementById('ckVideo'); if (v) v.srcObject = null; }
-  function reset(kind) { delete state.checks.ckYes; delete state.draft.ckName; stopCamera(); C.gen++; C.kind = kind; C.phase = 'intro'; C.err = ''; C.live = null; C.front = C.back = ''; C.busy = false; C.appeal = false; C.back2 = false; C.lastL = null; C.file = {}; C.odd = {}; C.tilts = []; C.tilting = false; chipStop(); C.chip = null; }
+  function reset(kind) { delete state.checks.ckYes; delete state.draft.ckName; stopCamera(); C.gen++; C.kind = kind; C.phase = 'intro'; C.err = ''; C.live = null; C.front = C.back = ''; C.busy = false; C.appeal = false; C.back2 = false; C.only = false; C.lastL = null; C.file = {}; C.odd = {}; C.tilts = []; C.tilting = false; chipStop(); C.chip = null; }
   function isDoc() { return C.kind !== 'photo'; }
+  function named() { return C.kind === 'identity' && !C.only; }
+  // Which documents each country has. The server knows; this page only shows it.
+  function docs() { return O.res('cdocs', '/v1/checks/documents', 'documents'); }
+  function chosen() { var d = docs(), c = d && d.countries[C.country]; return c && c.documents.filter(function (x) { return x.type === C.type; })[0] || null; }
+  function page() { return C.type === 'passport' || C.type === 'travel_document'; }
+  function sideName(k) { return k === 'back' ? 'Back of the ' + (C.type === 'driving_licence' ? 'licence' : 'card') : page() ? 'Page with your photo' : 'Front of the ' + (C.type === 'driving_licence' ? 'licence' : 'card'); }
+  var landNames = null;
+  function lands(d) { if (landNames) return landNames; var n; try { n = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { n = null; } landNames = Object.keys(d.countries).map(function (c) { var t = c; try { t = n && n.of(c) || c; } catch (e) { /* the code stays */ } return [c, t]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }); return landNames; }
+  function picker() {
+    var d = docs(); if (!d) return O.skeleton(); var c = d.countries[C.country], one = chosen();
+    return '<label for="ckLand">Which country issued your document?</label><select id="ckLand"><option value="">Choose a country</option>' + lands(d).map(function (l) { return '<option value="' + l[0] + '"' + (l[0] === C.country ? ' selected' : '') + '>' + esc(l[1]) + '</option>'; }).join('') + '</select>' +
+      (c ? '<label for="ckType">Government document</label><select id="ckType"><option value="">Choose a document</option>' + c.documents.map(function (x) { return '<option value="' + x.type + '"' + (x.type === C.type ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>' + (c.note ? '<p class="meta">' + esc(c.note) + '</p>' : '') + (one ? '' : '<p class="meta">Only documents that Olora can look at are listed. You do not need a passport if another one is there.</p>') : '') +
+      (one ? '' : '<div class="actions">' + btn('I have no document', 'ckNone', 'link') + '</div>');
+  }
+  /** No document is not suspicious. What is left is trust from people, and it is never called identity or age. */
+  function without() {
+    return '<div class="card"><h2>That is all right</h2><p class="sub">Your account keeps working without this check, and nobody sees that you have not done it.</p><ul class="ck-facts"><li><strong>Lost it, or waiting for a new one?</strong> Come back when you have it. A receipt, a photo of a screen or a PDF cannot be checked.</li><li><strong>A refugee or stateless travel document</strong> works too. Choose the country that issued it.</li><li><strong>People who know you</strong> can confirm it: connect with them, and join your communities. That shows that real people know you.</li></ul><p class="meta">People who know you cannot confirm your legal name or that you are 18 or older. Those two stay open until there is a document.</p><div class="actions">' + btn('Connect with people I know', 'ckPeople') + btn('Choose a document', 'ckPick', 'link') + '</div></div>';
+  }
   O.CHECK_RESET = reset;
 
   function consent(rows, id) { return '<div class="card inset"><h3>Before you start</h3><ul class="ck-facts">' + rows.map(function (r) { return '<li>' + r + '</li>'; }).join('') + '</ul><label class="switch"><input type="checkbox" id="' + id + '"> <span>I agree to this check.</span></label></div>'; }
@@ -25,20 +43,18 @@
         '<label class="switch"><input type="checkbox" id="ckPhone"> <span>Move the phone instead of my head</span></label><p class="meta">Clear glasses are fine. Please take off dark glasses or a mask. If you cannot, finish the check and ask a person to look.</p>' +
         '<div class="actions ck-act">' + btn(C.busy ? 'Starting…' : 'Open the camera', 'ckStart', '', C.busy) + '</div>' + (d.photo.hasPhoto ? '' : '<div class="actions">' + '<button type="button" class="link" data-do="go" data-to="editProfile">Add a profile photo first</button></div>');
     }
-    var id = C.kind === 'identity';
-    return '<p class="sub">' + (id ? 'A person at Olora compares your document, your face and your name.' : 'A person at Olora checks that you are 18 or older.') + '</p>' +
-      (C.appeal ? '<label for="ckAppeal">Why should it be looked at again?</label><textarea id="ckAppeal" rows="3" minlength="10" maxlength="500"></textarea>' : '') +
-      '<label for="ckType">Document</label><select id="ckType"><option value="passport"' + (C.type === 'passport' ? ' selected' : '') + '>Passport</option><option value="national_id"' + (C.type === 'national_id' ? ' selected' : '') + '>National identity card</option></select>' +
-      (id ? '<label for="ckName">Your full name on the document</label><input id="ckName" maxlength="120" autocomplete="name" required>' : '') +
-      shot('front', C.type === 'passport' ? 'Photo page of the passport' : 'Front of the card') + (C.type === 'national_id' ? shot('back', 'Back of the card') : '') +
-      '<p class="meta">Place it flat, in good light, and fill the picture. All printed lines must be readable.</p>' +
-      consent(['Pictures of your document, also while you tilt it, and of your face' + (id ? ', and the name you type' : '') + '.', 'Software reads the printed lines. A reviewer at Olora then looks and decides. Only reviewers can see the pictures, and each time is recorded.', 'The pictures are encrypted, and deleted as soon as there is a decision, after 14 days at most.',
-        'Kept: the result, the date, and a scrambled code of the document so one document cannot confirm two accounts. Not kept: your birth date or document number.', id ? 'Others see “Identity reviewed” only if you show it. It is a person’s judgement, not proof that a document is genuine.' : 'Others see “Age checked”, never your age.'], 'ckYes') +
-      '<div class="actions ck-act">' + btn(C.busy ? 'Sending…' : 'Continue to the camera', 'ckSend', '', C.busy) + '</div>';
+    var id = named(), one = chosen();
+    return '<p class="sub">' + (id ? 'A person at Olora compares your document, your face and your name, and checks that you are 18 or older.' : 'A person at Olora checks that you are 18 or older. Your name is not checked.') + '</p>' +
+      (C.appeal ? '<label for="ckAppeal">Why should it be looked at again?</label><textarea id="ckAppeal" rows="3" minlength="10" maxlength="500"></textarea>' : '') + picker() + (!one ? '' :
+      (id ? '<label for="ckName">Your full name on the document</label><input id="ckName" maxlength="120" autocomplete="name" required>' : '') + shot('front', sideName('front')) + (one.back ? shot('back', sideName('back')) : '') +
+      '<p class="meta">Place it flat, in good light, and fill the picture. ' + (one.barcode ? 'The wide barcode on the back must be sharp.' : page() ? 'The two printed lines at the bottom must be readable.' : 'Everything printed must be readable.') + '</p>' +
+      consent(['Pictures of your document, also while you tilt it, and of your face' + (id ? ', and the name you type' : '') + '.', 'Software reads what is printed. A reviewer at Olora then looks and decides. Only reviewers can see the pictures, and each time is recorded.', 'The pictures are encrypted, and deleted as soon as there is a decision, after 14 days at most.',
+        'Kept: the result, the date, and a scrambled code of the document so one document cannot confirm two accounts. Not kept: your birth date or document number.', id ? 'Others see “Identity reviewed” only if you show it. It is a person’s judgement, not proof that a document is genuine.' : 'Others see “Age checked”, never your age.', 'Other members never see which document or country it was.'], 'ckYes') +
+      (C.kind === 'identity' ? '<label class="switch"><input type="checkbox" id="ckOnly"' + (C.only ? ' checked' : '') + '> <span>Only confirm that I am 18 or older, not my name</span></label>' : '') + '<div class="actions ck-act">' + btn(C.busy ? 'Sending…' : 'Continue to the camera', 'ckSend', '', C.busy) + '</div>');
   }
   function shot(k, label) { var has = C[k]; return '<div class="ck-shot">' + (has ? '<img alt="' + esc(label) + '" src="data:image/jpeg;base64,' + has + '">' : '') + '<div class="actions ck-act"><button type="button" class="sec" data-do="ckDocCam" data-k="' + k + '">' + (has ? 'Take it again' : 'Take a picture') + '<span class="sr-only">: ' + esc(label) + '</span></button></div><p class="meta">' + esc(label) + ' · <label class="ck-file"><input type="file" accept="image/*" id="ck-' + k + '">choose a file instead</label></p></div>'; }
   // The document camera: an outline, one short hint at a time, and a picture taken by itself when it looks sharp. The hints only help: the button always works.
-  function docCamera() { return '<div class="ck-cam"><p class="ck-say" role="status" aria-live="polite" id="ckHint">' + (C.tilting ? 'Now tilt the document slowly' : C.side === 'back' ? 'Back of the card' : C.type === 'passport' ? 'Photo page of the passport' : 'Front of the card') + '</p><div class="ck-frame"><video id="ckVideo" autoplay muted playsinline></video><i></i></div><p class="meta">' + (C.tilting ? 'The picture is taken. Tilting shows shiny security marks to the reviewer.' : 'Fill the outline. All corners and the printed lines must be visible.') + '</p><div class="actions ck-act">' + (C.tilting ? btn('Skip', 'ckTiltEnd', 'sec') : btn('Take the picture', 'ckShoot') + btn('Back', 'ckDocStop', 'sec')) + '</div></div>'; }
+  function docCamera() { return '<div class="ck-cam"><p class="ck-say" role="status" aria-live="polite" id="ckHint">' + (C.tilting ? 'Now tilt the document slowly' : sideName(C.side)) + '</p><div class="ck-frame"><video id="ckVideo" autoplay muted playsinline></video><i></i></div><p class="meta">' + (C.tilting ? 'The picture is taken. Tilting shows shiny security marks to the reviewer.' : 'Fill the outline. All corners and the printed lines must be visible.') + '</p><div class="actions ck-act">' + (C.tilting ? btn('Skip', 'ckTiltEnd', 'sec') : btn('Take the picture', 'ckShoot') + btn('Back', 'ckDocStop', 'sec')) + '</div></div>'; }
   function crop(v) { var w = v.videoWidth, h = v.videoHeight, k = Math.min(w / 3, h / 2) * 0.98; return [(w - k * 3) / 2, (h - k * 2) / 2, k * 3, k * 2]; } // what the outline shows, with a little margin
   function watch(g, good) {
     clearTimeout(C.timer); if (g !== C.gen || C.phase !== 'doccam' || C.tilting) return; attach(); var v = document.getElementById('ckVideo'), hint = document.getElementById('ckHint'), say = '';
@@ -86,8 +102,8 @@
     }
     if (st === 'under_review') return card('Waiting for a reviewer', 'A person at Olora will look at it. You will get an email when there is a result.', btn('Done', 'ckDone')) + chipOffer(x);
     if (st === 'capturing' && x.livePassed) { // only the document needs a better picture; the face part is done
-      C.back2 = true; C.type = x.docType; var side = x.reason === 'lines_unreadable' && x.docType === 'national_id' ? 'back' : 'front';
-      return '<div class="card" role="status"><h2>One more picture</h2><p class="sub">' + esc(why || 'Please take a clearer picture of your document.') + '</p><p class="meta">Everything else is kept. You do not need to show your face again.</p>' + shot(side, side === 'back' ? 'Back of the card' : C.type === 'passport' ? 'Photo page of the passport' : 'Front of the card') + '<div class="actions">' + btn(C.busy ? 'Sending…' : 'Send', 'ckSendAgain', '', C.busy || !C[side]) + btn('Later', 'ckDone', 'link') + '</div></div>';
+      C.back2 = true; C.type = x.docType; C.country = x.country || ''; var side = (x.reason === 'lines_unreadable' || x.reason === 'barcode_unreadable') && chosen() && chosen().back ? 'back' : 'front'; if (!docs()) return O.skeleton();
+      return '<div class="card" role="status"><h2>One more picture</h2><p class="sub">' + esc(why || 'Please take a clearer picture of your document.') + '</p><p class="meta">Everything else is kept. You do not need to show your face again.</p>' + shot(side, sideName(side)) + '<div class="actions">' + btn(C.busy ? 'Sending…' : 'Send', 'ckSendAgain', '', C.busy || !C[side]) + btn('Later', 'ckDone', 'link') + '</div></div>';
     }
     if (st === 'capturing' && !x.reason) return card('Almost done', 'Your document picture is saved. The live pictures are missing.', btn('Open the camera', 'ckStartDoc') + btn('Later', 'ckDone', 'link'));
     if (st === 'capturing') return card('The live pictures did not work', why || 'Please take them again.', btn('Try the camera again', 'ckStartDoc') + btn('Later', 'ckDone', 'link'), 'Your document pictures are kept for an hour, so you do not need to take them again.');
@@ -98,17 +114,17 @@
   function plug() { var c = O.cap(); return c && c.OloraChip || null; }
   function chipStop() { var P = plug(); if (P && C.chip && C.chip.on) { C.chip.on = false; try { P.stop(); } catch (e) { /* closed already */ } } }
   // No browser can read a passport chip. The check belongs to the account, so it can go on in the Android app.
-  function chipElsewhere() {
+  function chipElsewhere(w) {
     if (O.cap()) return ''; var ua = navigator.userAgent || '', android = /Android/i.test(ua), base = O.apiBase ? O.apiBase() : '';
-    return '<details class="card"><summary>Optional: read the passport chip</summary><p class="sub">It is the strongest proof that a passport is real, but a browser cannot read it. ' + (android ? 'Get the Olora app, sign in with this account and open Verification.' : 'If you also have an Android phone, open the Olora app there, sign in with this account and open Verification.') + ' You do not need it: a reviewer looks at your pictures either way.</p>' + (android && base ? '<div class="actions"><a class="button" href="' + esc(base) + '/v1/app/download" rel="noopener">Get the Android app</a></div>' : '') + '</details>';
+    return '<details class="card"><summary>Optional: read the chip</summary><p class="sub">It is the strongest proof that a ' + w + ' is real, but a browser cannot read it. ' + (android ? 'Get the Olora app, sign in with this account and open Verification.' : 'If you also have an Android phone, open the Olora app there, sign in with this account and open Verification.') + ' You do not need it: a reviewer looks at your pictures either way.</p>' + (android && base ? '<div class="actions"><a class="button" href="' + esc(base) + '/v1/app/download" rel="noopener">Get the Android app</a></div>' : '') + '</details>';
   }
   function chipOffer(x) {
-    if (x.chip === 'genuine') return '<div class="card"><h3>Passport chip read</h3><p class="sub">' + esc(CHIP.genuine) + '</p></div>'; if (!plug()) return chipElsewhere();
-    var k = C.chip; if (!k) return '<div class="card"><h3>Read the passport chip</h3><p class="sub">Optional. It is the strongest proof that a passport is real, and helps the reviewer.</p>' + (x.chip ? '<p class="meta">' + esc(CHIP[x.chip] || 'The reviewer will look at it.') + '</p>' : '') + '<p class="meta">Olora reads the printed lines, the photo and the signatures, never fingerprints. The data is checked once and not saved.</p><div class="actions">' + btn('Read the chip', 'ckChip', 'sec') + '</div></div>';
-    if (k.on) return '<div class="card" role="status" aria-live="polite"><h3>' + (k.found ? 'Reading, do not move' : 'Place the phone on the passport') + '</h3><p class="sub">' + (k.sending ? 'Checking…' : k.found ? 'This takes about 20 seconds.' : 'Close the passport. Hold the top of the phone’s back flat on the cover, without a case. Move it slowly if nothing happens.') + '</p>' + (k.found ? '<progress class="ck-prog" max="100" value="' + k.done + '" id="ckProg"></progress>' : '') + (k.sending ? '' : '<div class="actions">' + btn('Stop', 'ckChipStop', 'sec') + '</div>') + '</div>';
+    if (!x.hasChip) return ''; var w = /^(passport|travel_document)$/.test(x.docType) ? 'passport' : 'card'; if (x.chip === 'genuine') return '<div class="card"><h3>Chip read</h3><p class="sub">' + esc(CHIP.genuine) + '</p></div>'; if (!plug()) return chipElsewhere(w);
+    var k = C.chip; if (!k) return '<div class="card"><h3>Read the chip</h3><p class="sub">Optional. It is the strongest proof that a ' + w + ' is real, and helps the reviewer.</p>' + (x.chip ? '<p class="meta">' + esc(CHIP[x.chip] || 'The reviewer will look at it.') + '</p>' : '') + '<p class="meta">Olora reads the printed lines, the photo and the signatures, never fingerprints. The data is checked once and not saved.</p><div class="actions">' + btn('Read the chip', 'ckChip', 'sec') + '</div></div>';
+    if (k.on) return '<div class="card" role="status" aria-live="polite"><h3>' + (k.found ? 'Reading, do not move' : 'Place the phone on the ' + w) + '</h3><p class="sub">' + (k.sending ? 'Checking…' : k.found ? 'This takes about 20 seconds.' : (w === 'passport' ? 'Close the passport. ' : '') + 'Hold the top of the phone’s back flat on it, without a case. Move it slowly if nothing happens.') + '</p>' + (k.found ? '<progress class="ck-prog" max="100" value="' + k.done + '" id="ckProg"></progress>' : '') + (k.sending ? '' : '<div class="actions">' + btn('Stop', 'ckChipStop', 'sec') + '</div>') + '</div>';
     if (k.busy && !k.typed) return '<div class="card" role="status"><h3>Getting ready…</h3></div>';
     if (k.off) return '<div class="card"><h3>NFC is off</h3><p class="sub">Turn it on in your phone’s settings, then come back.</p><div class="actions">' + btn('Open settings', 'ckChipSet') + btn('Try again', 'ckChip', 'sec') + '</div></div>';
-    return '<div class="card"><h3>Read the passport chip</h3>' + (k.err ? '<p class="notice" role="alert">' + esc(k.err) + '</p>' : '') + '<p class="sub">These three open the chip. They must be exactly as printed. They stay on your phone.</p><label for="ckNo">Passport number</label><input id="ckNo" maxlength="20" autocomplete="off" autocapitalize="characters"><label for="ckBorn">Date of birth</label><input id="ckBorn" type="date"><label for="ckEnds">Expiry date</label><input id="ckEnds" type="date"><div class="actions">' + btn(k.busy ? 'Starting…' : 'Start', 'ckChipGo', '', k.busy) + btn('Not now', 'ckChipNo', 'link') + '</div></div>';
+    return '<div class="card"><h3>Read the chip</h3>' + (k.err ? '<p class="notice" role="alert">' + esc(k.err) + '</p>' : '') + '<p class="sub">These three open the chip. They must be exactly as printed. They stay on your phone.</p><label for="ckNo">Document number</label><input id="ckNo" maxlength="20" autocomplete="off" autocapitalize="characters"><label for="ckBorn">Date of birth</label><input id="ckBorn" type="date"><label for="ckEnds">Expiry date</label><input id="ckEnds" type="date"><div class="actions">' + btn(k.busy ? 'Starting…' : 'Start', 'ckChipGo', '', k.busy) + btn('Not now', 'ckChipNo', 'link') + '</div></div>';
   }
   var six = function (d) { return /^\d{4}-\d\d-\d\d$/.test(d || '') ? d.slice(2, 4) + d.slice(5, 7) + d.slice(8, 10) : ''; };
   function chipRead(key) { // the one-time number is asked for each time: an answer counts once
@@ -125,7 +141,7 @@
       });
     }).catch(function (e) {
       if (g !== C.gen || C.chip !== k) return; k.on = k.busy = k.sending = false; var c = e && e.code; if (c === 'stopped') { C.chip = null; return O.render(); }
-      k.err = c === 'wrong_key' ? 'The chip did not open. Compare the three values with your passport.' : c === 'moved' ? 'The passport moved. Keep it still and start again.' : c === 'nfc_off' ? 'Turn on NFC first.' : c === 'failed' ? 'This chip could not be read. Try again, or leave it: the reviewer has your pictures.' : O.explain(e); O.render();
+      k.err = c === 'wrong_key' ? 'The chip did not open. Compare the three values with your document.' : c === 'moved' ? 'It moved. Keep it still and start again.' : c === 'nfc_off' ? 'Turn on NFC first.' : c === 'failed' ? 'This chip could not be read. Try again, or leave it: the reviewer has your pictures.' : O.explain(e); O.render();
     });
   }
   Object.assign(O.DO, {
@@ -138,12 +154,12 @@
 
   O.views.checks = function (kind) {
     if (kind && kind !== C.kind) reset(kind);
-    var title = C.kind === 'photo' ? 'Live check' : C.kind === 'age' ? 'Check your age' : 'Review your identity', d = data();
+    var title = C.kind === 'photo' ? 'Live check' : 'Verify identity', d = data();
     if (!d) return O.subHeader('', title) + O.skeleton();
     var ses = d.session, mine = ses && ses.status === 'processing' && (ses.purpose === 'photo') === !isDoc();
     if (C.phase === 'intro' && (mine || (isDoc() && d.document && d.document.status === 'processing'))) { C.phase = 'working'; poll(); }
     if (C.phase === 'intro' && isDoc() && !C.appeal && !C.front && d.document && d.document.status === 'capturing') C.phase = 'result'; // reopened in the middle: go on from there
-    return O.subHeader('', title) + (C.err ? '<p class="notice" role="alert">' + esc(C.err) + '</p>' : '') + (C.phase === 'camera' ? camera() : C.phase === 'doccam' ? docCamera() : C.phase === 'working' ? working() : C.phase === 'result' ? result(d) : intro(d));
+    return O.subHeader('', title) + (C.err ? '<p class="notice" role="alert">' + esc(C.err) + '</p>' : '') + (C.phase === 'camera' ? camera() : C.phase === 'doccam' ? docCamera() : C.phase === 'working' ? working() : C.phase === 'result' ? result(d) : C.phase === 'none' ? without() : intro(d));
   };
 
   // ------------------------------------------------------------ the camera
@@ -198,21 +214,22 @@
   // A picture program writes its name into the file. Making the picture smaller removes that, so it is noted first. It is only a hint for the reviewer.
   function madeWith(f) { return Promise.all([f.slice(0, 262144).arrayBuffer(), f.slice(-65536).arrayBuffer()]).then(function (p) { return p.some(function (b) { return /photoshop|snapseed|picsart|canva\.com|GIMP \d|trainedAlgorithmicMedia|midjourney|stable.diffusion/i.test(new TextDecoder('latin1').decode(b)); }); }, function () { return false; }); }
   function keep() { ['ckName', 'ckAppeal'].forEach(function (id) { var e = document.getElementById(id); if (e) state.draft[id] = e.value; }); }
-  O.changeHooks.push(function (e) { if (e.id === 'ckType') { keep(); C.type = e.value; C.back = ''; O.render(); } });
+  O.changeHooks.push(function (e) { if (e.id === 'ckType') { keep(); C.type = e.value; C.front = C.back = ''; C.tilts = []; O.render(); } if (e.id === 'ckLand') { keep(); C.country = e.value; var c = docs() && docs().countries[C.country]; C.type = c && c.documents.some(function (x) { return x.type === C.type; }) ? C.type : ''; delete state.draft.ckType; C.front = C.back = ''; C.tilts = []; O.render(); } if (e.id === 'ckOnly') { keep(); C.only = e.checked; O.render(); } });
   function agreed() { var e = document.getElementById('ckYes'); if (e && e.checked) return true; O.toast('Tick “I agree to this check” first.'); return false; }
   Object.assign(O.DO, {
     ckStart: function () { if (!agreed()) return; var ph = document.getElementById('ckPhone'); C.phone = !!(ph && ph.checked); openCamera(); },
     ckStartDoc: openCamera,
     ckSend: function () {
       var name = (val('ckName') || '').trim(), why = (val('ckAppeal') || '').trim();
-      if (C.kind === 'identity' && !name) return O.toast('Type your name as it is on the document.'); if (!C.front || (C.type === 'national_id' && !C.back)) return O.toast('Take the picture of your document first.'); if (C.appeal && why.length < 10) return O.toast('Write a few words about why.'); if (!agreed()) return;
-      var b = { docType: C.type, front: C.front, consent: true }, g = C.gen; if (C.file.front || C.file.back) b.fromFile = true; if (C.odd.front || C.odd.back) b.edited = true; if (C.tilts.length) b.tilts = C.tilts; if (C.type === 'national_id') b.back = C.back; if (C.kind === 'identity') b.legalName = name; if (C.appeal) b.appeal = why; C.busy = true; C.err = ''; O.render();
+      var one = chosen(); if (!one) return O.toast('Choose your document first.'); if (named() && !name) return O.toast('Type your name as it is on the document.'); if (!C.front || (one.back && !C.back)) return O.toast('Take the picture of your document first.'); if (C.appeal && why.length < 10) return O.toast('Write a few words about why.'); if (!agreed()) return;
+      var b = { docType: C.type, country: C.country, front: C.front, consent: true }, g = C.gen; if (C.file.front || C.file.back) b.fromFile = true; if (C.odd.front || C.odd.back) b.edited = true; if (C.tilts.length) b.tilts = C.tilts; if (one.back) b.back = C.back; if (named()) b.legalName = name; if (C.appeal) b.appeal = why; C.busy = true; C.err = ''; O.render();
       call('POST', '/v1/checks/document', b).then(function () { if (g !== C.gen) return; C.front = C.back = ''; C.tilts = []; delete state.draft.ckName; delete state.draft.ckAppeal; fresh(); openCamera(); }, function (e) { if (g !== C.gen) return; C.busy = false; C.err = e && e.code === 'COOLDOWN' ? 'You can send another document 24 hours after a decision, or ask for another look from Verification.' : e && e.code === 'DUPLICATE_OPEN' ? 'A check is already waiting for a reviewer.' : O.explain(e); O.render(); });
     },
     ckDocCam: function (el) {
       keep(); C.side = el.getAttribute('data-k'); if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { C.err = 'This device cannot open the camera here. Choose a file instead.'; return O.render(); }
       var g = ++C.gen; navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } }, audio: false }).then(function (s) { if (g !== C.gen) { s.getTracks().forEach(function (t) { t.stop(); }); return; } C.stream = s; C.lastL = null; C.tilting = false; C.phase = 'doccam'; C.err = ''; O.render(); attach(); watch(g, 0); }, function () { C.err = 'The camera could not be opened. Allow it in your phone’s settings, or choose a file instead.'; O.render(); });
     },
+    ckNone: function () { keep(); C.phase = 'none'; O.render(); }, ckPick: function () { C.phase = 'intro'; O.render(); }, ckPeople: function () { O.go('invites'); },
     ckShoot: shoot, ckTiltEnd: docDone,
     ckDocStop: function () { stopCamera(); C.gen++; C.tilting = false; C.phase = C.back2 ? 'result' : 'intro'; O.render(); },
     ckSendAgain: function () { var b = {}, g = C.gen; if (C.front) b.front = C.front; if (C.back) b.back = C.back; if (C.front && C.tilts.length) b.tilts = C.tilts; if (C.file.front || C.file.back) b.fromFile = true; if (C.odd.front || C.odd.back) b.edited = true; C.busy = true; C.err = ''; O.render(); call('POST', '/v1/checks/document/again', b).then(function () { if (g !== C.gen) return; C.busy = false; C.front = C.back = ''; C.phase = 'working'; fresh(); O.render(); poll(); }, function (e) { if (g !== C.gen) return; C.busy = false; C.err = O.explain(e); fresh(); O.render(); }); },

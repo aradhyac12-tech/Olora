@@ -3,16 +3,20 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { setPriority } from 'node:os';
 import type { LiveFacts } from '../trust/checks/decide.ts';
 import type { Printed } from '../trust/checks/printed.ts';
+import type { Ymd } from '../trust/idv/age.ts';
+/** What this kind of document has to read. */
+export interface DocumentParts { lines: boolean; barcode: boolean }
+interface ReadAnswer { readable: boolean; text: string; barcode: string | null; dates: Ymd[]; printed: Printed | null; colourless: boolean }
 
-export interface DocumentFacts { readable: boolean; /** What was read from the printed lines. Used at once and never stored or logged. */ text: string; portrait: boolean; toSelfie: number | null; /** The printed photo is too small, blurred, dark or shiny to tell two people apart. */ portraitPoor?: boolean; /** Was each value from the lines also found in the other printed text? Null when the lines were not read. */ printed?: Printed | null; /** Many passports repeat the photo, small and faint. 'yes': a second face was found and is the same. 'look': found, but the computer cannot say. */ secondPhoto?: 'yes' | 'look' | 'none'; /** Do the tilted pictures show the same printed photo? */ tilted?: 'yes' | 'look' | 'none'; /** Hardly any colour: perhaps a copy. */ colourless?: boolean }
+export interface DocumentFacts { readable: boolean; /** What was read from the printed lines. Used at once and never stored or logged. */ text: string; /** The barcode's text, treated the same way. */ barcode?: string | null; /** Dates seen in the printed text when there were no lines. */ dates?: Ymd[]; portrait: boolean; toSelfie: number | null; /** The printed photo is too small, blurred, dark or shiny to tell two people apart. */ portraitPoor?: boolean; /** Was each value from the lines also found in the other printed text? Null when the lines were not read. */ printed?: Printed | null; /** Many passports repeat the photo, small and faint. 'yes': a second face was found and is the same. 'look': found, but the computer cannot say. */ secondPhoto?: 'yes' | 'look' | 'none'; /** Do the tilted pictures show the same printed photo? */ tilted?: 'yes' | 'look' | 'none'; /** Hardly any colour: perhaps a copy. */ colourless?: boolean }
 export type LiveAnswer = LiveFacts & { /** Picture hash of the profile photo. */ otherHash: string | null };
-export type Job = { id: number; kind: 'live'; frames: Uint8Array[]; other: Uint8Array | null } | { id: number; kind: 'read'; front: Uint8Array; back: Uint8Array | null } | { id: number; kind: 'compare'; front: Uint8Array; selfie: Uint8Array; tilts: Uint8Array[] } | { id: number; kind: 'chip'; photo: Uint8Array; selfie: Uint8Array } | { id: number; kind: 'memory' };
+export type Job = { id: number; kind: 'live'; frames: Uint8Array[]; other: Uint8Array | null } | { id: number; kind: 'read'; front: Uint8Array; back: Uint8Array | null; parts: DocumentParts } | { id: number; kind: 'compare'; front: Uint8Array; selfie: Uint8Array; tilts: Uint8Array[] } | { id: number; kind: 'chip'; photo: Uint8Array; selfie: Uint8Array } | { id: number; kind: 'memory' };
 export type Answer = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string };
 /** Anything that can look at pictures. Replace it to move the work to another machine. */
 export interface Vision {
   readonly configured: boolean;
   live(frames: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer>;
-  document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array, tilts?: Uint8Array[]): Promise<DocumentFacts>;
+  document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array, tilts?: Uint8Array[], parts?: DocumentParts): Promise<DocumentFacts>;
   /** How alike the photo from a genuine passport chip and the live picture are. Null: could not be compared. */
   chip?(photo: Uint8Array, selfie: Uint8Array): Promise<number | null>;
 }
@@ -29,8 +33,8 @@ export class LocalVision implements Vision {
   private limit: NodeJS.Timeout | null = null; private idle: NodeJS.Timeout | null = null;
   live(frames: Uint8Array[], other: Uint8Array | null): Promise<LiveAnswer> { return this.ask({ kind: 'live', frames, other }) as Promise<LiveAnswer>; }
   /** Two jobs, two processes: the reader and the face models are never in memory together. */
-  async document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array, tilts: Uint8Array[] = []): Promise<DocumentFacts> {
-    const r = await this.ask({ kind: 'read', front, back }) as { readable: boolean; text: string; printed: Printed | null; colourless: boolean }, c = await this.ask({ kind: 'compare', front, selfie, tilts }) as { portrait: boolean; toSelfie: number | null; portraitPoor: boolean; secondPhoto: 'yes' | 'look' | 'none'; tilted: 'yes' | 'look' | 'none' }; return { ...r, ...c };
+  async document(front: Uint8Array, back: Uint8Array | null, selfie: Uint8Array, tilts: Uint8Array[] = [], parts: DocumentParts = { lines: true, barcode: false }): Promise<DocumentFacts> {
+    const r = await this.ask({ kind: 'read', front, back, parts }) as ReadAnswer, c = await this.ask({ kind: 'compare', front, selfie, tilts }) as { portrait: boolean; toSelfie: number | null; portraitPoor: boolean; secondPhoto: 'yes' | 'look' | 'none'; tilted: 'yes' | 'look' | 'none' }; return { ...r, ...c };
   }
   async chip(photo: Uint8Array, selfie: Uint8Array): Promise<number | null> { return (await this.ask({ kind: 'chip', photo, selfie }) as { toSelfie: number | null }).toSelfie; }
   memory(): Promise<{ rss: number }> { return this.ask({ kind: 'memory' }) as Promise<{ rss: number }>; }
