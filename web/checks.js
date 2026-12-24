@@ -117,12 +117,12 @@
   function result(d) {
     var x = d.document, st = x ? x.status : 'needs_action', why = x && x.reason ? WHY[x.reason] || 'It could not be confirmed.' : '';
     if (!isDoc()) {
-      var L = d.live, P = d.photo, list = '<ul class="ck-two"><li class="' + (L.status === 'verified' ? 'ok' : '') + '">Live person<strong>' + (L.status === 'verified' ? 'Confirmed' : L.status === 'under_review' ? 'In review' : 'Not confirmed') + '</strong></li><li class="' + (P.status === 'verified' ? 'ok' : '') + '">Profile photo<strong>' + (!P.hasPhoto ? 'No photo' : P.status === 'verified' ? 'Matched' : P.status === 'under_review' ? 'In review' : 'Not matched') + '</strong></li></ul>';
-      if (L.status === 'under_review' || P.status === 'under_review') return card('Waiting for a reviewer', 'A person at Olora will look at the pictures. You will get an email.', btn('Done', 'ckDone'), '', list);
-      if (L.status === 'verified' && (P.status === 'verified' || !P.hasPhoto)) return card(P.hasPhoto ? 'All confirmed' : 'Live person confirmed', P.hasPhoto ? 'If you change your photo, only the photo part needs to be done again.' : 'You can add a profile photo and compare it whenever you want.', btn('Done', 'ckDone'), '', list);
-      var x1 = L.status === 'verified' ? P : L, odd = /^profile_/.test(x1.reason || '');
+      var L = d.live, photo = d.photo, list = '<ul class="ck-two"><li class="' + (L.status === 'verified' ? 'ok' : '') + '">Live person<strong>' + (L.status === 'verified' ? 'Confirmed' : L.status === 'under_review' ? 'In review' : 'Not confirmed') + '</strong></li><li class="' + (photo.status === 'verified' ? 'ok' : '') + '">Profile photo<strong>' + (!photo.hasPhoto ? 'No photo' : photo.status === 'verified' ? 'Matched' : photo.status === 'under_review' ? 'In review' : 'Not matched') + '</strong></li></ul>';
+      if (L.status === 'under_review' || photo.status === 'under_review') return card('Waiting for a reviewer', 'A person at Olora will look at the pictures. You will get an email.', btn('Done', 'ckDone'), '', list);
+      if (L.status === 'verified' && (photo.status === 'verified' || !photo.hasPhoto)) return card(photo.hasPhoto ? 'All confirmed' : 'Live person confirmed', photo.hasPhoto ? 'If you change your photo, only the photo part needs to be done again.' : 'You can add a profile photo and compare it whenever you want.', btn('Done', 'ckDone'), '', list);
+      var x1 = L.status === 'verified' ? photo : L, odd = /^profile_/.test(x1.reason || '');
       return card(L.status === 'verified' ? 'Live person confirmed, photo not matched' : 'Not confirmed yet', (WHY[x1.reason] || 'It could not be confirmed.') + (odd ? ' ' + O.CHECK_KEEP : ''), (odd ? '<button type="button" data-do="go" data-to="editProfile">Choose another photo</button>' : btn('Try again', 'ckAgain')) + btn(odd ? 'Keep my photo' : 'Later', 'ckDone', 'link'), '', list) +
-        (P.canAskReview ? '<div class="card"><h3>Ask a person to look</h3><p class="sub">For example if you cannot do a movement, or cannot take something off.</p><label for="ckNote">What should they know? (optional)</label><textarea id="ckNote" rows="2" maxlength="300"></textarea><p class="meta">Up to three of the live pictures are saved, encrypted, until they decide, 14 days at most.</p><div class="actions">' + btn('Send to a person', 'ckAsk', 'sec') + '</div></div>' : '');
+        (photo.canAskReview ? '<div class="card"><h3>Ask a person to look</h3><p class="sub">For example if you cannot do a movement, or cannot take something off.</p><label for="ckNote">What should they know? (optional)</label><textarea id="ckNote" rows="2" maxlength="300"></textarea><p class="meta">Up to three of the live pictures are saved, encrypted, until they decide, 14 days at most.</p><div class="actions">' + btn('Send to a person', 'ckAsk', 'sec') + '</div></div>' : '');
     }
     if (st === 'under_review') return card('Waiting for a reviewer', 'A person at Olora will look at it. You will get an email when there is a result.', btn('Done', 'ckDone')) + chipOffer(x);
     if (st === 'capturing' && x.livePassed) { // only the document needs a better picture; the face part is done
@@ -203,8 +203,8 @@
   /** What the phone sees, in the same measures as the server: eye distance in a 480 wide picture, and how far the nose is off the middle. */
   function facts(list, px) {
     var f = list[0], l = f.points[0], r = f.points[1], n = f.points[2], dx = r[0] - l[0], dy = r[1] - l[1], e = Math.sqrt(dx * dx + dy * dy) || 1, s = 0, c = 0;
-    for (var y = Math.max(0, Math.round(f.y)); y < Math.min(256, f.y + f.h); y += 4) for (var x = Math.max(0, Math.round(f.x)); x < Math.min(192, f.x + f.w); x += 4) { var o = (y * 192 + x) * 4; s += 0.299 * px[o] + 0.587 * px[o + 1] + 0.114 * px[o + 2]; c++; }
-    return { yaw: ((n[0] - (l[0] + r[0]) / 2) * dx + (n[1] - (l[1] + r[1]) / 2) * dy) / (e * e), eyes: e * 2.5, light: c ? s / c : 0, x: (f.x + f.w / 2) / 192, y: (f.y + f.h / 2) / 256, nx: n[0], ny: n[1], more: list.slice(1).some(function (g) { return g.w * g.h > f.w * f.h * 0.12; }) };
+    for (var y = Math.max(0, Math.round(f.y)); y < Math.min(320, f.y + f.h); y += 4) for (var x = Math.max(0, Math.round(f.x)); x < Math.min(240, f.x + f.w); x += 4) { var o = (y * 256 + x) * 4; s += 0.299 * px[o] + 0.587 * px[o + 1] + 0.114 * px[o + 2]; c++; }
+    return { yaw: ((n[0] - (l[0] + r[0]) / 2) * dx + (n[1] - (l[1] + r[1]) / 2) * dy) / (e * e), eyes: e * 2, light: c ? s / c : 0, x: (f.x + f.w / 2) / 240, y: (f.y + f.h / 2) / 320, nx: n[0], ny: n[1], more: list.slice(1).some(function (g) { return g.w * g.h > f.w * f.h * 0.12; }) };
   }
   /** One short hint, or '' when this is the picture we need. `soft`: a face is there and the server may see it differently, so after a while the picture is taken anyway. */
   function hint(step, m, b) {
@@ -212,8 +212,8 @@
     if (m.x < 0.2 || m.x > 0.8 || m.y < 0.2 || m.y > 0.82) return { t: 'Move your face to the middle' };
     if (step !== 'closer') { if (m.eyes < 52) return { t: 'Come a little closer' }; if (m.eyes > 150 && step === 'straight') return { t: 'Move back a little' }; }
     if (step === 'straight') return Math.abs(m.yaw) > 0.12 ? { t: 'Look straight at the camera', soft: true } : { t: '' };
-    if (step === 'closer') return m.eyes < b.eyes * 1.35 ? { t: m.eyes > b.eyes * 1.12 ? 'A little closer' : 'Bring your face and the phone closer together', soft: true } : { t: '' };
-    var turn = (m.yaw - b.yaw) * (step === 'left' ? 1 : -1); if (turn < -0.08) return { t: 'The other way', soft: true }; if (turn < 0.16) return { t: turn > 0.07 ? 'A little more' : (C.phone ? PHONE : STEP)[step], soft: true }; return Math.abs(m.yaw) > 0.55 ? { t: 'Too far. Turn back a little' } : { t: '' };
+    if (step === 'closer') return m.eyes < b.eyes * 1.4 ? { t: m.eyes > b.eyes * 1.12 ? 'A little closer' : 'Bring your face and the phone closer together', soft: true } : { t: '' };
+    var turn = (m.yaw - b.yaw) * (step === 'left' ? 1 : -1); if (turn < -0.08) return { t: 'The other way', soft: true }; if (turn < 0.18) return { t: turn > 0.07 ? 'A little more' : (C.phone ? PHONE : STEP)[step], soft: true }; return Math.abs(m.yaw) > 0.55 ? { t: 'Too far. Turn back a little' } : { t: '' };
   }
   function guide(g) {
     clearTimeout(C.timer); openEye(); var G = C.guide = { t0: Date.now(), good: 0, last: null, turned: false, sent: false, offer: false, late: 0 }, step = C.live.step, base = C.live.n === 1 ? null : C.base; help(C.phone ? 'Keep your face in the oval' : 'Looking for your face…', '');
@@ -223,7 +223,7 @@
       if (eyeState === 'no' || (eyeState !== 'yes' && age > 6000)) { help('', ''); return countdown(g, 3); } // this phone cannot help: count down as before
       if (eyeState !== 'yes' || !v || !v.videoWidth || v.readyState < 2) { if (age > 20000) return lost('picture_black'); return next(150); }
       var c = document.createElement('canvas'), w = v.videoWidth, h = v.videoHeight, k = Math.min(w / 3, h / 4), sm = document.createElement('canvas'), x, px; c.width = 480; c.height = 640; c.getContext('2d').drawImage(v, (w - k * 3) / 2, (h - k * 4) / 2, k * 3, k * 4, 0, 0, 480, 640);
-      sm.width = 192; sm.height = 256; x = sm.getContext('2d', { willReadFrequently: true }); x.drawImage(c, 0, 0, 192, 256); px = x.getImageData(0, 0, 192, 256).data;
+      sm.width = 256; sm.height = 320; x = sm.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#000'; x.fillRect(0, 0, 256, 320); x.drawImage(c, 0, 0, 240, 320); px = x.getImageData(0, 0, 256, 320).data; // as the server does it: half the size, black beside it, so both measure the same
       var over = setTimeout(function () { eyeState = 'no'; if (eyeWait) eyeWait(null); }, 5000);
       eyeWait = function (list) {
         clearTimeout(over); eyeWait = null; if (g !== C.gen || C.guide !== G || G.sent) return; if (!list) return next(100);
@@ -233,7 +233,7 @@
         G.good = 0; help(a.t, 'seen'); if (age > 9000 && !G.offer) { G.offer = true; var b = document.getElementById('ckNow'); if (b) b.hidden = false; } if (a.soft && age > 18000) return go(m); if (age > 34000) return go(m); next(60); // the server has its own eyes and decides
         function go(q) { G.sent = true; if (C.live.n === 1) C.base = q; snap(g, c); }
       };
-      eye.postMessage({ n: 1, w: 192, h: 256, px: px.buffer }, [px.buffer]);
+      eye.postMessage({ n: 1, w: 256, h: 320, px: px.buffer }, [px.buffer]);
     }
     tick();
   }

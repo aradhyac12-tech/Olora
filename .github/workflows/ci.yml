@@ -59,7 +59,7 @@ jobs:
       - name: Unit tests (no skips allowed)
         run: |
           npm test 2>&1 | tee "$RUNNER_TEMP/unit.log"
-          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 352   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 353   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
       - name: Migrations - apply, constraint tests, rollback, re-apply
         run: bash database/run-db-tests.sh 2>&1 | tee "$RUNNER_TEMP/db.log"
       - name: PostgreSQL store tests (separate group; no skips allowed)

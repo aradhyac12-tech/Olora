@@ -17,13 +17,15 @@ const faces = (): Promise<FaceEngine> => (engine ??= FaceEngine.load(model('face
 
 const NONE: FrameFacts = { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0, covered: null, glare: false, detail: 0, cut: false };
 interface Seen { px: Pixels; face: Face | null; facts: FrameFacts }
-async function look(b: Uint8Array, beside = 0.12): Promise<Seen | null> {
-  const px = decode(b); return px ? seen(px, beside) : null;
+async function look(b: Uint8Array, beside = 0.12, printed = false): Promise<Seen | null> {
+  const px = decode(b); return px ? seen(px, beside, printed) : null;
 }
 /** Of the whole picture: tells a black picture from one without a face. */
 function brightness(p: Pixels): number { let s = 0, n = 0; for (let i = 0; i < p.width * p.height; i += 97) { s += 0.299 * p.data[i * 4]! + 0.587 * p.data[i * 4 + 1]! + 0.114 * p.data[i * 4 + 2]!; n++; } return s / (n || 1); }
-async function seen(px: Pixels, beside = 0.12): Promise<Seen> {
+async function seen(px: Pixels, beside = 0.12, printed = false): Promise<Seen> {
   const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
+  // Some passports (India) repeat the photo pale and a little larger. Among faces of about the same size the real photo is the one with more contrast.
+  if (printed && all.length > 1) { const near = all.filter((f) => f.w * f.h >= all[0]!.w * all[0]!.h * 0.5), best = near.map((f) => ({ f, c: quality(px, f).contrast })).sort((a, z) => z.c - a.c)[0]!.f; all.splice(all.indexOf(best), 1); all.unshift(best); }
   const f = all[0]; if (!f) return { px, face: null, facts: { ...NONE, light: brightness(px) } };
   const n = all.filter((o) => o.w * o.h > f.w * f.h * beside).length, p = pose(f), q = quality(px, f), k = covering(px, f), out = Math.max(-f.x, -f.y, f.x + f.w - px.width, f.y + f.h - px.height) / f.w; // a tiny face far behind is not a second person in the picture
   return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
@@ -106,11 +108,11 @@ async function smallPhoto(p: Pixels, f: Face): Promise<Float32Array | null> {
   if (!best) return null; const g = best.f, near = part(best.px, g.x - g.w, g.y - g.h, g.w * 3, g.h * 3); if (near.width < 40 || near.height < 40) return null; const again = (await e.detect(near)).sort((a, z) => z.w * z.h - a.w * a.h)[0]; return again ? e.embed(near, again) : e.embed(best.px, g);
 }
 async function compare(front: Uint8Array, selfie: Uint8Array, tilts: Uint8Array[]): Promise<{ portrait: boolean; toSelfie: number | null; portraitPoor: boolean; secondPhoto: 'yes' | 'look' | 'none'; tilted: 'yes' | 'look' | 'none' }> {
-  const s = await look(front), a = await embed(s), c = await embed(await look(selfie)); const p = s?.facts;
+  const s = await look(front, 0.12, true), a = await embed(s), c = await embed(await look(selfie)); const p = s?.facts;
   // Only "same" is ever said by the computer here. Faint repeated photos and tilted pictures are hard to compare, so everything else means "please look".
   const small = a && s?.face ? await smallPhoto(s.px, s.face) : null, second = small ? (similarity(a!, small) >= SAME_PERSON ? 'yes' : 'look') : 'none'; let tilted: 'yes' | 'look' | 'none' = 'none';
-  if (a) for (const t of tilts) { const e = await embed(await look(t)); if (!e || similarity(a, e) < SAME_PERSON) { tilted = 'look'; break; } tilted = 'yes'; }
-  return { secondPhoto: second, tilted, portrait: !!s?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
+  if (a) for (const t of tilts) { const e = await embed(await look(t, 0.12, true)); if (!e || similarity(a, e) < SAME_PERSON) { tilted = 'look'; break; } tilted = 'yes'; }
+  return { secondPhoto: second, tilted, portrait: !!s?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare) };
 }
 
 // ---- the photo from a passport chip, against the live picture
