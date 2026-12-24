@@ -58,7 +58,7 @@ export class AccountService {
     const out: Record<string, unknown> = {};
     const later: Record<string, string> = { // tables of migration 0058: left out, not failed, on an older database
       photoAndAgeChecks: `SELECT dimension, status, reason_code, method, age_hold, shown, verified_at, expires_at, created_at FROM trust_checks WHERE user_id=$1 ORDER BY dimension`,
-      reviewCases: `SELECT kind, status, doc_type, wants_identity, reason_code, appeal_note, member_note, created_at, submitted_at, decided_at FROM review_cases WHERE user_id=$1 ORDER BY created_at`,
+      reviewCases: `SELECT kind, status, doc_type, issuing_country, wants_identity, reason_code, appeal_note, member_note, created_at, submitted_at, decided_at FROM review_cases WHERE user_id=$1 ORDER BY created_at`,
       livePictureSessions: `SELECT purpose, status, result_code, created_at, finished_at FROM live_sessions WHERE user_id=$1 ORDER BY created_at`,
       genderYouEntered: `SELECT value, self_text, shown FROM profile_gender WHERE user_id=$1`,
     };

@@ -7,7 +7,7 @@ const SUSPENDED_ALLOW = new Set([
   'GET /v1/moderation/me', 'POST /v1/appeals', 'GET /v1/trust', 'GET /v1/policy', 'POST /v1/policy',
 ]);
 /** Someone whose document says they are under 18 may also correct that: look at the check, send another document, take the live pictures. Nothing here shows another member. */
-const AGE_ALLOW = [/^GET \/v1\/checks$/, /^POST \/v1\/checks\/(document|document\/cancel|document\/again|chip|chip\/start|live)$/, /^POST \/v1\/checks\/live\/[^/]+\/(frame|cancel)$/];
+const AGE_ALLOW = [/^GET \/v1\/checks(\/documents)?$/, /^POST \/v1\/checks\/(document|document\/cancel|document\/again|chip|chip\/start|live)$/, /^POST \/v1\/checks\/live\/[^/]+\/(frame|cancel)$/];
 /** Starting or advancing introductions and invitations. Declining, cancelling and revoking always stay possible. */
 const NO_INTRO: Array<(m: string, p: string, body: unknown) => boolean> = [
   (m, p) => m === 'POST' && p === '/v1/introductions',

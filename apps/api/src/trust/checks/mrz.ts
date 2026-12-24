@@ -2,7 +2,7 @@
 // Correct check digits mean the characters were read correctly. They are simple arithmetic anyone can compute: they do NOT show that a document is genuine.
 import { checkDigit } from '../idv/passport.ts';
 import { cmp, completedYears, daysIn, utcToday, type Ymd } from '../idv/age.ts';
-export interface Zone { format: 'TD1' | 'TD2' | 'TD3'; code: string; country: string; number: string; dob: Ymd; expiry: Ymd; surname: string; given: string }
+export interface Zone { format: 'TD1' | 'TD2' | 'TD3' | 'AAMVA'; code: string; country: string; number: string; dob: Ymd; expiry: Ymd; surname: string; given: string }
 export type ZoneRead = { ok: true; zone: Zone } | { ok: false; reason: 'no_zone' | 'zone_unclear' };
 
 const DIGIT: Record<string, string> = { O: '0', Q: '0', D: '0', U: '0', I: '1', L: '1', Z: '2', S: '5', B: '8', G: '6' }; // OCR mix-ups, corrected only where the standard allows nothing but digits; the check digits still have to agree

@@ -1,5 +1,6 @@
 // Slice 5.3 route table. Same order of defence as social/routes.ts: session (and restriction gate) -> rate limit -> Zod -> service (authorisation + transaction).
 // Authorisation for staff, administrator and reviewer actions lives in the services and is re-checked on every call.
+import { documentChoices } from './checks/documents.ts';
 import { buildClaims, claimSummary, type ClaimParts } from './overview.ts';
 import type { z } from 'zod';
 import * as S from '../contracts/trust.ts';
@@ -218,11 +219,12 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   // ---------------------------------------------------------------- photo, age and document checks. Pictures arrive as JSON (no public address ever exists for them) and every answer is no-store.
   const bytes = (s: string): Buffer => Buffer.from(s, 'base64'), DAY = 24 * HOUR;
   get('/v1/checks', 'checks', (r) => d.checks.get(r.userId));
+  get('/v1/checks/documents', 'documents', async () => ({ ok: true as const, value: documentChoices() }));
   write('POST', '/v1/checks/live', S.LiveStartBody, 'live', (r, b) => d.checks.startLive(r.userId, b.purpose), { status: 201, limit: ['live', 12, DAY] });
   write('POST', '/v1/checks/live/:id/frame', S.LiveFrameBody, 'live', (r, b, id) => d.checks.frame(r.userId, id, b.n, bytes(b.image), b.virtualCamera === true), { bodyLimit: 380 * 1024, limit: ['liveframe', 90, DAY] });
   write('POST', '/v1/checks/live/:id/cancel', S.Empty, 'live', (r, _b, id) => d.checks.cancelLive(r.userId, id));
   write('POST', '/v1/checks/photo/review', S.PhotoReviewBody, 'review', (r, b) => d.checks.askPhotoReview(r.userId, b.note ?? null), { status: 201, limit: ['photoreview', 3, DAY] });
-  write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null, fromFile: b.fromFile === true, edited: b.edited === true, tilts: (b.tilts ?? []).map(bytes) }), { status: 201, bodyLimit: 5_200_000, limit: ['document', 6, DAY] });
+  write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, country: b.country, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null, fromFile: b.fromFile === true, edited: b.edited === true, tilts: (b.tilts ?? []).map(bytes) }), { status: 201, bodyLimit: 5_200_000, limit: ['document', 6, DAY] });
   write('POST', '/v1/checks/document/again', S.DocumentAgainBody, 'document', (r, b) => d.checks.againDocument(r.userId, b.front ? bytes(b.front) : null, b.back ? bytes(b.back) : null, (b.tilts ?? []).map(bytes), { fromFile: b.fromFile === true, edited: b.edited === true }), { bodyLimit: 5_200_000, limit: ['document', 6, DAY] });
   write('POST', '/v1/checks/chip/start', S.Empty, 'chip', (r) => d.checks.startChip(r.userId), { limit: ['chipstart', 30, DAY] });
   write('POST', '/v1/checks/chip', S.ChipBody, 'chip', (r, b) => d.checks.submitChip(r.userId, { sod: bytes(b.sod), dg1: bytes(b.dg1), dg2: bytes(b.dg2), dg14: b.dg14 ? bytes(b.dg14) : null, dg15: b.dg15 ? bytes(b.dg15) : null, answer: b.answer ? bytes(b.answer) : null }), { bodyLimit: 320 * 1024, limit: ['chip', 10, DAY] });
