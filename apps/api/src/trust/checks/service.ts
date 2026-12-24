@@ -14,7 +14,7 @@ import { BaseService, hasRole, iso, optStr, trustAudit, validIds, verificationEv
 import { ageOn, IDENTITY_VALID_MONTHS, MIN_ADULT_AGE } from '../identity.ts';
 import { matchLegalName, tokens } from '../idv/names.ts';
 import { open as unseal, seal, type Keyring } from '../sealed.ts';
-import { followed, likeness, newSteps, samePersonThroughout, verdict, type Step } from './decide.ts';
+import { followed, likeness, newSteps, samePersonThroughout, verdict, type FrameFacts, type Step } from './decide.ts';
 import { adult, outOfDate, readZone, type Zone } from './mrz.ts';
 import { cancelledList, type CancelledList, chipPhoto, chipZone, masterList, TRUST_LIST_DAYS, verifyChip, type ChipFiles, type MasterList, type TrustStore } from './chip.ts';
 import { cancelledUrls, officialSources, type Sources } from './chipSources.ts';
@@ -24,7 +24,7 @@ import { readLicence } from './barcode.ts';
 import { parseYmd, utcToday, cmp } from '../idv/age.ts';
 
 export const CHECK_CONSENT = 'checks-v1';
-export const STEP_SECONDS = 25, SESSION_MINUTES = 4, CAPTURE_MINUTES = 60, WORK_MINUTES = 12, IMAGE_DAYS = 14, PHOTO_VALID_MONTHS = 12, MAX_FRAME_BYTES = 260 * 1024, MAX_DOC_BYTES = 1_400_000, REVIEW_AFTER_FAILURES = 2, CHIP_MINUTES = 15, DOC_SIDE = 400, IMPORTS_AT_ONCE = 2;
+export const STEP_SECONDS = 40, SESSION_MINUTES = 4, CAPTURE_MINUTES = 60, WORK_MINUTES = 12, IMAGE_DAYS = 14, PHOTO_VALID_MONTHS = 12, MAX_FRAME_BYTES = 260 * 1024, MAX_DOC_BYTES = 1_400_000, REVIEW_AFTER_FAILURES = 2, CHIP_MINUTES = 15, DOC_SIDE = 400, IMPORTS_AT_ONCE = 2;
 export type CheckStatus = 'not_started' | 'pending' | 'processing' | 'needs_action' | 'under_review' | 'verified' | 'rejected' | 'expired' | 'revoked';
 export type Dimension = 'live' | 'photo' | 'age';
 export const REJECT_REASONS = ['under_18', 'document_not_acceptable', 'document_looks_altered', 'person_mismatch', 'name_mismatch', 'suspected_fraud', 'other'] as const;
@@ -187,6 +187,8 @@ export class ChecksService extends BaseService {
     await this.tx('checks.pictures.failed', async (c) => { const cur = await c.query(`SELECT status FROM live_sessions WHERE id = $1 FOR UPDATE`, [s.id]); if (cur.rows[0]?.status === 'processing') await this.failed(c, s, e instanceof VisionBusy ? 'busy' : 'try_later'); return ok(null); });
   }
 
+  /** For finding out why live checks fail: the reason, and for each movement whether a face was seen and how bright it was. No member, no picture, nothing about a face. */
+  private explain(purpose: string, code: string, steps: Step[], f: FrameFacts[]): void { this.log.info('checks.live.not_confirmed', { purpose, code, pictures: f.map((x, i) => `${steps[i]}:${x.faces}:${Math.round(x.light)}`).join(' ') }); }
   private async finishPhoto(s: Row): Promise<void> {
     const id = asStr(s.id), userId = asStr(s.user_id), list = this.frames.get(id)!.list, av = await this.pool.query(`SELECT image FROM user_avatars WHERE user_id = $1`, [userId]), photo = av.rows[0]?.image as Buffer | undefined;
     const x = await this.vision.live(list, photo ?? null), v = verdict(s.steps as Step[], x, !!s.photo_sha256), suspicious = s.result_code === 'virtual_camera', done = !v.live && !suspicious && (v.photo === 'match' || v.code === 'no_photo');
@@ -195,7 +197,7 @@ export class ChecksService extends BaseService {
       const cur = await c.query(`SELECT status FROM live_sessions WHERE id = $1 FOR UPDATE`, [id]); if (cur.rows[0]?.status !== 'processing') return ok(null);
       const now = await c.query(`SELECT encode(sha256(image), 'hex') AS sha FROM user_avatars WHERE user_id = $1 FOR UPDATE`, [userId]), sha = optStr(s.photo_sha256), same = sha !== null && now.rows[0]?.sha === sha;
       if (same && x.otherHash) await this.comparePictures(c, userId, sha, x.otherHash);
-      if (v.live) { await this.failed(c, s, v.live); return ok(null); }
+      if (v.live) { this.explain('photo', v.live, s.steps as Step[], x.frames); await this.failed(c, s, v.live); return ok(null); }
       if (suspicious) { await this.failed(c, s, 'needs_a_person', x.toProfile); return ok(null); }
       await c.query(`UPDATE live_sessions SET status = 'passed', score = $2, result_code = $3, finished_at = now() WHERE id = $1`, [id, x.toProfile, sha !== null && !same ? 'photo_changed' : v.code]);
       if ((await this.statusOf(c, userId, 'live')) !== 'verified') await this.set(c, userId, 'live', 'verified', { method: 'live_session', event: 'confirmed' });
@@ -325,7 +327,7 @@ export class ChecksService extends BaseService {
   private async finishDocument(s: Row): Promise<void> {
     const sid = asStr(s.id), userId = asStr(s.user_id), caseId = asStr(s.case_id), list = this.frames.get(sid)!.list, steps = s.steps as Step[];
     const x = await this.vision.live(list, null), miss = followed(steps, x.frames) ?? (samePersonThroughout(x) ? null : 'face_changed');
-    if (miss) { this.frames.delete(sid); await this.tx('checks.document.live', async (c) => { await this.failed(c, s, miss); return ok(null); }); return; } // the document stays; only the live pictures are taken again
+    if (miss) { this.explain('document', miss, steps, x.frames); this.frames.delete(sid); await this.tx('checks.document.live', async (c) => { await this.failed(c, s, miss); return ok(null); }); return; } // the document stays; only the live pictures are taken again
     const odd = s.result_code === 'virtual_camera';
     const go = await this.tx<boolean>('checks.document.livepassed', async (c) => { const k = await c.query(`SELECT status FROM review_cases WHERE id = $1 FOR UPDATE`, [caseId]); await c.query(`UPDATE live_sessions SET status = 'passed', finished_at = now() WHERE id = $1`, [sid]); if (k.rows[0]?.status !== 'processing') return ok(false); await this.store(c, caseId, 'selfie', list[0]!); await c.query(`UPDATE review_cases SET report = report || jsonb_build_object('live', $2::text, 'livePassed', true) WHERE id = $1`, [caseId, odd ? 'unusual_camera' : 'followed']); return ok(true); });
     this.frames.delete(sid); if (go.ok && go.value) await this.readDocument(userId, caseId);

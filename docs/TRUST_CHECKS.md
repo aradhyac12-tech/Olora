@@ -25,12 +25,17 @@
 There is no combined badge. Doubt never becomes "verified", and software never rejects anybody.
 
 ## Live pictures
-Five pictures: front, three movements (left, right, closer; 12 possible orders from a secure random source), front. The next movement is told only after the last picture arrived; 25 seconds each, 4 minutes in all, each answered once (row lock), one open session per account. The SHA-256 of every picture is kept for 30 days, so the same file is refused everywhere.
+Five pictures: front, three movements (left, right, closer; 12 possible orders from a secure random source), front. The next movement is told only after the last picture arrived; 40 seconds each, 4 minutes in all, each answered once (row lock), one open session per account. The SHA-256 of every picture is kept for 30 days, so the same file is refused everywhere.
 
 The turn is measured by the nose leaving the middle between the eyes. A photograph held and turned keeps its nose in the middle.
 
 **What it stops (tested with real pictures and the real models):** a printed photograph, one still sent five times, a different person, a second person taking over, movements in the wrong order, darkness, several faces, no face.
 **What it does not stop, honestly:** a live deepfake, a very good mask, a program that feeds pictures into the browser in place of the camera and reacts to the instructions, a willing look-alike or twin. Known camera programs are recognised by name only, and those cases go to a person. This is not certified presentation-attack detection.
+
+### The guide on the phone
+`web/face.js` (a worker, about 60 lines) runs the same YuNet detector as the server on a 192 x 256 copy of the camera picture, with `web/face-net.bin` (106 KB, written by `apps/api/models/to-web.py`). It says one thing at a time (no face, dark, off the middle, a little more, too far, hold still) and takes the picture when it is right three times in a row. Its limits are a little stricter than the server's. It decides nothing and sends nothing: the server looks again. A picture the phone finds doubtful is taken after 18 seconds anyway, or with "Take it now". After 32 seconds without any face it stops and says why. On a phone where it cannot run, the old countdown is used.
+
+Reasons name the movement: `no_face` (looking straight), `turned_too_far`, `too_close`, `picture_black`. The server log line `checks.live.not_confirmed` holds the reason and, for each movement, the number of faces and the brightness, with no member and nothing about the face.
 
 ## Live person and profile photo are two results
 One session gives both. No profile photo, or one that cannot be compared: "Live person confirmed" is still possible, "Profile photo matched" is not, and the member may keep the photo. Nothing is noted against an account without a photo, and a live picture never becomes a public one. A new photo ends the match and leaves the live result; no document is needed again. *Any* new picture ends the match, even a small edit: telling a harmless edit from a swapped face reliably is not possible here. A later attempt that fails never takes a confirmed result away.

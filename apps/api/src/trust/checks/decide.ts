@@ -27,7 +27,7 @@ export function unsuitable(f: FrameFacts | null): string | null {
 /** Did a live person follow the movements? The turn is measured by the nose leaving the middle between the eyes, which a tilted photograph does not do. */
 export function followed(steps: Step[], frames: FrameFacts[]): string | null {
   if (frames.length !== steps.length) return 'incomplete';
-  for (const f of frames) { const u = unusable(f); if (u) return u; }
+  for (const [i, f] of frames.entries()) { const u = unusable(f); if (u) return u !== 'no_face' ? u : f.light < 12 ? 'picture_black' : steps[i] === 'closer' ? 'too_close' : steps[i] === 'straight' ? u : 'turned_too_far'; } // the reason names the movement in which the face was lost
   const base = frames[0]!, end = frames[frames.length - 1]!; if (base.covered || end.covered) return base.covered === 'eyes' || end.covered === 'eyes' ? 'eyes_covered' : 'mouth_covered';
   if (Math.abs(base.yaw) > FRONT || Math.abs(frames[frames.length - 1]!.yaw) > FRONT) return 'not_facing';
   for (let i = 1; i < steps.length - 1; i++) {

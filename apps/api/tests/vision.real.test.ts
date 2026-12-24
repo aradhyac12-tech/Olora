@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { FaceEngine, dhash, type Face, type Pixels } from '../src/vision/faces.ts';
+import vm from 'node:vm';
+import { FaceEngine, dhash, pose, type Face, type Pixels } from '../src/vision/faces.ts';
 import { jpegSize } from '../src/vision/size.ts';
 import { LocalVision } from '../src/vision/client.ts';
 import { likeness, newSteps, verdict, type LiveFacts, type Step } from '../src/trust/checks/decide.ts';
@@ -35,7 +36,7 @@ test('darkness, two people, an empty room and a broken file are explained, never
   const one = view(a, fa, { w: 480, h: 640 }), other = view(b, fb, { w: 480, h: 640 }), pair: Pixels = { width: 960, height: 640, data: new Uint8Array(960 * 640 * 4) }; for (let y = 0; y < 640; y++) { pair.data.set(one.data.subarray(y * 1920, (y + 1) * 1920), y * 3840); pair.data.set(other.data.subarray(y * 1920, (y + 1) * 1920), y * 3840 + 1920); }
   const two = shoot(a, fa); two[2] = encode(pair); assert.equal(photoVerdict(steps, await V.live(two, fx('face-a.jpg'))).code, 'several_faces');
   const empty = encode({ width: 480, height: 640, data: new Uint8Array(480 * 640 * 4).fill(140) }); assert.equal(photoVerdict(steps, await V.live(steps.map(() => empty), fx('face-a.jpg'))).code, 'no_face');
-  assert.equal(photoVerdict(steps, await V.live(steps.map(() => Buffer.alloc(3000, 1)), fx('face-a.jpg'))).code, 'no_face'); const alone = verdict(steps, await V.live(shoot(a, fa), null), false); assert.deepEqual(alone, { live: null, photo: 'none', code: 'no_photo' }, 'no photo: a live person, and no match');
+  assert.equal(photoVerdict(steps, await V.live(steps.map(() => Buffer.alloc(3000, 1)), fx('face-a.jpg'))).code, 'picture_black'); const alone = verdict(steps, await V.live(shoot(a, fa), null), false); assert.deepEqual(alone, { live: null, photo: 'none', code: 'no_photo' }, 'no photo: a live person, and no match');
 });
 test('glasses: clear ones pass, strong reflections still pass when the face matches, dark ones and masks never pass by themselves', async () => {
   const e = await FaceEngine.load(M('face_detection_yunet_2023mar_320.onnx'), M('face_recognition_sface_2021dec_int8.onnx')), put = async (jpg: Buffer, k: Worn) => { const p = load(jpg); return encode(dress(p, (await e.detect(p))[0]!, k)); }, worn = (px: Pixels, f: Face, k: Worn) => shoot(dress(px, f, k), f);
@@ -59,6 +60,15 @@ test('the worker survives a job that fails, refuses a long queue, and leaves no 
 test('a picture is measured before it is unpacked, and the picture hash survives saving again', () => {
   const huge = Buffer.from(fx('face-a.jpg')); for (let i = 2; i < huge.length; i++) if (huge[i] === 0xff && huge[i + 1] === 0xc0) { huge.writeUInt16BE(60000, i + 5); huge.writeUInt16BE(60000, i + 7); break; } assert.equal(jpegSize(huge)!.width, 60000); assert.throws(() => load(huge));
   const bits = (x: string, y: string) => [...(BigInt('0x' + x) ^ BigInt('0x' + y)).toString(2)].filter((c) => c === '1').length; assert.ok(bits(dhash(a), dhash(load(encode(a, 60)))) <= 4); assert.ok(bits(dhash(a), dhash(b)) > 10);
+});
+test('the reason names the movement in which the face was lost', async () => {
+  const empty = encode({ width: 480, height: 640, data: new Uint8Array(480 * 640 * 4).fill(140) }), black = encode({ width: 480, height: 640, data: new Uint8Array(480 * 640 * 4) }), out: string[] = []; for (const [i, e] of [[0, empty], [1, empty], [2, empty], [2, black]] as const) { const s = shoot(a, fa); s[i] = e; out.push(photoVerdict(steps, await V.live(s, null)).code!); } assert.deepEqual(out, ['no_face', 'turned_too_far', 'too_close', 'picture_black']);
+});
+test('the guide on the phone sees the same face, turned the same way, as the server', async () => {
+  const mod: { exports: { open(b: ArrayBuffer): void; faces(p: Uint8Array, w: number, h: number): Face[] } } = { exports: {} as never }; vm.runInThisContext(`(function (module) {${readFileSync(new URL('../../../web/face.js', import.meta.url), 'utf8')}\n})`)(mod); const net = readFileSync(new URL('../../../web/face-net.bin', import.meta.url)); assert.equal(net.length, 106_208); mod.exports.open(net.buffer.slice(net.byteOffset, net.byteOffset + net.length) as ArrayBuffer);
+  const e = await FaceEngine.load(M('face_detection_yunet_2023mar_320.onnx'), M('face_recognition_sface_2021dec_int8.onnx')), tiny = (p: Pixels) => { const o = new Uint8Array(192 * 256 * 4); for (let y = 0; y < 256; y++) for (let x = 0; x < 192; x++) for (let c = 0; c < 4; c++) { let t = 0; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) t += p.data[((Math.floor(y * 2.5) + j) * 480 + Math.floor(x * 2.5) + i) * 4 + c]!; o[(y * 192 + x) * 4 + c] = t / 9; } return o; };
+  for (const [p, f] of [[a, fa], [b, fb]] as const) for (const v of [{}, { yaw: 35 }, { yaw: -35 }, { yaw: 50 }, { zoom: 1.5 }, { zoom: 2.5 }, { zoom: 0.5 }, { dim: 0.2 }]) { const q = view(p, f, v), mine = mod.exports.faces(tiny(q), 192, 256), theirs = (await e.detect(q))[0]!; assert.equal(mine.length, 1, JSON.stringify(v)); assert.ok(Math.abs(pose(mine[0]!).yaw - pose(theirs).yaw) < 0.09, JSON.stringify(v)); assert.ok(Math.abs(pose(mine[0]!).eyes * 2.5 / pose(theirs).eyes - 1) < 0.18, JSON.stringify(v)); }
+  assert.equal(mod.exports.faces(new Uint8Array(192 * 256 * 4).fill(120), 192, 256).length, 0);
 });
 test('movements: never predictable, never twice the same, always front to front', () => {
   const seen = new Set<string>(); for (let i = 0; i < 400; i++) { const s = newSteps(); seen.add(s.join()); assert.equal(s.length, 5); assert.ok(s[0] === 'straight' && s[4] === 'straight' && s.slice(1).every((x, j) => x !== s[j]) && s.some((x) => x === 'left' || x === 'right')); } assert.equal(seen.size, 12);
