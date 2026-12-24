@@ -1,0 +1,8 @@
+{
+  "name": "olora-chip",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reads the contactless chip of a passport or identity card by NFC. Only carries bytes: Olora's server checks them. See docs/TRUST_CHECKS.md, \"Passport chip\".",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } }
+}

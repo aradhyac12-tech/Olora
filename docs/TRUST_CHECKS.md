@@ -81,7 +81,7 @@ Passport, or national card (both sides). The printed lines (ICAO 9303: TD1, TD2,
 The document camera shows an outline and one hint at a time (light, reflection, distance, steadiness) and takes the picture by itself when it looks sharp. Its limits are first guesses and have not been measured on a phone; the button and "choose a file instead" always work.
 
 ### Support level
-Passports (TD3) and cards (TD1, TD2) are supported for **reading the lines only**. No country has a tested profile of its security features, so authenticity is judged by the reviewer alone. Not implemented on purpose, because nothing here has been measured and a wrong signal misleads a reviewer: automatic detection of edited text, replaced portraits, copies, screens and AI-made documents; reading the printed text outside the lines; holograms; chip reading.
+Passports (TD3) and cards (TD1, TD2) are supported for **reading the lines only**. No country has a tested profile of its security features, so authenticity is judged by the reviewer alone. Not implemented on purpose, because nothing here has been measured and a wrong signal misleads a reviewer: automatic detection of edited text, replaced portraits, copies, screens and AI-made documents; holograms.
 
 ## Kept, and for how long
 | What | Where | How long |
@@ -114,8 +114,28 @@ Birth date, document number and names from a document are never written anywhere
 
 Rejected: InsightFace models, because their weights are for non-commercial research only. Files are in the repository, checked by SHA-256 at start, and nothing is downloaded while running.
 
-## Passport chip (not built)
-`trust/checks/nfc.ts` is only the boundary: reading a chip and proving it authentic are separate results. Still needed: an Android reader (BAC and PACE), Passive Authentication on the server (hashes, the signed list, the signer against the country's certificate), a source for country certificates and revocation lists (ICAO PKD or a national master list) and its regular update, and real passports to test with. No screen offers it.
+## Passport chip (added 2026-12-24, NOT TESTED, NEVER TRIED ON A REAL PASSPORT)
+Optional, after the document picture, in the Android app only. `plugins/chip` opens the chip (PACE, otherwise BAC) with the number and dates printed on the document and carries the bytes. `trust/checks/chip.ts` on the server judges them; the phone is never believed.
+
+| Question | How | If not |
+|---|---|---|
+| Is the data unchanged? | hash of each data group against the signed list (EF.SOD) | `hash_mismatch` |
+| Who signed the list? | signature checked with the signer's certificate (RSA, RSA-PSS, ECDSA) | `signature_invalid` |
+| Is the signer the country's? | certificate chain to a country certificate from the loaded master list, same country as in the printed lines | `unknown_issuer`, `country_mismatch`, `trust_list_missing` |
+| Is it the original chip? | Active Authentication: the chip signs a one-time number from the server | `not_supported` for many passports |
+| Is it this passport and this person? | number and birth date against the picture; chip photo against the live picture | shown to the reviewer |
+
+- A genuine chip never approves by itself: the reviewer still decides. If chip and page disagree, only an administrator can approve.
+- "Genuine" means genuine data. Without Active Authentication a copied chip is possible; the face comparison is what stands against that.
+- Nothing from the chip is stored. The chip's key and the one-time number are in memory for 15 minutes.
+- Country certificates: Admin > Verification > Passport chips. The file must be a signed master list; the administrator must take it from the official website. Older than 400 days: not used.
+- **Not done:** revocation lists, Chip Authentication, deviation lists. Fingerprints are never read.
+- Needs a **new APK**. JMRTD is LGPL (see THIRD_PARTY_NOTICES). The plugin could not be compiled where it was written (no Android tools there); its syntax was checked only.
+
+## Printed text and picture facts (added 2026-12-24, NOT TESTED)
+- The rest of the page is read too, and the reviewer sees whether number, surname, birth date and expiry were also found there. "?" means not found, which is common.
+- Facts for the reviewer: the picture came from a file; the file names an editing program; hardly any colour. Easy to avoid, so they are reasons to look, never a result.
+- **Still not built:** automatic detection of skilled forgeries, replaced portraits, photographed screens, holograms or AI-made documents. No free tool with known error rates was found, and security patterns on real passports look like screen patterns. The chip is the answer to these.
 
 ## Before a public launch
 - Kyrgyz Republic: the Digital Code (No. 178 of 31 July 2025) replaced the 2008 personal data law in February 2026, and Cabinet Resolution No. 384 of 2 June 2026 sets protection requirements. **Nobody has assessed Olora against them.** Ask a lawyer about face images as sensitive data, the form of consent, storage abroad (Render in Singapore, Supabase) and any notification duty. Members elsewhere bring their own country's rules.

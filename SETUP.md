@@ -108,6 +108,10 @@ Slice 5.2 (secure sessions and CSRF) is not part of this build; treat it as a st
 
 `plugins/touch` is Olora's own small native plugin. The drag and orb effects (take hold, crossing a point of no return) were added to it, so **build a new APK** to feel them; an older one plays a plain tick instead. It plays Android's predefined haptic effects, which each phone maker tunes for its own motor. It is installed by `npm ci` and picked up by `npx cap sync`; nothing else is needed. It follows the phone's touch-feedback setting. An APK built before it existed keeps working and uses the Capacitor effects. A native change like this reaches phones only through a new APK, not through an over-the-air update.
 
+### Passport chip (Android app)
+
+`plugins/chip` needs a **new APK**. Then load the country certificates once: Admin → Verification → Passport chips.
+
 ### Over-the-air updates (Android app)
 
 Once an APK built from this version is installed, **every Vercel deploy of the website reaches installed apps by itself**: the app checks `https://heyolora.com/ota/manifest.json` at start and when you return to it (at most every 30 minutes), downloads quietly, checks the SHA-256, and shows **New version ready · Restart** (otherwise it switches at the next fresh start). A version that fails to start is rolled back automatically and not tried again. Updates are self-hosted: nothing is sent to Capgo or any other service.

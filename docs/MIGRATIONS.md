@@ -1,4 +1,4 @@
-# Migration inventory (authoritative: current through 0060)
+# Migration inventory (authoritative: current through 0061)
 
 Source of truth is the folder `database/migrations/`: **46 forward migrations**, 0001 to 0054 (some numbers are unused), every one with a `.down.sql`. Generated from the folder on 2026-12-17; older documents that name a latest migration below 0053 are out of date.
 
@@ -9,6 +9,9 @@ Source of truth is the folder `database/migrations/`: **46 forward migrations**,
 4. For each table-creating migration, also apply its `database/supabase/*.sql` RLS file (see the list below), then run `database/supabase/audit_rls.sql` (expect zero rows).
 5. Re-run `migration-state.sql`; every row must say `true`. Then deploy the API. `/readyz` now answers 503 (reason `schema`) while a required object is missing, and the start-up log names the missing migration.
 6. **Rollback:** restore the backup. The `.down.sql` files exist for the local test harness and a rehearsal on a throwaway copy; several delete data. Because every migration here only adds objects or tightens constraints, the API of the previous release keeps working against the newer schema, so rolling back the *code* is normally enough.
+
+## 0061 passport chip
+Public country certificates for passport chips (`chip_trust`, `chip_trust_lists`) and the signal `chip_changed`.
 
 ## 0060 app feedback
 `app_feedback`: one star rating per member and bug reports, read by administrators only. Also removes the birth date code of a verification case when the case ends.

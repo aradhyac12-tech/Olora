@@ -222,8 +222,12 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/checks/live/:id/frame', S.LiveFrameBody, 'live', (r, b, id) => d.checks.frame(r.userId, id, b.n, bytes(b.image), b.virtualCamera === true), { bodyLimit: 380 * 1024, limit: ['liveframe', 90, DAY] });
   write('POST', '/v1/checks/live/:id/cancel', S.Empty, 'live', (r, _b, id) => d.checks.cancelLive(r.userId, id));
   write('POST', '/v1/checks/photo/review', S.PhotoReviewBody, 'review', (r, b) => d.checks.askPhotoReview(r.userId, b.note ?? null), { status: 201, limit: ['photoreview', 3, DAY] });
-  write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null }), { status: 201, bodyLimit: 3_900_000, limit: ['document', 6, DAY] });
+  write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null, fromFile: b.fromFile === true, edited: b.edited === true }), { status: 201, bodyLimit: 3_900_000, limit: ['document', 6, DAY] });
   write('POST', '/v1/checks/document/again', S.DocumentAgainBody, 'document', (r, b) => d.checks.againDocument(r.userId, b.front ? bytes(b.front) : null, b.back ? bytes(b.back) : null), { bodyLimit: 3_900_000, limit: ['document', 6, DAY] });
+  write('POST', '/v1/checks/chip/start', S.Empty, 'chip', (r) => d.checks.startChip(r.userId), { limit: ['chipstart', 30, DAY] });
+  write('POST', '/v1/checks/chip', S.ChipBody, 'chip', (r, b) => d.checks.submitChip(r.userId, { sod: bytes(b.sod), dg1: bytes(b.dg1), dg2: bytes(b.dg2), dg14: b.dg14 ? bytes(b.dg14) : null, dg15: b.dg15 ? bytes(b.dg15) : null, answer: b.answer ? bytes(b.answer) : null }), { bodyLimit: 320 * 1024, limit: ['chip', 10, DAY] });
+  get('/v1/admin/chip-list', 'list', (r) => d.checks.trustList(r.userId));
+  write('POST', '/v1/admin/chip-list', S.TrustListBody, 'list', (r, b) => d.checks.loadTrustList(r.userId, bytes(b.file)), { bodyLimit: 6_800_000, limit: ['chiplist', 10, DAY] });
   write('POST', '/v1/checks/document/cancel', S.Empty, 'document', (r) => d.checks.cancelDocument(r.userId));
   write('PUT', '/v1/checks/shown', S.ShownBody, 'checks', (r, b) => d.checks.setShown(r.userId, b.dimension, b.shown));
   write('POST', '/v1/checks/remove', S.DimensionBody, 'checks', (r, b) => d.checks.remove(r.userId, b.dimension));

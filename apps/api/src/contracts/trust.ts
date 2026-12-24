@@ -108,7 +108,10 @@ const b64 = (max: number) => z.string().min(1000).max(Math.ceil(max / 3) * 4 + 4
 const yes = z.literal(true); // consent is given in the request itself, never assumed
 export const LiveStartBody = z.object({ purpose: z.enum(['photo', 'document']), consent: yes }).strict();
 export const LiveFrameBody = z.object({ n: z.number().int().min(1).max(6), image: b64(260 * 1024), virtualCamera: z.boolean().optional() }).strict();
-export const DocumentBody = z.object({ docType: z.enum(['passport', 'national_id']), front: b64(1_400_000), back: b64(1_400_000).optional(), legalName: line(1, 120).optional(), appeal: text(10, 500).optional(), consent: yes }).strict();
+export const DocumentBody = z.object({ docType: z.enum(['passport', 'national_id']), front: b64(1_400_000), back: b64(1_400_000).optional(), legalName: line(1, 120).optional(), appeal: text(10, 500).optional(), fromFile: z.boolean().optional(), edited: z.boolean().optional(), consent: yes }).strict();
+const small = (max: number) => z.string().min(4).max(Math.ceil(max / 3) * 4 + 4).regex(/^[A-Za-z0-9+/]+={0,2}$/);
+export const ChipBody = z.object({ sod: small(24_000), dg1: small(400), dg2: small(180_000), dg14: small(8_000).optional(), dg15: small(4_000).optional(), answer: small(1_024).optional() }).strict();
+export const TrustListBody = z.object({ file: b64(5_000_000) }).strict();
 export const PhotoReviewBody = z.object({ consent: yes, note: text(1, 300).optional() }).strict();
 export const ShownBody = z.object({ dimension: z.enum(['live', 'photo', 'age']), shown: z.boolean() }).strict();
 export const DimensionBody = z.object({ dimension: z.enum(['live', 'photo', 'age']) }).strict();

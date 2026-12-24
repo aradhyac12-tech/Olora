@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { covering, decode, dhash, FaceEngine, pose, quality, similarity, type Face, type Pixels } from './faces.ts';
 import type { FrameFacts, LiveFacts } from '../trust/checks/decide.ts';
 import type { Job, Answer } from './client.ts';
+import type { Printed } from '../trust/checks/printed.ts';
+import { MAX_PIXELS } from './size.ts';
 
 const dir = new URL('../../models/', import.meta.url), HASH: Record<string, string> = JSON.parse(readFileSync(new URL('models.json', dir), 'utf8'));
 function model(name: string): Buffer { const b = readFileSync(new URL(name, dir)); if (createHash('sha256').update(b).digest('hex') !== HASH[name]) throw new Error('model file changed'); return b; }
@@ -14,7 +16,10 @@ const faces = (): Promise<FaceEngine> => (engine ??= FaceEngine.load(model('face
 const NONE: FrameFacts = { faces: 0, yaw: 0, eyes: 0, light: 0, contrast: 0, sharp: 0, covered: null, glare: false, detail: 0, cut: false };
 interface Seen { px: Pixels; face: Face | null; facts: FrameFacts }
 async function look(b: Uint8Array, beside = 0.12): Promise<Seen | null> {
-  const px = decode(b); if (!px) return null; const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
+  const px = decode(b); return px ? seen(px, beside) : null;
+}
+async function seen(px: Pixels, beside = 0.12): Promise<Seen> {
+  const all = await (await faces()).detect(px); all.sort((a, z) => z.w * z.h - a.w * a.h);
   const f = all[0]; if (!f) return { px, face: null, facts: NONE };
   const n = all.filter((o) => o.w * o.h > f.w * f.h * beside).length, p = pose(f), q = quality(px, f), k = covering(px, f), out = Math.max(-f.x, -f.y, f.x + f.w - px.width, f.y + f.h - px.height) / f.w; // a tiny face far behind is not a second person in the picture
   return { px, face: f, facts: { faces: n, yaw: p.yaw, eyes: (p.eyes * 480) / Math.min(px.width, px.height), light: q.light, contrast: q.contrast, sharp: q.sharp, covered: k.covered, glare: k.glare, detail: p.eyes, cut: out > 0.18 } };
@@ -38,36 +43,64 @@ type Tess = { FS: { writeFile(p: string, d: Uint8Array): void; unlink(p: string)
 let ocr: Promise<{ m: Tess; api: InstanceType<Tess['TessBaseAPI']> }> | null = null;
 const reader = () => (ocr ??= (async () => {
   const core = createRequire(import.meta.url)('tesseract.js-core/tesseract-core-simd-lstm.js') as (o: object) => Promise<Tess>, m = await core({ print() {}, printErr() {} });
-  m.FS.writeFile('/ocrb.traineddata', model('ocrb_int.traineddata')); const api = new m.TessBaseAPI(); if (api.Init('/', 'ocrb', 1) !== 0) throw new Error('reader did not start');
-  api.SetVariable('tessedit_char_whitelist', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<'); return { m, api };
-})());
+  return { m, api: new m.TessBaseAPI() };
+})()); let alphabet = '';
+async function use(a: 'ocrb' | 'eng') {
+  const r = await reader(); if (alphabet === a) return r; if (alphabet) r.api.End();
+  r.m.FS.writeFile(`/${a}.traineddata`, model(a === 'ocrb' ? 'ocrb_int.traineddata' : 'eng_fast.traineddata')); if (r.api.Init('/', a, 1) !== 0) throw new Error('reader did not start'); r.m.FS.unlink(`/${a}.traineddata`);
+  r.api.SetVariable('tessedit_char_whitelist', a === 'ocrb' ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<' : ''); alphabet = a; return r;
+}
 /** Grey copy of part of the picture, `turns` quarter turns clockwise, as PGM. */
 function grey(p: Pixels, from: number, turns: number): Uint8Array {
   const sw = p.width, sh = p.height, w = turns % 2 ? sh : sw, h = turns % 2 ? sw : sh, y0 = Math.floor(h * from), out = Buffer.alloc(w * (h - y0));
   for (let y = y0; y < h; y++) for (let x = 0; x < w; x++) { const [sx, sy] = turns === 0 ? [x, y] : turns === 1 ? [y, sh - 1 - x] : turns === 2 ? [sw - 1 - x, sh - 1 - y] : [sw - 1 - y, x], o = (sy! * sw + sx!) * 4; out[(y - y0) * w + x] = 0.299 * p.data[o]! + 0.587 * p.data[o + 1]! + 0.114 * p.data[o + 2]!; }
   return Buffer.concat([Buffer.from(`P5\n${w} ${h - y0}\n255\n`), out]);
 }
-async function lines(p: Pixels, zone: typeof import('../trust/checks/mrz.ts')): Promise<string> {
-  const { m, api } = await reader(); let best = '';
+async function lines(p: Pixels, zone: typeof import('../trust/checks/mrz.ts')): Promise<{ text: string; turns: number }> {
+  const { m, api } = await use('ocrb'); let best = '';
   for (const [from, turns] of [[0.6, 0], [0, 0], [0.6, 2], [0, 1], [0, 3]] as const) {
     m.FS.writeFile('/input', grey(p, from, turns)); api.SetPageSegMode(6); if (api.SetImageFile(1, 0) === 1) continue; api.Recognize(null); const t = api.GetUTF8Text(); m.FS.unlink('/input');
-    const r = zone.readZone(t); if (r.ok) return t; if (r.reason === 'zone_unclear' && !best) best = t;
+    const r = zone.readZone(t); if (r.ok) return { text: t, turns }; if (r.reason === 'zone_unclear' && !best) best = t;
   }
+  return { text: best, turns: 0 };
+}
+/** The other printed text on the page, compared with the lines here, so that only four yes/no answers leave this process. */
+async function printed(p: Pixels, turns: number, text: string, zone: typeof import('../trust/checks/mrz.ts')): Promise<Printed | null> {
+  const z = zone.readZone(text); if (!z.ok) return null; const { printedAgrees, found } = await import('../trust/checks/printed.ts'), { m, api } = await use('eng'); let best: Printed | null = null;
+  for (const t of [turns, (turns + 2) % 4]) { m.FS.writeFile('/input', grey(p, 0, t)); api.SetPageSegMode(11); if (api.SetImageFile(1, 0) === 1) continue; api.Recognize(null); const a = printedAgrees(api.GetUTF8Text(), z.zone); m.FS.unlink('/input'); if (!best || found(a) > found(best)) best = a; if (found(a)) break; }
   return best;
 }
-async function read(front: Uint8Array, back: Uint8Array | null): Promise<{ readable: boolean; text: string }> {
-  const zone = await import('../trust/checks/mrz.ts'), b = back ? decode(back) : null; let text = '', f: Pixels | null = null;
-  if (b) text = await lines(b, zone); if (!zone.readZone(text).ok) { f = decode(front); if (f) text = (await lines(f, zone)) || text; }
-  return { readable: back ? !!b : !!f, text };
+/** Hardly any colour anywhere: often a black-and-white copy. Compares the colour of small areas with the average, so warm or cold light does not count. */
+function colourless(p: Pixels): boolean {
+  const a: number[] = [], b: number[] = []; for (let y = 4; y < p.height - 4; y += 24) for (let x = 4; x < p.width - 4; x += 24) { let r = 0, g = 0, u = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const o = ((y + j) * p.width + x + i) * 4; r += p.data[o]!; g += p.data[o + 1]!; u += p.data[o + 2]!; } const s = Math.max(48, r + g + u); a.push((r - g) / s); b.push((u - g) / s); }
+  const spread = (v: number[]): number => { const m = v.reduce((q, x) => q + x, 0) / v.length; return Math.sqrt(v.reduce((q, x) => q + (x - m) ** 2, 0) / v.length); }; return a.length > 50 && spread(a) + spread(b) < 0.018;
+}
+async function read(front: Uint8Array, back: Uint8Array | null): Promise<{ readable: boolean; text: string; printed: Printed | null; colourless: boolean }> {
+  const zone = await import('../trust/checks/mrz.ts'), b = back ? decode(back) : null; let text = '', turns = 0; const f = decode(front);
+  if (b) text = (await lines(b, zone)).text; if (!zone.readZone(text).ok && f) { const l = await lines(f, zone); text = l.text || text; turns = l.turns; }
+  let more: Printed | null = null; if (f) try { more = await printed(f, turns, text, zone); } catch { /* an extra, never a reason to fail */ }
+  return { readable: !!f && (!back || !!b), text, printed: more, colourless: !!f && colourless(f) };
 }
 async function compare(front: Uint8Array, selfie: Uint8Array): Promise<{ portrait: boolean; toSelfie: number | null; portraitPoor: boolean }> {
-  const seen = await look(front), a = await embed(seen), c = await embed(await look(selfie)); const p = seen?.facts; return { portrait: !!seen?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
+  const s = await look(front), a = await embed(s), c = await embed(await look(selfie)); const p = s?.facts; return { portrait: !!s?.face, toSelfie: a && c ? similarity(a, c) : null, portraitPoor: !!p && (p.detail < 24 || p.sharp < 2.4 || p.contrast < 12 || p.light < 35 || p.glare || p.covered !== null) };
+}
+
+// ---- the photo from a passport chip, against the live picture
+type J2k = { J2KDecoder: new () => { getEncodedBuffer(n: number): Uint8Array; decode(): void; getFrameInfo(): { width: number; height: number; bitsPerSample: number; componentCount: number; isSigned: boolean }; getDecodedBuffer(): Uint8Array; delete?(): void } };
+async function jpeg2000(b: Uint8Array): Promise<Pixels | null> {
+  const v = Buffer.from(b.buffer, b.byteOffset, b.byteLength), at = v.indexOf(Buffer.from('ff4fff51', 'hex')); if (at < 0 || at + 24 > v.length) return null; const w = v.readUInt32BE(at + 8) - v.readUInt32BE(at + 16), h = v.readUInt32BE(at + 12) - v.readUInt32BE(at + 20); if (!(w >= 64 && h >= 64 && w * h <= MAX_PIXELS)) return null; // the size is checked before anything is opened
+  const lib = await (createRequire(import.meta.url)('@cornerstonejs/codec-openjpeg/decodewasmjs') as (o?: object) => Promise<J2k>)({ print() {}, printErr() {} }), d = new lib.J2KDecoder(); d.getEncodedBuffer(v.length).set(v); d.decode();
+  const i = d.getFrameInfo(), s = d.getDecodedBuffer(), n = i.componentCount; if (i.bitsPerSample !== 8 || i.isSigned || i.width * i.height > MAX_PIXELS || (n !== 1 && n !== 3) || s.length < i.width * i.height * n) return null;
+  const data = new Uint8Array(i.width * i.height * 4); for (let k = 0; k < i.width * i.height; k++) { data[k * 4] = s[k * n]!; data[k * 4 + 1] = s[k * n + (n === 3 ? 1 : 0)]!; data[k * 4 + 2] = s[k * n + (n === 3 ? 2 : 0)]!; data[k * 4 + 3] = 255; } return { width: i.width, height: i.height, data };
+}
+async function chip(photo: Uint8Array, selfie: Uint8Array): Promise<{ toSelfie: number | null }> {
+  const px = decode(photo) ?? (await jpeg2000(photo)), a = px ? await embed(await seen(px)) : null, c = a ? await embed(await look(selfie)) : null; return { toSelfie: a && c ? similarity(a, c) : null };
 }
 
 process.on('message', (j: Job) => {
   void (async () => {
     let a: Answer;
-    try { a = j.kind === 'live' ? { id: j.id, ok: true, value: await live(j.frames, j.other) } : j.kind === 'read' ? { id: j.id, ok: true, value: await read(j.front, j.back) } : j.kind === 'compare' ? { id: j.id, ok: true, value: await compare(j.front, j.selfie) } : { id: j.id, ok: true, value: { rss: process.memoryUsage().rss } }; }
+    try { a = j.kind === 'live' ? { id: j.id, ok: true, value: await live(j.frames, j.other) } : j.kind === 'read' ? { id: j.id, ok: true, value: await read(j.front, j.back) } : j.kind === 'chip' ? { id: j.id, ok: true, value: await chip(j.photo, j.selfie) } : j.kind === 'compare' ? { id: j.id, ok: true, value: await compare(j.front, j.selfie) } : { id: j.id, ok: true, value: { rss: process.memoryUsage().rss } }; }
     catch (e) { a = { id: j.id, ok: false, error: e instanceof Error ? e.name : 'unknown' }; } // never the message: it could quote the text that was read
     process.send!(a);
   })();
