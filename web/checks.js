@@ -229,7 +229,7 @@
         clearTimeout(over); eyeWait = null; if (g !== C.gen || C.guide !== G || G.sent) return; if (!list) return next(100);
         if (!list.length) { G.good = 0; G.last = null; var s = 0; for (var i = 0; i < px.length; i += 388) s += px[i] + px[i + 1] + px[i + 2]; var black = s / (px.length / 388) / 3 < 12; help(black ? 'The picture is black. Is something covering the camera?' : G.turned ? 'Too far. Turn back a little' : step === 'closer' ? 'Too close, or out of the picture. Move back a little' : 'I cannot see your face. Look at the phone', ''); if (age > 32000) return lost(black ? 'picture_black' : 'no_face'); return next(60); }
         var m = facts(list, px), a = hint(step, m, base || m), still = G.last && Math.abs(m.nx - G.last.nx) + Math.abs(m.ny - G.last.ny) < m.eyes * 0.06; G.turned = (step === 'left' || step === 'right') && base && Math.abs(m.yaw - base.yaw) > 0.1; G.last = m;
-        if (!a.t) { help('Hold still', 'good'); G.good = still ? G.good + 1 : 1; if (G.good >= 2) return go(m); return next(40); }
+        if (!a.t) { help('Hold still', 'good'); G.good = still ? G.good + 1 : 1; if (G.good >= 3) return go(m); return next(90); }
         G.good = 0; help(a.t, 'seen'); if (age > 9000 && !G.offer) { G.offer = true; var b = document.getElementById('ckNow'); if (b) b.hidden = false; } if (a.soft && age > 18000) return go(m); if (age > 34000) return go(m); next(60); // the server has its own eyes and decides
         function go(q) { G.sent = true; if (C.live.n === 1) C.base = q; snap(g, c); }
       };
