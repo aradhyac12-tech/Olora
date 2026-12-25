@@ -25,7 +25,7 @@
     state.policy = state.inbox = null; state.consentManage = state.allUpdates = state.checkAccount = false; state.moderation = null; state.fresh = Object.create(null); marking = null;
     stopTelegram(); state.setupInfo = null; state.secSent = null; try { localStorage.removeItem('olora.setupOk'); localStorage.removeItem('olora.access'); localStorage.removeItem('olora.staff'); } catch (e) { /* ignore */ }
     state.step = null; state.country = null; state.setupView = null; state.inboxFilter = null; state.orbMin = false; state.orbMode = 'all'; state.orbListOpen = false; state.moreOpen = false;
-    Object.keys(state.loadVersion).forEach(function (k) { state.loadVersion[k] += 1; }); // late answers for the previous person are ignored
+    Object.keys(state.loadVersion).forEach(function (k) { state.loadVersion[k] += 1; delete quiet[k]; }); // late answers for the previous person are ignored
     resetHooks.forEach(function (f) { f(); });
   }
 
@@ -425,7 +425,7 @@
     }).then(function () { if (state.loadVersion[key] !== version) return; var q = quiet[key]; delete quiet[key]; if (!q) render(); });
   }
   /** Moving between tabs reuses what was loaded in the last 15 seconds. Anything changed by an action is marked stale directly, so it is never skipped. */
-  function stale() { for (var i = 0; i < arguments.length; i++) { var key = arguments[i]; state.loadVersion[key] = (state.loadVersion[key] || 0) + 1; state.load[key] = undefined; } }
+  function stale() { for (var i = 0; i < arguments.length; i++) { var key = arguments[i]; state.loadVersion[key] = (state.loadVersion[key] || 0) + 1; state.load[key] = undefined; delete quiet[key]; } } // the next answer is a new one, and it is drawn
   // ---------------------------------------------------------------- placeholders shaped like what is coming
   function bar(cls) { return '<span class="sk ' + (cls || '') + '"></span>'; }
   function times(n, f) { var out = ''; for (var i = 0; i < n; i++) out += f(i); return out; }
