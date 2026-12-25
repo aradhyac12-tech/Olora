@@ -219,15 +219,16 @@
   }
 
   // ---------------------------------------------------------------- state and data
-  const T = { data: null, err: '', loading: false, stamp: 0, dirty: false, more: false, focus: null, sel: null, via: null, list: false, el: null, pic: null, keys: Object.create(null), fail: null, busy: null, turn: 0 };
-  O.resetHooks.push(() => { if (T.pic) T.pic.destroy(); if (T.el && T.el.parentNode) T.el.parentNode.removeChild(T.el); Object.assign(T, { data: null, err: '', loading: false, stamp: 0, dirty: false, more: false, focus: null, sel: null, via: null, list: false, el: null, pic: null, keys: Object.create(null), fail: null, busy: null, turn: T.turn + 1 }); });
+  const T = { data: null, err: '', loading: false, stamp: 0, dirty: false, more: false, focus: null, sel: null, via: null, list: false, el: null, pic: null, keys: Object.create(null), fail: null, busy: null, turn: 0, since: 0, kept: false, start: null };
+  O.resetHooks.push(() => { if (T.pic) T.pic.destroy(); if (T.el && T.el.parentNode) T.el.parentNode.removeChild(T.el); Object.assign(T, { data: null, err: '', loading: false, stamp: 0, dirty: false, more: false, focus: null, sel: null, via: null, list: false, el: null, pic: null, keys: Object.create(null), fail: null, busy: null, turn: T.turn + 1, since: 0, kept: false, start: null }); });
   function load() {
-    if (T.loading) return; T.loading = true; T.err = ''; const turn = T.turn; // an answer that comes after signing out belongs to nobody
+    if (T.loading) return; T.loading = true; T.err = ''; T.since = Date.now(); setTimeout(show, 6200); const turn = T.turn; // an answer that comes after signing out belongs to nobody
     const q = T.focus ? '?focus=' + encodeURIComponent(T.focus) : '?introducers=' + (T.more ? 12 : 8) + '&perIntroducer=' + (T.more ? 6 : 4), asked = q;
     O.call('GET', '/v1/network/tree' + q).then((j) => { if (turn !== T.turn) return; T.loading = false; T.asked = asked; take(j); }, (e) => { if (turn !== T.turn) return; T.loading = false; T.stamp = Date.now(); T.err = O.explain(e) || 'The network could not be loaded.'; show(); });
   }
   function take(j) {
-    const before = T.sel && latest(T.sel); T.data = j; T.stamp = Date.now(); T.dirty = false; if (T.sel && !who(T.sel)) { T.sel = T.via = null; T.fail = null; }
+    const before = T.sel && latest(T.sel); T.data = j; T.stamp = Date.now(); T.dirty = false; if (!T.focus && !T.more) O.warmSet('tree', { me: j.me, introducers: j.introducers, destinations: [] }); // only your own connections stay on the phone: whether someone else may still be shown to you is the server's to say, every time
+    if (T.sel && !who(T.sel)) { T.sel = T.via = null; T.fail = null; }
     if (T.pic) { T.pic.setData(j); if (T.sel) { const l = latest(T.sel), moved = (before && before.state) !== (l && l.state); if (l && LIVE.test(l.state)) T.via = l.introducerId; aimAt(true, moved); } else T.pic.select(null, null, '', true); }
     show();
   }
@@ -275,6 +276,7 @@
   }
   /** What to say instead of the picture: loading, nothing yet, or a failure. */
   function note() {
+    if (!T.data && (!T.err || O.waking())) return ['', T.loading && Date.now() - T.since > 6000 || T.err ? 'Olora is waking up. Your network appears here in a moment.' : 'Finding who can introduce you…', ''];
     if (!T.data) return T.err ? ['Can’t reach your network', T.err, button('Try again', 'conRetry')] : ['', 'Finding who can introduce you…', ''];
     if (T.data.destinations.length) return null;
     const known = (state.conns || []).some((c) => c.status === 'confirmed');
@@ -294,7 +296,7 @@
     const h = document.createElement('section'); h.className = 'constel'; h.setAttribute('aria-label', 'Your introduction network');
     h.innerHTML = '<div class="cs-stage"><canvas tabindex="0" role="img" aria-label="Your introduction network"></canvas><button type="button" class="cs-back" data-do="conBack" hidden>← Whole network</button><div class="cs-tools"><button type="button" data-do="introStart">' + ICON('M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13m5 11.500 4.500 4.500') + '<span class="sr">Start an introduction: search for a person</span></button><button type="button" class="cs-listb" data-do="conList" aria-pressed="false">' + ICON('M8 6.500h12M8 12h12M8 17.500h12M4 6.500h.01M4 12h.01M4 17.500h.01') + '<span class="sr">Show as a list</span></button></div><div class="cs-list" hidden></div><div class="cs-note" role="status"></div></div><div class="cs-panel" aria-live="polite" hidden></div>';
     h.addEventListener('error', (e) => { const im = e.target; if (im.tagName !== 'IMG') return; const s = document.createElement('span'); s.className = im.className; s.setAttribute('aria-hidden', 'true'); s.textContent = im.getAttribute('data-in'); im.replaceWith(s); }, true); // a photo that does not load falls back to initials
-    T.el = h; let pic = null; try { pic = create(h.querySelector('canvas'), { pick, miss: () => { if (T.sel) choose(null); } }); } catch (x) { pic = null; } T.pic = pic; if (pic && T.data) pic.setData(T.data);
+    T.el = h; let pic = null; try { pic = create(h.querySelector('canvas'), { pick, miss: () => { if (T.sel) choose(null); } }); } catch (x) { pic = null; } T.pic = pic; if (pic) { pic.setData(T.data || T.start || { introducers: [], destinations: [] }); if (!T.data) pic.select(null, null, '', true); } // before the first answer: you, alone, never an empty stage
   }
   function pick(id) {
     O.haptic('select');
@@ -329,9 +331,12 @@
   let seenList = null;
   O.afterRender.push((root) => {
     const slot = root.querySelector('.constel-slot'); if (!slot) return;
+    if (!T.data && !T.kept) { T.kept = true; const k = O.warmGet('tree'); if (k && Array.isArray(k.introducers)) T.start = k; } // you and the people you know, at once; who they can introduce you to follows from the server
     if (!T.el) build(); slot.appendChild(T.el); show(); if (T.pic) T.pic.wake();
     if (state.list !== seenList) { if (seenList && T.data) T.dirty = true; seenList = state.list; } // someone answered: ask the server where the request is now
     if (!T.loading && !T.busy && (T.dirty || (!T.data && !T.err) || Date.now() - T.stamp > 60000)) load();
   });
   O.constellation = { layout, info: () => (T.pic ? T.pic.info() : null), hit: (x, y) => (T.pic ? T.pic.hit(x, y) : null) };
+  // the moment the server answers again, a failed picture is asked for once more
+  const again = O.discoverRetry; O.discoverRetry = () => { if (again) again(); if (!T.data || T.err) T.stamp = 0; T.err = ''; };
 }());

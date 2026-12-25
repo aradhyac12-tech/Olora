@@ -1,4 +1,4 @@
-// Grant, remove or list staff roles. Run by an operator with database access; no HTTP route can do this.
+// Grant, remove or list staff roles. Run by an operator with database access: this is how the first administrator is made. After that, an administrator chooses admins and reviewers in the app (Admin, Members, a person, Access).
 //   DATABASE_URL=... node scripts/grant-role.mjs grant  <email> <admin|moderator|identity_reviewer|analyst|verification_reviewer>
 //   DATABASE_URL=... node scripts/grant-role.mjs revoke <email> <role>
 //   DATABASE_URL=... node scripts/grant-role.mjs list

@@ -56,6 +56,7 @@
   O.peoplePreview = function () {
     load();
     var w = dd.worth, head = '<section class="card home-sec" aria-labelledby="hwTitle"><h2 id="hwTitle">People on Olora</h2>';
+    if (w === 'err' && O.waking()) w = 'loading'; // not a failure yet: the server is still waking up
     if (w === 'err') return head + '<p class="empty" role="alert">Could not load people.</p><div class="actions"><button type="button" class="sec" data-do="worthRetry">Try again</button></div></section>';
     if (w === 'loading' || w === undefined) return head + '<div class="skeleton" role="status"><span class="sr">Loading…</span><span class="sk w80"></span><span class="sk w55"></span><span class="sk w35"></span></div></section>';
     if (!w || !w.length) return head + '<p class="empty">Nobody new to suggest right now. New people appear here as they join, and as your connections grow.</p></section>';

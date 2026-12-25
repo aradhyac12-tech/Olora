@@ -3,6 +3,7 @@
 //  - the list carries no contact details. Opening one member shows them, and that is written to the audit log;
 //  - blocking needs a written reason the member can read; a permanent block needs at least 20 characters;
 //  - an administrator cannot block themselves or another administrator;
+//  - an administrator can make a member administrator or reviewer and take it back, never for themselves, so at least one administrator always stays;
 //  - a blocked member keeps the right to read the decision, appeal, download their data and delete the account (moderation/gate.ts).
 import { asStr, fail, ok, TxAbort, type Out } from '../social/db.ts';
 import { BaseService, hasRole, iso, optStr, staffRoles, trustAudit, validIds } from '../trust/common.ts';
@@ -10,8 +11,8 @@ import { stopOutreach } from '../moderation/review.ts';
 import type { PgQueryable } from '../graph/pgStore.ts';
 
 export interface MemberBlock { kind: 'suspend_temporary' | 'suspend_permanent'; since: string; until: string | null }
-export interface MemberRow { id: string; displayName: string; username: string | null; joinedAt: string; lastActiveOn: string | null; blocked: MemberBlock | null; isAdmin: boolean }
-export interface MemberList { members: MemberRow[]; total: number; blockedTotal: number; more: boolean }
+export interface MemberRow { id: string; displayName: string; username: string | null; joinedAt: string; lastActiveOn: string | null; blocked: MemberBlock | null; isAdmin: boolean; isReviewer: boolean }
+export interface MemberList { members: MemberRow[]; total: number; blockedTotal: number; staffTotal: number; more: boolean }
 export interface MemberDetail extends MemberRow {
   email: string; emailConfirmed: boolean; phone: string | null; you: boolean;
   history: Array<{ action: string; reason: string; actor: string | null; at: string }>;
@@ -22,20 +23,20 @@ export interface BlockInput { reason: string; days?: number }
 const PAGE = 30;
 const SUSPENSIONS = ['suspend_temporary', 'suspend_permanent'];
 const ROW = `SELECT u.id, u.display_name, u.username, u.created_at, u.last_active_on::text AS last_active_on, b.kind AS block_kind, b.created_at AS block_since, b.ends_at AS block_until,
-    EXISTS (SELECT 1 FROM staff_roles s WHERE s.user_id = u.id AND s.role = 'admin') AS is_admin
+    EXISTS (SELECT 1 FROM staff_roles s WHERE s.user_id = u.id AND s.role = 'admin') AS is_admin, EXISTS (SELECT 1 FROM staff_roles s WHERE s.user_id = u.id AND s.role = 'identity_reviewer') AS is_reviewer
   FROM users u
   LEFT JOIN LATERAL (SELECT kind, created_at, ends_at FROM account_restrictions r WHERE r.user_id = u.id AND r.kind IN ('suspend_temporary','suspend_permanent')
      AND r.lifted_at IS NULL AND (r.ends_at IS NULL OR r.ends_at > now()) ORDER BY (r.kind = 'suspend_permanent') DESC, r.ends_at DESC LIMIT 1) b ON true`;
 const member = (r: Record<string, unknown>): MemberRow => ({
   id: asStr(r.id), displayName: asStr(r.display_name), username: optStr(r.username), joinedAt: iso(r.created_at)!, lastActiveOn: optStr(r.last_active_on),
   blocked: r.block_kind ? { kind: asStr(r.block_kind) as MemberBlock['kind'], since: iso(r.block_since)!, until: iso(r.block_until) } : null,
-  isAdmin: r.is_admin === true,
+  isAdmin: r.is_admin === true, isReviewer: r.is_reviewer === true,
 });
 /** The text is matched literally: % and _ typed by the administrator are not wildcards. */
 const like = (s: string) => `%${s.replace(/[\\%_]/g, '\\$&')}%`;
 
 export class AdminMembersService extends BaseService {
-  async search(actorId: string, input: { query?: string; blockedOnly?: boolean; offset?: number }): Promise<Out<MemberList>> {
+  async search(actorId: string, input: { query?: string; blockedOnly?: boolean; staffOnly?: boolean; offset?: number }): Promise<Out<MemberList>> {
     if (!validIds(actorId)) return fail('NOT_FOUND');
     return this.guard('admin.members.search', async () => {
       if (!(await hasRole(this.pool, actorId, 'admin'))) return fail('NOT_FOUND');
@@ -46,12 +47,13 @@ export class AdminMembersService extends BaseService {
            AND ($1::text IS NULL OR u.display_name ILIKE $1 OR u.username ILIKE $1 OR u.email ILIKE $1
                 OR ($2::text IS NOT NULL AND EXISTS (SELECT 1 FROM user_contacts c WHERE c.user_id = u.id AND c.phone LIKE $2)))
            AND (NOT $3::boolean OR b.kind IS NOT NULL)
+           AND (NOT $6::boolean OR EXISTS (SELECT 1 FROM staff_roles s WHERE s.user_id = u.id AND s.role IN ('admin','identity_reviewer')))
          ORDER BY u.created_at DESC, u.id LIMIT $4 OFFSET $5`,
-        [text ? like(text) : null, phone, input.blockedOnly === true, PAGE + 1, input.offset ?? 0]);
-      const totals = await this.pool.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE wcim_suspended(id))::int AS blocked FROM users WHERE account_status <> 'deleted'`);
+        [text ? like(text) : null, phone, input.blockedOnly === true, PAGE + 1, input.offset ?? 0, input.staffOnly === true]);
+      const totals = await this.pool.query(`SELECT count(*)::int AS total, count(*) FILTER (WHERE wcim_suspended(id))::int AS blocked, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM staff_roles s WHERE s.user_id = users.id AND s.role IN ('admin','identity_reviewer')))::int AS staff FROM users WHERE account_status <> 'deleted'`);
       // That a search happened, never what was typed: the text may be someone's address or number.
       await trustAudit(this.pool, 'admin_members_searched', actorId, 'user', null, { typed: text !== '' });
-      return ok({ members: rows.slice(0, PAGE).map(member), total: Number(totals.rows[0]!.total), blockedTotal: Number(totals.rows[0]!.blocked), more: rows.length > PAGE });
+      return ok({ members: rows.slice(0, PAGE).map(member), total: Number(totals.rows[0]!.total), blockedTotal: Number(totals.rows[0]!.blocked), staffTotal: Number(totals.rows[0]!.staff), more: rows.length > PAGE });
     });
   }
 
@@ -84,6 +86,22 @@ export class AdminMembersService extends BaseService {
     if (actorId === userId) return fail('CONFLICT_OF_INTEREST');
     if ((await staffRoles(c, userId)).includes('admin')) return fail('FORBIDDEN');
     return ok(true);
+  }
+
+  /** Gives or takes back a role. One change at a time, so two administrators cannot remove each other in the same moment and leave none. */
+  async setRole(actorId: string, userId: string, role: 'admin' | 'identity_reviewer', on: boolean): Promise<Out<{ isAdmin: boolean; isReviewer: boolean }>> {
+    if (!validIds(actorId, userId)) return fail('NOT_FOUND');
+    return this.tx<{ isAdmin: boolean; isReviewer: boolean }>('admin.members.role', async (c) => {
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['staff_roles']);
+      if (!(await hasRole(c, actorId, 'admin'))) return fail('NOT_FOUND');
+      const u = (await c.query(`SELECT account_status, wcim_suspended(id) AS blocked FROM users WHERE id = $1 AND account_status <> 'deleted' FOR UPDATE`, [userId])).rows[0]; if (!u) return fail('NOT_FOUND');
+      if (actorId === userId) return fail('CONFLICT_OF_INTEREST');
+      if (on && (u.account_status !== 'active' || u.blocked === true)) return fail('INVALID_STATE'); // nobody who is blocked is given access to other people's documents
+      const r = on ? await c.query(`INSERT INTO staff_roles (user_id, role) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING role`, [userId, role]) : await c.query(`DELETE FROM staff_roles WHERE user_id = $1 AND role = $2 RETURNING role`, [userId, role]);
+      const now = await staffRoles(c, userId), can = now.includes('admin') || now.includes('identity_reviewer');
+      if (r.rows[0]) { await trustAudit(c, on ? 'staff_role_granted' : 'staff_role_revoked', actorId, 'user', userId, { role }); if (!can) await c.query(`UPDATE review_cases SET reviewer_id = NULL WHERE reviewer_id = $1 AND status = 'under_review'`, [userId]); } // what they had open goes back to the list
+      return ok({ isAdmin: now.includes('admin'), isReviewer: now.includes('identity_reviewer') });
+    });
   }
 
   /** `days` makes it temporary; without it the block lasts until an administrator lifts it. */

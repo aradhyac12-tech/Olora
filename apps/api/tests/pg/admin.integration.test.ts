@@ -136,3 +136,17 @@ test('blocking: deleting a permanently blocked account does not let the same add
   const r = await w.call(null, 'POST', '/v1/auth/register', { email: 'again@example.test', password: 'correct horse battery', displayName: 'Asha' });
   assert.notEqual(r.status, 201);
 });
+
+test('access: an administrator makes and unmakes admins and reviewers; nobody else can, nobody can do it for themselves, and one administrator always stays', { skip }, async () => {
+  const w = await world({ policy: true, findable: true }), boss = await w.staff('Boss Admin', 'admin'), rev = await w.staff('Rita Reviewer', 'identity_reviewer'), sam = await w.member('Sam Member'), eve = await w.member('Eve Member');
+  const set = (as: typeof boss, who: typeof boss, role: string, on: boolean) => w.call(as, 'POST', `/v1/admin/members/${who.id}/role`, { role, on }), roles = async (who: typeof boss) => (await w.expect(200, who, 'GET', '/v1/trust')).trust.access.staffRoles;
+  for (const as of [sam, rev]) assert.equal((await set(as, eve, 'admin', true)).status, 404, 'not an administrator'); assert.equal((await set(sam, sam, 'admin', true)).status, 404); assert.ok((await set(boss, boss, 'admin', false)).status >= 400, 'not for oneself'); assert.ok((await set(boss, sam, 'moderator', true)).status >= 400, 'only these two roles');
+  assert.deepEqual((await w.expect(200, boss, 'POST', `/v1/admin/members/${sam.id}/role`, { role: 'identity_reviewer', on: true })).member, { isAdmin: false, isReviewer: true }); assert.deepEqual(await roles(sam), ['identity_reviewer']); await w.expect(200, sam, 'GET', '/v1/review/checks'); assert.equal((await w.call(sam, 'POST', '/v1/admin/members/search', {})).status, 404, 'a reviewer sees no contact details');
+  await w.expect(200, boss, 'POST', `/v1/admin/members/${sam.id}/role`, { role: 'identity_reviewer', on: true }); // twice changes nothing
+  const staff = (await w.expect(200, boss, 'POST', '/v1/admin/members/search', { staffOnly: true })).result; assert.equal(staff.staffTotal, 3); assert.deepEqual(staff.members.map((m: { isAdmin: boolean; isReviewer: boolean }) => [m.isAdmin, m.isReviewer]).filter((x: boolean[]) => x[1]).length, 2);
+  // two administrators remove each other at the same moment: one stays
+  await w.expect(200, boss, 'POST', `/v1/admin/members/${eve.id}/role`, { role: 'admin', on: true }); const both = await Promise.all([set(boss, eve, 'admin', false), set(eve, boss, 'admin', false)]); assert.deepEqual(both.map((x) => x.status).sort(), [200, 404]); assert.equal(await num(`SELECT count(*)::int AS n FROM staff_roles WHERE role = 'admin'`), 1);
+  const left = both[0]!.status === 200 ? boss : eve; await w.expect(200, left, 'POST', `/v1/admin/members/${sam.id}/role`, { role: 'identity_reviewer', on: false }); assert.deepEqual(await roles(sam), []); assert.equal((await w.call(sam, 'GET', '/v1/review/checks')).status, 404, 'ends at once');
+  await w.expect(200, left, 'POST', `/v1/admin/members/${sam.id}/block`, { reason: 'test block', days: 7 }); assert.ok((await set(left, sam, 'identity_reviewer', true)).status >= 400, 'nobody who is blocked');
+  assert.equal(await num(`SELECT count(*)::int AS n FROM trust_audit_events WHERE event_type IN ('staff_role_granted','staff_role_revoked') AND actor_id IS NOT NULL`), 4, 'every change is recorded once');
+});

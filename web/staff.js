@@ -38,15 +38,15 @@
 
   // ------------------------------------------------------------------ members (administrators)
   var LENGTHS = [['7', 'For 7 days'], ['30', 'For 30 days'], ['90', 'For 90 days'], ['', 'Until I unblock them']];
-  function found() { return state.data.members || (state.data.members = { q: '', only: false, list: null, error: '', run: 0, more: false }); }
+  function found() { return state.data.members || (state.data.members = { q: '', only: '', list: null, error: '', run: 0, more: false }); }
   /** Searching is a POST, so that what is typed never appears in an address. */
   function findMembers(append) {
     var m = found(), run = ++m.run;
     m.error = ''; m.loading = true; if (!append) m.list = null;
     O.render();
-    call('POST', '/v1/admin/members/search', { query: m.q, blockedOnly: m.only, offset: append && m.list ? m.list.length : 0 }).then(function (j) {
+    call('POST', '/v1/admin/members/search', { query: m.q, blockedOnly: m.only === 'blocked', staffOnly: m.only === 'staff', offset: append && m.list ? m.list.length : 0 }).then(function (j) {
       if (run !== m.run) return;
-      var r = j.result; m.list = append && m.list ? m.list.concat(r.members) : r.members; m.more = r.more; m.total = r.total; m.blockedTotal = r.blockedTotal;
+      var r = j.result; m.list = append && m.list ? m.list.concat(r.members) : r.members; m.more = r.more; m.total = r.total; m.blockedTotal = r.blockedTotal; m.staffTotal = r.staffTotal;
     }, function (e) { if (run === m.run) m.error = O.explain(e); }).then(function () { if (run === m.run) { m.loading = false; O.render(); } });
   }
   function blockedPill(b) { return b ? '<span class="pill bad">Blocked' + (b.until ? ' until ' + esc(O.when(b.until)) : '') + '</span>' : ''; }
@@ -54,16 +54,16 @@
     var m = found();
     if (m.list === null && !m.loading && !m.error) setTimeout(function () { if (m.list === null && !m.loading && !m.error) findMembers(); }, 0);
     var form = '<form class="find" id="memberSearch" role="search"><label for="mq" class="sr">Search members</label><div class="searchbar"><input id="mq" type="search" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Name, username, email or number" value="' + esc(m.q) + '"><button type="submit">Search</button></div></form>' +
-      '<div class="chips segmented" role="group" aria-label="Which members">' + [['', 'Everyone', m.total], ['blocked', 'Blocked', m.blockedTotal]].map(function (k) { var on = (k[0] === 'blocked') === m.only; return '<button type="button" class="chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-do="memberFilter" data-k="' + k[0] + '">' + k[1] + (k[2] === undefined ? '' : ' ' + k[2]) + '</button>'; }).join('') + '</div>';
+      '<div class="chips segmented" role="group" aria-label="Which members">' + [['', 'Everyone', m.total], ['staff', 'Admins and reviewers', m.staffTotal], ['blocked', 'Blocked', m.blockedTotal]].map(function (k) { var on = k[0] === m.only; return '<button type="button" class="chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-do="memberFilter" data-k="' + k[0] + '">' + k[1] + (k[2] === undefined ? '' : ' ' + k[2]) + '</button>'; }).join('') + '</div>';
     if (m.error) return form + '<div class="card"><p class="empty" role="alert">' + esc(m.error) + '</p>' + button('Try again', 'memberRetry', {}, 'sec') + '</div>';
     if (m.list === null) return form + O.skeleton('', 'people');
-    if (!m.list.length) return form + empty(m.q ? 'Nobody matches that.' : m.only ? 'Nobody is blocked.' : 'No members yet.');
+    if (!m.list.length) return form + empty(m.q ? 'Nobody matches that.' : m.only === 'blocked' ? 'Nobody is blocked.' : m.only ? 'Nobody else has access yet.' : 'No members yet.');
     return form + '<div class="card list members">' + m.list.map(function (x) {
-      return '<button type="button" class="rowlink" data-do="openMember" data-id="' + esc(x.id) + '"><span><span class="what">' + esc(x.displayName) + '</span><span class="meta">' + (x.username ? '@' + esc(x.username) + ' · ' : '') + 'joined ' + esc(O.when(x.joinedAt)) + '</span></span>' + (x.isAdmin ? '<span class="pill mute">Admin</span>' : blockedPill(x.blocked)) + '</button>';
+      return '<button type="button" class="rowlink" data-do="openMember" data-id="' + esc(x.id) + '"><span><span class="what">' + esc(x.displayName) + '</span><span class="meta">' + (x.username ? '@' + esc(x.username) + ' · ' : '') + 'joined ' + esc(O.when(x.joinedAt)) + '</span></span>' + (x.isAdmin ? '<span class="pill mute">Admin</span>' : x.blocked ? blockedPill(x.blocked) : x.isReviewer ? '<span class="pill mute">Reviewer</span>' : '') + '</button>';
     }).join('') + '</div>' + (m.more ? button(m.loading ? 'Loading…' : 'Show more', 'memberMore', {}, 'sec') : '');
   };
   O.FORMS.memberSearch = function () { found().q = val('mq').trim(); findMembers(); };
-  O.DO.memberFilter = function (el) { found().only = el.getAttribute('data-k') === 'blocked'; findMembers(); };
+  O.DO.memberFilter = function (el) { found().only = el.getAttribute('data-k'); findMembers(); };
   O.DO.memberRetry = function () { findMembers(); };
   O.DO.memberMore = function () { if (!found().loading) findMembers(true); };
   O.DO.openMember = function (el) { var id = el.getAttribute('data-id'); O.staleLike('adm:' + id); delete state.data['adm:' + id]; O.go('member', id); };
@@ -74,7 +74,7 @@
   O.views.member = function (id) {
     return O.subHeader('', 'Member') + O.loaded('Member', [['adm:' + id, '/v1/admin/members/' + id, 'member']], function (x) {
       var u = esc(x.id);
-      var head = '<div class="card"><div class="row"><div><h2>' + esc(x.displayName) + '</h2><p class="meta">' + (x.username ? '@' + esc(x.username) + ' · ' : '') + 'joined ' + esc(O.when(x.joinedAt)) + (x.lastActiveOn ? ' · last active ' + esc(O.when(x.lastActiveOn)) : '') + '</p></div>' + (x.isAdmin ? '<span class="pill mute">Admin</span>' : blockedPill(x.blocked)) + '</div>' +
+      var head = '<div class="card"><div class="row"><div><h2>' + esc(x.displayName) + '</h2><p class="meta">' + (x.username ? '@' + esc(x.username) + ' · ' : '') + 'joined ' + esc(O.when(x.joinedAt)) + (x.lastActiveOn ? ' · last active ' + esc(O.when(x.lastActiveOn)) : '') + '</p></div>' + (x.isAdmin ? '<span class="pill mute">Admin</span>' : x.blocked ? blockedPill(x.blocked) : x.isReviewer ? '<span class="pill mute">Reviewer</span>' : '') + '</div>' +
         contactRow('Email' + (x.emailConfirmed ? ' · confirmed' : ' · not confirmed'), x.email, 'mailto', '') + contactRow('Phone · not verified', x.phone, 'tel', 'Not added') +
         '<p class="meta">Opening this page is recorded in the audit log.</p></div>';
       var action = '';
@@ -89,9 +89,18 @@
       }
       var past = (x.appeals.length ? '<div class="card"><h2>Appeals</h2><ul class="evidence">' + x.appeals.map(function (a) { return '<li><span>' + esc(a.reason) + '</span><span class="meta">' + esc(cap1(a.status)) + ' · ' + esc(O.when(a.at)) + '</span></li>'; }).join('') + '</ul></div>' : '') +
         (x.history.length ? '<div class="card"><h2>History</h2><ul class="evidence">' + x.history.map(function (h) { return '<li><strong>' + esc(cap1(h.action)) + '</strong><span>' + esc(h.reason) + '</span><span class="meta">' + esc(h.actor || 'system') + ' · ' + esc(O.when(h.at)) + '</span></li>'; }).join('') + '</ul></div>' : '');
-      return head + action + past;
+      var give = function (role, on, title, note) { return '<div class="route"><div><strong>' + title + '</strong><p class="meta">' + note + '</p></div>' + button(on ? 'Remove' : 'Make ' + title.toLowerCase(), 'memberRole', { id: x.id, k: role, on: on ? '' : '1', name: x.displayName }, on ? 'sec small' : 'small', 'role:' + x.id) + '</div>'; };
+      var roles = x.you ? '<div class="card"><h2>Access</h2><p class="sub">You are an administrator. Only another administrator can change that.</p></div>' : x.blocked && !x.isAdmin && !x.isReviewer ? '' : '<div class="card"><h2>Access</h2>' + give('identity_reviewer', x.isReviewer, 'Reviewer', 'Looks at documents and live pictures and decides. Sees no contact details and cannot block anyone.' + (x.isAdmin ? ' Administrators can do this already.' : '')) + give('admin', x.isAdmin, 'Admin', 'Everything: members and their contact details, blocking, reviews, updates, and who has access.') + '</div>';
+      return head + roles + action + past;
     });
   };
+  O.DO.memberRole = function (el) {
+    var id = el.getAttribute('data-id'), role = el.getAttribute('data-k'), on = el.getAttribute('data-on') === '1', name = el.getAttribute('data-name'), what = role === 'admin' ? 'admin' : 'reviewer';
+    O.sure(on ? (role === 'admin' ? 'Make ' + name + ' an admin? They will be able to do everything you can, including giving access to others.' : 'Make ' + name + ' a reviewer? They will see passports, ID cards and live pictures of members. Choose someone you trust.') : 'Take back ' + what + ' access from ' + name + '? It ends at once.', on ? 'Make ' + what : 'Remove access', function () {
+      send('POST', '/v1/admin/members/' + id + '/role', { role: role, on: on }, 'role:' + id, on ? name + ' is now ' + (role === 'admin' ? 'an admin' : 'a reviewer') : 'Access removed', ['adm:' + id, 'ckq'], function () { delete state.data['adm:' + id]; if (state.data.members) state.data.members.list = null; });
+    });
+  };
+  O.DO.chooseReviewer = function () { found().only = ''; O.go('staff', 'members'); findMembers(); };
   /** After a change, both the member and the list are asked for again. */
   function moderate(id, verb, body, msg, drafts) {
     send('POST', '/v1/admin/members/' + id + '/' + verb, body, verb + ':' + id, msg, ['adm:' + id, 'mq:'], function () { O.clearDraft.apply(null, drafts); delete state.data['adm:' + id]; if (state.data.members) state.data.members.list = null; });
@@ -199,7 +208,7 @@
     if (cur) return caseView(cur);
     return O.loaded('Checks', [['ckq', '/v1/review/checks', 'review']], function (r) {
       if (!r) return empty('Checks are not set up on this server yet.');
-      return (r.own && r.own.waiting ? '<div class="card" role="note"><h2>Your own check is waiting</h2><p class="sub">You cannot decide it yourself. ' + (r.own.otherReviewers ? 'Another reviewer has to look at it.' : 'There is no other reviewer yet. Give someone you trust the reviewer role, then they will see it here.') + '</p></div>' : '') + (r.cases.length ? r.cases.map(function (k) { return '<article class="card"><div class="row"><h3>' + who(k) + '</h3><span class="pill mute">' + esc(k.kind === 'photo' ? 'Live and photo' : k.wantsIdentity ? 'Age and identity' : 'Age') + '</span></div><p class="meta">' + esc(O.when(k.submittedAt)) + (k.appeal ? ' · asks for another look' : '') + (k.escalated ? ' · passed to an administrator' : '') + (k.taken && !k.mine ? ' · with another reviewer' : '') + (k.docType ? ' · ' + esc((KIND[k.docType] || '') + (k.country ? ', ' + land(k.country) : '')) : '') + '</p>' + button(k.mine ? 'Continue' : 'Open', 'ckOpen', { id: k.id }, 'sec', 'cko:' + k.id) + '</article>'; }).join('') : empty('No checks are waiting.')) +
+      return (r.own && r.own.waiting ? '<div class="card" role="note"><h2>Your own check is waiting</h2><p class="sub">You cannot decide it yourself. ' + (r.own.otherReviewers ? 'Another reviewer has to look at it.' : 'There is no other reviewer yet. Choose someone you trust; they will then see it here.') + '</p>' + (!r.own.otherReviewers && (access() || { staffRoles: [] }).staffRoles.indexOf('admin') >= 0 ? button('Choose a reviewer', 'chooseReviewer') : '') + '</div>' : '') + (r.cases.length ? r.cases.map(function (k) { return '<article class="card"><div class="row"><h3>' + who(k) + '</h3><span class="pill mute">' + esc(k.kind === 'photo' ? 'Live and photo' : k.wantsIdentity ? 'Age and identity' : 'Age') + '</span></div><p class="meta">' + esc(O.when(k.submittedAt)) + (k.appeal ? ' · asks for another look' : '') + (k.escalated ? ' · passed to an administrator' : '') + (k.taken && !k.mine ? ' · with another reviewer' : '') + (k.docType ? ' · ' + esc((KIND[k.docType] || '') + (k.country ? ', ' + land(k.country) : '')) : '') + '</p>' + button(k.mine ? 'Continue' : 'Open', 'ckOpen', { id: k.id }, 'sec', 'cko:' + k.id) + '</article>'; }).join('') : empty('No checks are waiting.')) +
         (r.signals.length ? '<div class="card"><h2>Worth a look</h2><p class="meta">Reasons to look, not proof. Nobody is told or blocked.</p><ul class="evidence">' + r.signals.map(function (s) { return '<li><strong>' + who(s) + '</strong><span>' + esc(SIG[s.kind] || s.kind) + (s.n > 1 ? ' · ' + s.n + ' times' : '') + '</span>' + button('Seen', 'ckSeen', { id: s.id }, 'link', 'cks:' + s.id) + '</li>'; }).join('') + '</ul></div>' : '') +
         (r.approved.length ? '<details class="card"><summary>Confirmed lately</summary><ul class="evidence">' + r.approved.map(function (a) { return '<li><strong>' + who(a) + '</strong><span>' + ({ live: 'Live person', photo: 'Profile photo', age: 'Age' }[a.dimension]) + ' · ' + esc(O.when(a.at)) + '</span>' + button('Take back', 'ckRevoke', { id: a.userId, k: a.dimension }, 'link', 'ckr:' + a.userId) + '</li>'; }).join('') + '</ul></details>' : '');
     });
@@ -324,13 +333,13 @@
     ['Community and product', ['feedback', 'communities', 'updates', 'analytics']],
   ];
   var clusterOf = function (k) { return CLUSTERS.filter(function (c) { return c[2].indexOf(k) >= 0; })[0]; };
-  var TAB_NOTE = { members: 'Search, restrict, block', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', feedback: 'What members say and what is broken', identity: 'Checks done in a live meeting', chips: 'Country certificates for passport chips', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
+  var TAB_NOTE = { members: 'Search, block, choose admins and reviewers', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', feedback: 'What members say and what is broken', identity: 'Checks done in a live meeting', chips: 'Country certificates for passport chips', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
   O.addHub('profile', function () {
     var a = access() || O.accessHint();
     return a && (a.staffRoles.length) ? '<div class="card list admin-entry"><button type="button" class="rowlink stack" data-do="go" data-to="staff" data-arg="home"><span><strong>Admin</strong><small>Members, reports, reviews, communities, updates</small></span></button></div>' : '';
   });
   O.views.staff = function (section) {
-    var a = access();
+    var a = access(); if (!a && String(state.load.trust).indexOf('err:') !== 0) { a = O.accessHint(); if (a && !a.staffRoles.length) a = null; }
     if (!a) return O.subHeader('', 'Admin') + O.loaded('Admin', [['trust', '/v1/trust', 'trust']], function () { return ''; });
     var allowed = TABS.filter(function (t) { return t[2](a); });
     if (!allowed.length) return O.subHeader('', 'Admin') + empty('You do not have staff or administrator access.');

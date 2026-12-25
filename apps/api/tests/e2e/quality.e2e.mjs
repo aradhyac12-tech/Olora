@@ -79,7 +79,7 @@ let hold = true, release; const gate = new Promise((r) => { release = r; });
 await ana.page.route('**/v1/connections**', async (r) => { if (hold) await gate; return r.continue(); });
 await ana.page.addInitScript(() => { try { localStorage.removeItem('olora.cache'); } catch (e) { /* none */ } }); // a first load with nothing saved
 await ana.page.reload(); await ana.page.waitForSelector('.home-moment');
-assert.equal(await ana.page.locator('.home-moment').getAttribute('data-mood'), 'loading', 'loading, not quiet'); await t.see(ana, 'Loading your network');
+assert.equal(await ana.page.locator('.home-moment').getAttribute('data-mood'), 'loading', 'loading, not quiet'); await t.see(ana, 'Connecting to Olora');
 assert.equal(await ana.page.locator('.home-moment[data-mood=quiet], .home-moment[data-mood=empty]').count(), 0);
 hold = false; release(); await ana.page.waitForFunction(() => document.querySelector('.home-moment')?.getAttribute('data-mood') !== 'loading'); await ana.page.unroute('**/v1/connections**');
 await ana.page.route('**/v1/**', (r) => r.abort('failed')); await ana.page.reload();
