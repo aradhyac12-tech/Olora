@@ -354,3 +354,12 @@ test('without any document: the account works, nothing is held against the perso
   const seen = JSON.stringify(await x.w.expect(200, b, 'POST', '/v1/discovery/profile', { username: a.username })); assert.ok(!/unverified|no document|not verified/i.test(seen), 'missing checks are never shown to others');
   for (const body of [{ dimension: 'age', shown: true }, { dimension: 'live', shown: true, status: 'verified' }]) { const r = await x.w.call(a, 'PUT', '/v1/checks/shown', body); if (body.dimension === 'age') assert.equal((await state(a, x)).age.status, 'not_started'); else assert.equal(r.status, 400); }
 });
+
+test('a member made reviewer while checks are waiting is told once, never about their own check, and not when they could review already', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), boss = await x.w.staff('Boss Admin', 'admin'), sam = await x.w.member('Sam Member'), eve = await x.w.member('Eve Member');
+  const told = (id: string) => num(`SELECT count(*)::int AS n FROM notification_outbox WHERE event_type = 'check_waiting' AND recipient_user_id = $1`, [id]), role = (id: string, r: string, on: boolean) => x.w.expect(200, boss, 'POST', `/v1/admin/members/${id}/role`, { role: r, on });
+  await role(eve.id, 'identity_reviewer', true); assert.equal(await told(eve.id), 0, 'nothing is waiting'); await role(eve.id, 'identity_reviewer', false);
+  await photoOf(a, x); x.eyes.steps = []; let l = (await x.w.expect(201, a, 'POST', '/v1/checks/live', { purpose: 'photo', consent: true })).live; const id = l.id; while (l.status === 'open') { x.eyes.steps.push(l.step); l = (await x.w.expect(200, a, 'POST', `/v1/checks/live/${id}/frame`, { n: l.n, image: pic(), virtualCamera: true })).live; } await x.checks.settled(); await x.w.expect(201, a, 'POST', '/v1/checks/photo/review', { consent: true });
+  await role(sam.id, 'identity_reviewer', true); assert.equal(await told(sam.id), 1); await role(sam.id, 'identity_reviewer', true); await role(sam.id, 'admin', true); assert.equal(await told(sam.id), 1, 'once');
+  await role(a.id, 'identity_reviewer', true); assert.equal(await told(a.id), 0, 'never about their own');
+});

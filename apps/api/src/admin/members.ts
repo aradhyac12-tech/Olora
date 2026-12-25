@@ -7,6 +7,7 @@
 //  - a blocked member keeps the right to read the decision, appeal, download their data and delete the account (moderation/gate.ts).
 import { asStr, fail, ok, TxAbort, type Out } from '../social/db.ts';
 import { BaseService, hasRole, iso, optStr, staffRoles, trustAudit, validIds } from '../trust/common.ts';
+import { notify } from '../account/events.ts';
 import { stopOutreach } from '../moderation/review.ts';
 import type { PgQueryable } from '../graph/pgStore.ts';
 
@@ -98,8 +99,10 @@ export class AdminMembersService extends BaseService {
       if (actorId === userId) return fail('CONFLICT_OF_INTEREST');
       if (on && (u.account_status !== 'active' || u.blocked === true)) return fail('INVALID_STATE'); // nobody who is blocked is given access to other people's documents
       const r = on ? await c.query(`INSERT INTO staff_roles (user_id, role) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING role`, [userId, role]) : await c.query(`DELETE FROM staff_roles WHERE user_id = $1 AND role = $2 RETURNING role`, [userId, role]);
+      const could = !!(await c.query(`SELECT 1 FROM staff_roles WHERE user_id = $1 AND role IN ('admin','identity_reviewer') AND role <> $2`, [userId, role])).rows[0];
       const now = await staffRoles(c, userId), can = now.includes('admin') || now.includes('identity_reviewer');
-      if (r.rows[0]) { await trustAudit(c, on ? 'staff_role_granted' : 'staff_role_revoked', actorId, 'user', userId, { role }); if (!can) await c.query(`UPDATE review_cases SET reviewer_id = NULL WHERE reviewer_id = $1 AND status = 'under_review'`, [userId]); } // what they had open goes back to the list
+      if (r.rows[0]) { await trustAudit(c, on ? 'staff_role_granted' : 'staff_role_revoked', actorId, 'user', userId, { role }); if (!can) await c.query(`UPDATE review_cases SET reviewer_id = NULL WHERE reviewer_id = $1 AND status = 'under_review'`, [userId]); // what they had open goes back to the list
+        if (on && !could) { const w = (await c.query(`SELECT id FROM review_cases WHERE status = 'under_review' AND user_id <> $1 ORDER BY submitted_at NULLS LAST LIMIT 1`, [userId])).rows[0]; if (w) await notify(c, 'check_waiting', userId, asStr(w.id)); } } // checks that came in before they could review: told once, not once per check
       return ok({ isAdmin: now.includes('admin'), isReviewer: now.includes('identity_reviewer') });
     });
   }

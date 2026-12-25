@@ -33,7 +33,7 @@ self.addEventListener('fetch', function (event) {
 });
 
 /* Notifications from the server: generic text only. Tapping one opens the screen it is about. */
-var PLACES = ['introductions', 'connections', 'communities'];
+var PLACES = ['introductions', 'connections', 'communities', 'verification', 'reviews'];
 self.addEventListener('push', function (event) {
   var d = {}; try { d = event.data ? event.data.json() : {}; } catch (e) { d = {}; }
   var body = typeof d.body === 'string' ? d.body.slice(0, 120) : 'You have a new update.';
