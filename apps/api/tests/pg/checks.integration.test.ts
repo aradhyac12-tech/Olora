@@ -363,3 +363,14 @@ test('a member made reviewer while checks are waiting is told once, never about 
   await role(sam.id, 'identity_reviewer', true); assert.equal(await told(sam.id), 1); await role(sam.id, 'identity_reviewer', true); await role(sam.id, 'admin', true); assert.equal(await told(sam.id), 1, 'once');
   await role(a.id, 'identity_reviewer', true); assert.equal(await told(a.id), 0, 'never about their own');
 });
+
+test('an older request for a live meeting: the reviewer asks for pictures instead, the member is told, the queue shows that they came, and confirming them closes it', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), url = `/v1/review/identity/${a.id}`;
+  await x.w.expect(200, a, 'POST', '/v1/identity/request', {}); const row = async () => (await x.w.expect(200, rev, 'GET', '/v1/review/identity')).queue[0]; assert.equal((await row()).pictures, false);
+  await x.w.expect(200, rev, 'POST', `${url}/claim`, {}); await x.w.expect(200, rev, 'POST', `${url}/decision`, { decision: 'need_info', reasonCode: 'send_pictures' });
+  const i = (await x.w.expect(200, a, 'GET', '/v1/trust')).trust.identity; assert.equal(i.status, 'needs_info'); assert.equal(i.reasonCode, 'send_pictures'); assert.equal(await num(`SELECT count(*)::int AS n FROM notification_outbox WHERE event_type = 'check_decided' AND recipient_user_id = $1`, [a.id]), 1);
+  await send(a, x, { legalName: 'Ann Member' }); await live(a, x, 'document'); assert.equal((await row()).pictures, true);
+  const [k] = await caseOf(rev, x), d = (await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/open`, {})).case; assert.ok(d.images.document && d.images.selfie);
+  await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k.id}/decision`, { decision: 'approve', confirmed: [...yes, 'name_matches_profile'], dateOfBirth: '1990-01-15', identity: true, expectedName: 'Ann Member' });
+  const now = (await x.w.expect(200, a, 'GET', '/v1/trust')).trust.identity; assert.equal(now.status, 'verified'); assert.equal((await row()).status, 'verified', 'nothing is left open');
+});

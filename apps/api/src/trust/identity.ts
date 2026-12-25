@@ -3,6 +3,7 @@
 import type { PgQueryable } from '../graph/pgStore.ts';
 import type { Logger } from '../introductions/logger.ts';
 import { asStr, fail, ok, type Out, type SocialPool } from '../social/db.ts';
+import { notify } from '../account/events.ts';
 import { BaseService, hasRole, iso, optStr, trustAudit, validIds, verificationEvent } from './common.ts';
 
 export type IdentityStatus = 'none' | 'requested' | 'in_review' | 'needs_info' | 'verified' | 'rejected' | 'revoked' | 'expired' | 'withdrawn';
@@ -36,7 +37,7 @@ export function ageOn(dob: string, now: Date = new Date()): number | null {
 }
 export const IDENTITY_METHODS = ['live_video_document_check', 'in_person_document_check'] as const;
 export const IDENTITY_REJECT_REASONS = ['document_not_acceptable', 'person_mismatch', 'name_mismatch', 'could_not_complete_check', 'suspected_fraud', 'other'] as const;
-export const IDENTITY_INFO_REASONS = ['schedule_live_check', 'name_clarification', 'other'] as const;
+export const IDENTITY_INFO_REASONS = ['send_pictures', 'schedule_live_check', 'name_clarification', 'other'] as const;
 export const IDENTITY_REVOKE_REASONS = ['new_evidence', 'issued_in_error', 'impersonation_confirmed', 'name_changed', 'other'] as const;
 export const IDENTITY_VALID_MONTHS = 24, REAPPLY_AFTER_REJECT_DAYS = 7, EVIDENCE_RETENTION_DAYS = 730;
 
@@ -47,7 +48,7 @@ export interface IdentityView {
   status: IdentityStatus; available: boolean; reviewMode: 'manual' | 'provider' | 'unavailable'; method: string | null; checks: string[];
   reasonCode: string | null; requestedAt: string | null; verifiedAt: string | null; expiresAt: string | null; canRequest: boolean; canAppeal: boolean; appealOpen: boolean;
 }
-export interface IdentityQueueItem { userId: string; displayName: string; username: string | null; status: IdentityStatus; requestedAt: string; assignedToMe: boolean; assigned: boolean; reasonCode: string | null }
+export interface IdentityQueueItem { userId: string; displayName: string; username: string | null; status: IdentityStatus; requestedAt: string; assignedToMe: boolean; assigned: boolean; reasonCode: string | null; pictures: boolean }
 export type IdentityDecision =
   | { decision: 'approve'; method: (typeof IDENTITY_METHODS)[number]; checks: string[]; expectedName: string; dateOfBirth: string; evidenceReference?: string }
   | { decision: 'reject' | 'need_info' | 'revoke'; reasonCode: string };
@@ -141,10 +142,12 @@ export class IdentityService extends BaseService {
     return this.guard('identity.queue', async () => {
       if (!(await hasRole(this.pool, actorId, 'identity_reviewer'))) return fail('NOT_FOUND');
       const { rows } = await this.pool.query(
-        `SELECT i.user_id, u.display_name, u.username, i.status, i.requested_at, i.reviewer_id, i.reason_code FROM identity_checks i JOIN users u ON u.id = i.user_id
+        `SELECT i.user_id, u.display_name, u.username, i.status, i.requested_at, i.reviewer_id, i.reason_code,
+                EXISTS (SELECT 1 FROM review_cases k WHERE k.user_id = i.user_id AND k.kind = 'document' AND k.wants_identity AND k.status = 'under_review') AS pictures
+           FROM identity_checks i JOIN users u ON u.id = i.user_id
           WHERE i.status IN ('requested','in_review','needs_info','verified') AND i.user_id <> $1 ORDER BY (i.status = 'verified'), i.requested_at LIMIT 100`, [actorId]);
       return ok(rows.map((r) => ({ userId: asStr(r.user_id), displayName: asStr(r.display_name), username: optStr(r.username), status: asStr(r.status) as IdentityStatus,
-        requestedAt: iso(r.requested_at)!, assignedToMe: r.reviewer_id === actorId, assigned: r.reviewer_id !== null, reasonCode: optStr(r.reason_code) })));
+        requestedAt: iso(r.requested_at)!, assignedToMe: r.reviewer_id === actorId, assigned: r.reviewer_id !== null, reasonCode: optStr(r.reason_code), pictures: r.pictures === true })));
     });
   }
 
@@ -191,6 +194,7 @@ export class IdentityService extends BaseService {
       }
       if (!m.ok) return fail(m.code);
       await trustAudit(c, `identity_${d.decision}`, actorId, 'user', userId);
+      await notify(c, 'check_decided', userId, userId); // says only that there is news; the screen says what
       return ok({ status: m.value });
     });
   }

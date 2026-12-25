@@ -175,22 +175,28 @@
   // ------------------------------------------------------------------ identity review
   var CHECKS = { document_viewed_live: 'I saw the identity document live', person_matches_document: 'The person matched the document', name_matches_profile: 'The legal name matched the profile', dob_matches_document: 'The date of birth matched', age_at_least_18: 'The person is at least 18' };
   var METHODS = ['live_video_document_check', 'in_person_document_check'];
-  var REASONS = { reject: ['document_not_acceptable', 'person_mismatch', 'name_mismatch', 'could_not_complete_check', 'suspected_fraud', 'other'], need_info: ['schedule_live_check', 'name_clarification', 'other'], revoke: ['new_evidence', 'issued_in_error', 'impersonation_confirmed', 'name_changed', 'other'] };
+  var REASONS = { reject: ['document_not_acceptable', 'person_mismatch', 'name_mismatch', 'could_not_complete_check', 'suspected_fraud', 'other'], need_info: ['send_pictures', 'schedule_live_check', 'name_clarification', 'other'], revoke: ['new_evidence', 'issued_in_error', 'impersonation_confirmed', 'name_changed', 'other'] };
   S.identity = function () {
+    var ck = O.res('checks', '/v1/checks', 'checks'), canPictures = !!(ck && ck.available && ck.available.document); // not every server can take pictures of documents
     return O.loaded('Identity checks', [['idq', '/v1/review/identity', 'queue']], function (list) {
       if (!list.length) return empty('No identity checks are waiting.');
       return list.map(function (q) {
         var u = esc(q.userId), h = '<article class="card"><div class="row"><h3>' + who(q) + '</h3><span class="pill mute">' + esc(cap1(q.status)) + '</span></div><p class="meta">Requested ' + esc(O.when(q.requestedAt)) + (q.assigned ? (q.assignedToMe ? ' · assigned to you' : ' · assigned to another reviewer') : '') + '</p>';
-        if (q.status === 'requested' || (q.status !== 'verified' && !q.assigned)) h += button('Take this check', 'idClaim', { id: q.userId }, 'sec', 'idc:' + q.userId);
+        var open = q.status !== 'verified', free = q.status === 'requested' || (open && !q.assigned);
+        // Nothing here can be read from this screen: the reviewer meets the person, or the pictures are in the other list. Say which.
+        if (open && q.pictures) return h + '<p class="sub">They sent pictures of their document. Look at those: when you confirm the identity there, this request closes by itself.</p>' + button('Open the pictures', 'staffSection', { k: 'checks' }) + '</article>';
+        if (q.status === 'needs_info') return h + '<p class="sub">' + (q.reasonCode === 'send_pictures' ? 'Asked to send pictures. They will appear under “Photo, age and identity”.' : 'Waiting for their answer.') + '</p></article>';
+        if (open && state.data.idPick !== q.userId) h += '<p class="sub">They asked for a live meeting, so there are no pictures here. Only record a result if you met them, on a video call or in person, and they showed you their document.</p>' + (canPictures && (free || q.assignedToMe) ? button('Ask for pictures instead', 'idPictures', { id: q.userId, k: free ? '1' : '' }, '', 'idd:' + q.userId) : '');
+        if (free) h += button('Take this check', 'idClaim', { id: q.userId }, 'sec', 'idc:' + q.userId);
         else if (q.status === 'verified') h += button('Revoke…', 'idPick', { id: q.userId }, 'sec');
-        else if (q.assignedToMe) h += button('Record result…', 'idPick', { id: q.userId }, 'sec');
+        else if (q.assignedToMe) h += state.data.idPick === q.userId ? '' : button('I met them: record the result', 'idPick', { id: q.userId }, 'sec');
         if (state.data.idPick === q.userId) {
           var revoke = q.status === 'verified', d = revoke ? 'revoke' : (state.draft['ir-d'] || 'approve');
           h += '<form data-form="idDecisionForm" id="idd-' + u + '" data-id="' + u + '" data-decision="' + (revoke ? 'revoke' : '') + '">' +
             (revoke ? '' : '<label for="ir-d">Result</label><select id="ir-d">' + opts(['approve', 'need_info', 'reject'], d) + '</select>');
-          if (d === 'approve') h += '<label for="ir-m">How it was checked</label><select id="ir-m">' + opts(METHODS) + '</select><fieldset class="ask"><legend>Confirm each check</legend>' +
-            Object.keys(CHECKS).map(function (k) { return '<label class="switch"><input type="checkbox" id="ir-' + k + '" required> <span>' + CHECKS[k] + '</span></label>'; }).join('') + '</fieldset>' +
-            '<label for="ir-n">Name as checked (must equal the profile name)</label><input id="ir-n" maxlength="100" required><label for="ir-b">Date of birth on the document (used once to work out age, never saved)</label><input id="ir-b" type="date" required><label for="ir-e">Your case reference (optional, never a document number)</label><input id="ir-e" maxlength="120">';
+          if (d === 'approve') h += '<p class="notice" role="note">Only if you met them and held their document in view. Never fill this in from what you know or guess.</p><label for="ir-m">How it was checked</label><select id="ir-m">' + opts(METHODS) + '</select><fieldset class="ask"><legend>Confirm each check</legend>' +
+            Object.keys(CHECKS).map(function (k) { return '<label class="switch"><input type="checkbox" id="ir-' + k + '" required> <span>' + CHECKS[k] + (k === 'name_matches_profile' ? ': “' + esc(q.displayName) + '”' : '') + '</span></label>'; }).join('') + '</fieldset>' +
+            '<label for="ir-b">Date of birth, read from the document they showed you (used once to work out age, never saved)</label><input id="ir-b" type="date" required><label for="ir-e">Your case reference (optional, never a document number)</label><input id="ir-e" maxlength="120">';
           else h += '<label for="ir-r">Reason</label><select id="ir-r">' + opts(REASONS[d]) + '</select>';
           h += submit('Save', 'idd:' + q.userId) + button('Cancel', 'idPick', { id: '' }, 'link') + '</form>';
         }
@@ -282,10 +288,15 @@
   };
 
   O.DO.idClaim = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/review/identity/' + id + '/claim', {}, 'idc:' + id, 'Assigned to you', ['idq']); };
-  O.DO.idPick = function (el) { state.data.idPick = el.getAttribute('data-id') || null; delete state.draft['ir-d']; ['ir-n', 'ir-e'].forEach(function (k) { delete state.draft[k]; }); Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ir-') === 0) delete state.checks[k]; }); O.render(); };
+  /** One tap: take the request if nobody has it, then ask the member for pictures. They are told, and the pictures come to the ordinary list. */
+  O.DO.idPictures = function (el) {
+    var id = el.getAttribute('data-id'), url = '/v1/review/identity/' + id;
+    O.act(function () { return (el.getAttribute('data-k') ? O.call('POST', url + '/claim', {}) : Promise.resolve()).then(function () { return O.call('POST', url + '/decision', { decision: 'need_info', reasonCode: 'send_pictures' }); }); }, 'Asked for pictures', ['idq'], 'idd:' + id);
+  };
+  O.DO.idPick = function (el) { state.data.idPick = el.getAttribute('data-id') || null; delete state.draft['ir-d']; ['ir-b', 'ir-e'].forEach(function (k) { delete state.draft[k]; }); Object.keys(state.checks).forEach(function (k) { if (k.indexOf('ir-') === 0) delete state.checks[k]; }); O.render(); };
   O.FORMS.idDecisionForm = function (f) {
     var id = f.getAttribute('data-id'), d = f.getAttribute('data-decision') || val('ir-d') || 'approve', body = { decision: d };
-    if (d === 'approve') { body.method = val('ir-m'); body.checks = Object.keys(CHECKS).filter(function (k) { return checked('ir-' + k); }); body.expectedName = val('ir-n').trim(); body.dateOfBirth = val('ir-b'); if (val('ir-e').trim()) body.evidenceReference = val('ir-e').trim();
+    if (d === 'approve') { body.method = val('ir-m'); body.checks = Object.keys(CHECKS).filter(function (k) { return checked('ir-' + k); }); body.expectedName = ((state.data.idq || []).filter(function (q) { return q.userId === id; })[0] || {}).displayName; /* the name that stood beside the box they ticked */ body.dateOfBirth = val('ir-b'); if (val('ir-e').trim()) body.evidenceReference = val('ir-e').trim();
       if (body.checks.length !== Object.keys(CHECKS).length) { O.toast('Confirm every check, or choose another result.'); return; } }
     else body.reasonCode = val('ir-r');
     send('POST', '/v1/review/identity/' + id + '/decision', body, 'idd:' + id, 'Saved', ['idq', 'appeals'], function () { state.data.idPick = null; });
