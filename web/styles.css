@@ -361,6 +361,8 @@ dialog.crop::backdrop{background:rgba(0,0,0,.65)}
 .crop-zoom{display:flex;align-items:center;gap:var(--s3);margin:14px 0 var(--s1)}
 .crop-zoom input{flex:1;min-width:0;margin:0;padding:0;border:0;background:transparent;accent-color:var(--ink)}
 .crop-error{margin:var(--s2) 0 0;font-size:.875rem;color:var(--err)}
+.crop-face{min-height:2.8em;margin:4px 16px 0;text-align:center;font-size:.9375rem;color:inherit;opacity:.85}
+.crop-face.ok{color:var(--ok);opacity:1}
 .crop-error:empty{display:none}
 @media(max-width:480px){dialog.crop{width:100%;height:100%;border:0;border-radius:0}}
 

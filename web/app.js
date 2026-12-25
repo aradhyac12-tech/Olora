@@ -1500,6 +1500,22 @@
     return data;
   }
   /** Full-screen "move and scale": the circle shows exactly what the profile photo will be. */
+  // While a photo is being placed, this phone looks for the face (face.js, the same finder as in the live check) and says whether the photo can later be compared with the live pictures. Only advice: any photo can be used, and nothing is sent.
+  var photoEye = null, photoEyeOn = false, photoSaw = null, LOOK_SIDE = 480;
+  function openPhotoEye() {
+    if (photoEye || photoEye === false) return; try { photoEye = new Worker('face.js'); } catch (e) { photoEye = false; return; }
+    photoEye.onerror = function () { photoEye = false; }; photoEye.onmessage = function (ev) { var m = ev.data; if ('ready' in m) { photoEyeOn = m.ready; if (!m.ready) photoEye = false; } if (photoSaw) photoSaw(m); }; photoEye.postMessage({});
+  }
+  /** The same limits as on the server (trust/checks/decide.ts), a little stricter. `out`: pixels on one side of the saved photo. */
+  function photoAdvice(faces, out) {
+    if (!faces || !faces.length) return ['', 'No clear face here. If yours is small, zoom in on it. You can also use the photo as it is; it just cannot be confirmed as you.'];
+    var by = faces.slice().sort(function (a, b) { return b.w * b.h - a.w * a.h; }), f = by[0], l = f.points[0], r = f.points[1], n = f.points[2], dx = r[0] - l[0], dy = r[1] - l[1], eyes = Math.sqrt(dx * dx + dy * dy) || 1, yaw = ((n[0] - (l[0] + r[0]) / 2) * dx + (n[1] - (l[1] + r[1]) / 2) * dy) / (eyes * eyes);
+    if (by.some(function (o, i) { return i && o.w * o.h > f.w * f.h * 0.3; })) return ['', 'More than one face. Zoom in until only yours is in the picture.'];
+    if (eyes * out / LOOK_SIDE < 26) return ['', 'Your face is small. Zoom in on it so that it can be compared.'];
+    if (Math.max(-f.x, -f.y, f.x + f.w - LOOK_SIDE, f.y + f.h - LOOK_SIDE) / f.w > 0.12) return ['', 'Part of your face is cut off. Move it to the middle.'];
+    if (Math.abs(yaw) > 0.27) return ['', 'Your face is turned to the side. A photo from the front can be compared.'];
+    return ['ok', 'Your face is clear. This photo can be compared with a live check.'];
+  }
   function cropPhoto(img) {
     if (closeCrop) closeCrop();
     var w = img.naturalWidth, h = img.naturalHeight, short = Math.min(w, h), maxZoom = Math.max(1, Math.min(5, short / 80));
@@ -1508,11 +1524,19 @@
     d.innerHTML = '<div class="crop-bar"><button type="button" class="ghost" data-crop="cancel">Cancel</button><h2 id="cropTitle">Move and scale</h2><button type="button" data-crop="use">Use photo</button></div>' +
       '<canvas class="crop-stage" width="720" height="720" tabindex="0" role="img" aria-label="Photo position. Drag to move. Pinch, scroll or use plus and minus to zoom. Arrow keys move."></canvas>' +
       '<label class="crop-zoom">Zoom<input type="range" id="cropZoom" min="1" max="' + maxZoom + '" step="0.01" value="1"></label>' +
-      '<p class="meta">Drag to position your face inside the circle.</p><p class="crop-error" role="alert"></p>';
+      '<p class="meta">Drag to position your face inside the circle.</p><p class="crop-face" role="status"></p><p class="crop-error" role="alert"></p>';
     document.body.appendChild(d);
     var stage = d.querySelector('canvas'), slider = d.querySelector('input'), error = d.querySelector('.crop-error'), use = d.querySelector('[data-crop=use]'), cancel = d.querySelector('[data-crop=cancel]'), g = stage.getContext('2d');
     function side() { return short / zoom; }
+    var tell = d.querySelector('.crop-face'), lookAt = 0, asked = 0;
+    function look() {
+      clearTimeout(lookAt); if (photoEye === false) return;
+      lookAt = setTimeout(function () { if (!d.isConnected || !photoEyeOn) return; var c = document.createElement('canvas'), q = c.getContext('2d'), s = side(); c.width = c.height = LOOK_SIDE; q.drawImage(img, cx - s / 2, cy - s / 2, s, s, 0, 0, LOOK_SIDE, LOOK_SIDE); var px = q.getImageData(0, 0, LOOK_SIDE, LOOK_SIDE).data.buffer; photoEye.postMessage({ n: ++asked, w: LOOK_SIDE, h: LOOK_SIDE, px: px }, [px]); }, 300);
+    }
+    photoSaw = function (m) { if (!d.isConnected) return; if ('ready' in m) { look(); return; } if (m.n !== asked) return; var a = photoAdvice(m.faces, Math.min(OUT_SIDE, Math.round(side()))); tell.textContent = a[1]; tell.classList.toggle('ok', a[0] === 'ok'); };
+    openPhotoEye();
     function draw() {
+      look();
       var s = side(), C = stage.width, i;
       cx = Math.min(w - s / 2, Math.max(s / 2, cx)); cy = Math.min(h - s / 2, Math.max(s / 2, cy));
       g.fillStyle = '#fff'; g.fillRect(0, 0, C, C); g.imageSmoothingQuality = 'high';
