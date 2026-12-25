@@ -6,6 +6,17 @@ import { audit } from './audit.mjs';
 await t.start(); const a = await t.person('wakeann'), b = await t.person('wakebob'), A = a.page, B = b.page;
 await t.register(a, 'Ann Awake', 'ann.awake'); await t.register(b, 'Bob Awake', 'bob.awake'); await t.requestConnection(a, b); await t.tab(b, 'Connections'); await B.click('button[data-do=confirm]'); await B.waitForSelector('text=Connected');
 
+// ---- photos on the Home cards, as in the phone app, where the API lives at another address: the photo comes from there, and one that cannot be loaded becomes the letter
+{ const c = await t.person('wakecat'); await t.register(c, 'Cat Camera', 'cat.camera'); const key = 'k'.repeat(43), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'); let there = true;
+  await A.route('https://api.example.test/**', (r) => (there ? r.fulfill({ contentType: 'image/png', body: png }) : r.fulfill({ status: 404, body: '' })));
+  await A.route('**/v1/discover/people', async (r) => { const x = await r.fetch(), j = await x.json(); for (const p of [...(j.result.people || []), ...(j.result.discoverable || [])]) p.avatarUrl = '/v1/avatars/' + key; r.fulfill({ response: x, json: j }); });
+  await A.reload(); await t.tab(a, 'Home'); await A.waitForSelector('.phcard');
+  const asApp = () => A.evaluate(() => { const O = window.Olora, cfg = window.APP_CONFIG, was = cfg.apiBase; cfg.apiBase = 'https://api.example.test'; O.render(); cfg.apiBase = was; });
+  await asApp(); assert.equal(await A.getAttribute('.phcard img.ph-img', 'src'), 'https://api.example.test/v1/avatars/' + key); await A.waitForFunction(() => { const i = document.querySelector('.phcard img.ph-img'); i.scrollIntoView({ block: 'center' }); return i.complete && i.naturalWidth > 0; });
+  there = false; await A.evaluate(() => window.Olora.render()); await A.route('**/v1/avatars/**', (r) => r.fulfill({ status: 404, body: '' })); await A.reload(); await t.tab(a, 'Home'); await A.waitForSelector('.phcard'); await A.evaluate(() => document.querySelector('.phcard').scrollIntoView({ block: 'center' })); await A.waitForSelector('.phcard .ph-init'); assert.equal(await A.locator('.phcard img').count(), 0, 'never a broken picture'); await t.shot(a, 'photo-missing');
+  await A.unroute('**/v1/avatars/**'); await A.route('**/v1/avatars/**', (r) => r.fulfill({ contentType: 'image/png', body: png })); await A.waitForSelector('.phcard img.ph-img', { timeout: 12000 }); // tried once more by itself
+  await A.unroute('**/v1/avatars/**'); await A.unroute('**/v1/discover/people'); for (let i = t.errors.length - 1; i >= 0; i--) if (/404|avatars/.test(String(t.errors[i]))) t.errors.splice(i, 1); await A.reload(); await A.waitForSelector('.tabs'); }
+
 // ---- access: only an administrator sees it, asks once more before giving it, and can take it back
 execFileSync('node', ['scripts/grant-role.mjs', 'grant', a.email, 'admin'], { stdio: 'pipe', env: process.env }); await A.reload(); await A.waitForSelector('.tabs');
 await A.evaluate(() => window.Olora.go('staff', 'members')); await A.click('button[data-do=openMember]:has-text("Bob Awake")'); await t.see(a, 'Looks at documents and live pictures'); assert.deepEqual(await A.evaluate(audit, true), [], 'access'); await t.shot(a, 'access');
