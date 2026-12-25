@@ -39,6 +39,7 @@ const a0 = await drawn(); await page.waitForTimeout(400); assert.notEqual(await 
 await page.click('#orbList summary'); assert.deepEqual((await page.locator('#orbList .orb-item strong').allInnerTexts()).map((x) => x.trim()).sort(), ['Ben Okafor', 'Cleo Marsh', 'Dev Patel']);
 await page.fill('#orbQ', 'cleo'); await page.dispatchEvent('#orbQ', 'change'); await page.waitForTimeout(300);
 assert.equal(await page.locator('.orblist .orb-item:not([hidden])').count(), 1, 'search narrows the list'); assert.match(await page.textContent('#orbQn'), /1 person found/);
+await page.evaluate(() => { window.Olora.state.conns = window.Olora.state.conns.map((c, i) => (i ? c : { ...c, displayName: 'Ben Okafor-Lee' })); window.Olora.render(); }); assert.equal(await page.inputValue('#orbQ'), 'cleo'); assert.equal(await page.locator('.orblist .orb-item:not([hidden])').count(), 1, 'a redraw keeps the search'); await page.evaluate(() => { window.Olora.stale('conns'); window.Olora.render(); });
 await page.fill('#orbQ', ''); await page.dispatchEvent('#orbQ', 'change'); await page.click('#orbList summary'); await t.shot(you, 'orb-1-mine'); await t.noSideScroll(you, 'connections orb');
 // taking hold of it can be felt, and dragging is not choosing
 await page.locator(canvas).scrollIntoViewIfNeeded(); const box = await page.locator(canvas).boundingBox(), mid = [box.x + box.width / 2, box.y + box.height / 2];

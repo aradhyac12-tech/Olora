@@ -400,7 +400,7 @@
     profile: ['/v1/profile', function (j) { state.profile = j.profile; }], blocks: ['/v1/blocks', function (j) { state.blocks = j.blocks || []; }],
     intros: ['/v1/introductions?limit=50', function (j) { state.list = j.introductions || []; }],
     setupInfo: ['/v1/account/setup', function (j) { state.setupInfo = j.setup; }], policy: ['/v1/policy', function (j) { setPolicy(j); }], phone: ['/v1/contact/phone', function (j) { state.data.phone = j.contact; if (j.contact.phone) rememberPhone(); }], mine: ['/v1/moderation/me', function (j) { state.moderation = j.moderation; }], inbox: ['/v1/notifications', function (j) { state.inbox = j; }] };
-  var quiet = Object.create(null); // asked for ahead of time: Home is not drawn again for an answer it does not show
+  var quiet = Object.create(null); // asked for ahead of time: nothing is drawn again for an answer unless a screen asked for it as well
   function need(key) {
     if (state.load[key]) { if (state.load[key] === 'loading') delete quiet[key]; return; }
     var version = (state.loadVersion[key] || 0) + 1; state.loadVersion[key] = version;
@@ -415,7 +415,7 @@
       if (passing && held(key)) { state.load[key] = 'old:' + code; return; }
       state.load[key] = 'err:' + code;
       if (e && e.status === 403 && KEPT.indexOf(key) >= 0) { state[FIELD[key]] = null; state.changed[key] = true; forget(); }
-    }).then(function () { if (state.loadVersion[key] !== version) return; var q = quiet[key]; delete quiet[key]; if (!(q && state.tab === 'home' && !state.sub)) render(); });
+    }).then(function () { if (state.loadVersion[key] !== version) return; var q = quiet[key]; delete quiet[key]; if (!q) render(); });
   }
   /** Moving between tabs reuses what was loaded in the last 15 seconds. Anything changed by an action is marked stale directly, so it is never skipped. */
   function stale() { for (var i = 0; i < arguments.length; i++) { var key = arguments[i]; state.loadVersion[key] = (state.loadVersion[key] || 0) + 1; state.load[key] = undefined; } }
@@ -1686,11 +1686,12 @@
     else if (openNow.length) Array.prototype.forEach.call(root.querySelectorAll('details:not([open]):not([id]) > summary'), function (e) { if (openNow.indexOf(e.textContent) >= 0) e.parentNode.open = true; }); // a redraw never closes what someone just opened
     Object.keys(state.draft).forEach(function (id) { var e = document.getElementById(id); if (e && e.type !== 'checkbox' && e.type !== 'password' && e.value !== state.draft[id]) e.value = state.draft[id]; });
     Object.keys(state.checks).forEach(function (id) { var e = document.getElementById(id); if (e) e.checked = state.checks[id]; });
+    var oq = state.draft.orbQ && document.getElementById('orbQ'); if (oq) DO.orbFind(oq); // a redraw keeps the list as narrow as it was
     syncBack();
     threadMotion();
   }
   root.addEventListener('input', function (ev) {
-    var e = ev.target; if (e && e.id === 'orbQ') { DO.orbFind(e); return; }
+    var e = ev.target; if (e && e.id === 'orbQ') { state.draft.orbQ = e.value; DO.orbFind(e); return; }
     if (e && e.id === 'pp') tidyPhone(e);
     if (e && e.id && e.type !== 'checkbox' && e.type !== 'password' && e.type !== 'file' && !e.hasAttribute('data-secret')) state.draft[e.id] = e.value;
     if (e && (e.id === 'gu' || e.id === 'nu')) { checkUsername(e.value); refreshUname(); }
