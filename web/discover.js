@@ -25,7 +25,8 @@
   function portrait(p) {
     p.suggestion = true;
     var r = (p.reasons || [])[0], tone = Math.abs(String(p.username).split('').reduce(function (a, c) { return a * 31 + c.charCodeAt(0); }, 7)) % 8;
-    var pic = p.avatarUrl ? '<img class="ph-img" src="' + esc(p.avatarUrl) + '" alt="" loading="lazy" decoding="async">' : '<span class="ph-init ph-h' + tone + '" aria-hidden="true">' + esc(String(p.displayName).trim().charAt(0).toUpperCase()) + '</span>';
+    var letter = esc(String(p.displayName).trim().charAt(0).toUpperCase()), src = O.avatarUrl(p.avatarUrl); // an uploaded photo is a path on the API: in the phone app the server's name has to go in front of it
+    var pic = src ? '<img class="ph-img" src="' + esc(src) + '" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" data-in="' + letter + '" data-ph="ph-init ph-h' + tone + '">' : '<span class="ph-init ph-h' + tone + '" aria-hidden="true">' + letter + '</span>';
     return '<article class="phcard" aria-label="' + esc(p.displayName) + '"><div class="ph-photo">' + pic + '<h3 class="ph-name">' + esc(p.displayName) + '</h3>' +
       (r && r.kind !== 'discoverable' ? '<p class="ph-why">' + esc(r.text) + '</p>' : '') + '</div>' +
       '<div class="ph-foot"><span class="ph-handle">@' + esc(p.username) + '</span><button type="button" class="ph-go" data-do="openProfile" data-id="' + esc(p.username) + '" aria-label="View profile of ' + esc(p.displayName) + '">View profile</button></div>' +

@@ -382,10 +382,17 @@
     } catch (e) { return ''; }
   }
   function avatar(p) {
-    var u = safeAvatarUrl(p && p.avatarUrl);
-    if (u) return '<img class="av" src="' + esc(u) + '" alt="" referrerpolicy="no-referrer" loading="lazy">';
-    return '<span class="av ph" aria-hidden="true">' + esc(String((p && p.displayName) || '?').trim().charAt(0).toUpperCase() || '?') + '</span>';
+    var u = safeAvatarUrl(p && p.avatarUrl), first = esc(String((p && p.displayName) || '?').trim().charAt(0).toUpperCase() || '?');
+    if (u) return '<img class="av" src="' + esc(u) + '" alt="" referrerpolicy="no-referrer" loading="lazy" data-in="' + first + '" data-ph="av ph">';
+    return '<span class="av ph" aria-hidden="true">' + first + '</span>';
   }
+  /** A photo that cannot be loaded is never shown as a broken picture: the letter takes its place, and the photo is tried once more a little later. */
+  document.addEventListener('error', function (ev) {
+    var im = ev.target; if (!im || im.tagName !== 'IMG' || !im.getAttribute('data-ph') || !im.parentNode) return;
+    var s = document.createElement('span'); s.className = im.getAttribute('data-ph'); s.setAttribute('aria-hidden', 'true'); s.textContent = im.getAttribute('data-in') || '?'; im.parentNode.replaceChild(s, im);
+    if (im.getAttribute('data-again')) return;
+    setTimeout(function () { if (!s.isConnected) return; var n = im.cloneNode(), t = new Image(); n.setAttribute('data-again', '1'); t.referrerPolicy = 'no-referrer'; t.onload = function () { if (s.isConnected) s.parentNode.replaceChild(n, s); }; t.src = im.src; }, 6000);
+  }, true);
   function cleanUsername(v) { return String(v || '').trim().replace(/^@/, '').toLowerCase(); }
   function handleOf(p) { return p && p.username ? '<span class="handle">@' + esc(p.username) + '</span>' : ''; }
   function copy(text, okMsg) {
