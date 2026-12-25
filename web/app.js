@@ -400,8 +400,9 @@
     profile: ['/v1/profile', function (j) { state.profile = j.profile; }], blocks: ['/v1/blocks', function (j) { state.blocks = j.blocks || []; }],
     intros: ['/v1/introductions?limit=50', function (j) { state.list = j.introductions || []; }],
     setupInfo: ['/v1/account/setup', function (j) { state.setupInfo = j.setup; }], policy: ['/v1/policy', function (j) { setPolicy(j); }], phone: ['/v1/contact/phone', function (j) { state.data.phone = j.contact; if (j.contact.phone) rememberPhone(); }], mine: ['/v1/moderation/me', function (j) { state.moderation = j.moderation; }], inbox: ['/v1/notifications', function (j) { state.inbox = j; }] };
+  var quiet = Object.create(null); // asked for ahead of time: Home is not drawn again for an answer it does not show
   function need(key) {
-    if (state.load[key]) return;
+    if (state.load[key]) { if (state.load[key] === 'loading') delete quiet[key]; return; }
     var version = (state.loadVersion[key] || 0) + 1; state.loadVersion[key] = version;
     state.load[key] = 'loading';
     call('GET', RES[key][0]).then(function (j) {
@@ -414,7 +415,7 @@
       if (passing && held(key)) { state.load[key] = 'old:' + code; return; }
       state.load[key] = 'err:' + code;
       if (e && e.status === 403 && KEPT.indexOf(key) >= 0) { state[FIELD[key]] = null; state.changed[key] = true; forget(); }
-    }).then(function () { if (state.loadVersion[key] === version) render(); });
+    }).then(function () { if (state.loadVersion[key] !== version) return; var q = quiet[key]; delete quiet[key]; if (!(q && state.tab === 'home' && !state.sub)) render(); });
   }
   /** Moving between tabs reuses what was loaded in the last 15 seconds. Anything changed by an action is marked stale directly, so it is never skipped. */
   function stale() { for (var i = 0; i < arguments.length; i++) { var key = arguments[i]; state.loadVersion[key] = (state.loadVersion[key] || 0) + 1; state.load[key] = undefined; } }
@@ -466,7 +467,7 @@
   var AHEAD = [['trust', '/v1/trust', 'trust'], ['checks', '/v1/checks', 'checks'], ['finding', '/v1/finding', 'finding'], ['phone', '/v1/contact/phone', 'contact'], ['security', '/v1/account/security', 'security'], ['notifprefs', '/v1/notifications/preferences', 'preferences'], ['uniMine', '/v1/me/universities', 'universities'], ['mydisc', '/v1/profile/discovery', 'discovery']], aheadFor = null;
   function ahead() {
     if (aheadFor === state.owner || state.load.profile !== 'ok') return; var who = aheadFor = state.owner, i = 0;
-    (function next() { setTimeout(function () { if (state.owner !== who || i >= AHEAD.length) return; var a = AHEAD[i]; if (document.hidden || awake.busy) return next(); i++; if (!state.load[a[0]]) res(a[0], a[1], a[2]); next(); }, i ? 350 : 1500); }());
+    (function next() { setTimeout(function () { if (state.owner !== who || i >= AHEAD.length) return; var a = AHEAD[i]; if (document.hidden || awake.busy) return next(); i++; if (!state.load[a[0]]) { quiet[a[0]] = true; res(a[0], a[1], a[2]); } next(); }, i ? 350 : 1500); }());
   }
   /** Ask again for everything that could not be refreshed. */
   function retryOld() {
