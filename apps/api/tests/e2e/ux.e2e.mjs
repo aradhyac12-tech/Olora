@@ -57,7 +57,7 @@ await t.tab(ana, 'Introduction'); await ana.page.waitForSelector('.constel'); as
 // a request goes out and appears as "Waiting for their confirmation"
 await t.requestConnection(ana, sam1); await t.tab(ana, 'Connections'); await t.see(ana, 'Sent'); await t.see(ana, 'Waiting for their confirmation'); await t.shot(ana, 'connections-sent');
 await sam1.page.reload(); await t.tab(sam1, 'Connections'); await t.see(sam1, 'Received'); await clean(sam1, 'connections-incoming'); await t.shot(sam1, 'connections-incoming');
-await sam1.page.click('button[data-do=confirm]'); await t.see(sam1, 'Your connections');
+await sam1.page.click('button[data-do=confirm]'); await sam1.page.waitForSelector('button[data-do=connMore]'); // the heading is there before the answer; the confirmed person is not
 await ana.page.reload(); await t.tab(ana, 'Connections'); await t.see(ana, 'Your connections'); await clean(ana, 'connections-known'); await t.shot(ana, 'connections-known');
 await ana.page.click('button[data-do=connMore]'); for (const label of ['Report', 'Remove', 'Block']) assert.equal(await ana.page.locator(`.inset button:has-text("${label}")`).count(), 1, `manage offers ${label}`);
 await ana.page.locator('.inset label.switch').first().waitFor();
