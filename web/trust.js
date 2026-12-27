@@ -56,7 +56,7 @@
       if (i.status === 'rejected' && !i.canRequest && !i.appealOpen) a += '<p class="meta">You can ask again 7 days after the decision.</p>';
     }
     var ck = O.state.data.checks; // the way with pictures ends in the same confirmation and closes this request
-    if (/^(requested|in_review|needs_info)$/.test(i.status) && ck && ck.available && ck.available.document) a = (i.reasonCode === 'send_pictures' ? '' : '<p class="sub">' + (ck.age.status === 'verified' ? 'Your age is confirmed. Your name is not yet. ' : '') + 'Send pictures of your document and your face, and a reviewer compares them with your name. No meeting is needed.</p>') + button('Send the pictures', 'checkOpen', { k: 'identity' }) + (i.status === 'needs_info' && i.reasonCode !== 'send_pictures' ? button('I am ready: send back to the reviewer', 'idResubmit', {}, 'sec', 'identity') : '') + button('Withdraw my request', 'idWithdraw', {}, 'link', 'identity');
+    if (/^(requested|in_review|needs_info)$/.test(i.status) && ck && ck.available && ck.available.document) a = (i.reasonCode === 'send_pictures' ? '' : '<p class="sub">' + (ck.age.status === 'verified' ? 'Your age is confirmed. Your name is not yet. ' : '') + 'Send pictures of your document and your face, and they are compared with your name. No meeting is needed.</p>') + button('Send the pictures', 'checkOpen', { k: 'identity' }) + (i.status === 'needs_info' && i.reasonCode !== 'send_pictures' ? button('I am ready: send back to the reviewer', 'idResubmit', {}, 'sec', 'identity') : '') + button('Withdraw my request', 'idWithdraw', {}, 'link', 'identity');
     if (i.appealOpen) a += '<p class="notice" role="status">Your appeal is waiting for a different reviewer.</p>';
     if (i.canAppeal && !i.appealOpen) a += '<form id="idAppealForm"><label for="ia">Appeal this decision</label><textarea id="ia" rows="3" minlength="10" maxlength="1000" required placeholder="Why should it be looked at again?"></textarea>' + submit('Send appeal', 'idAppeal', 'sec') + '</form>';
     return about + (i.reasonCode ? '<p class="sub">' + esc(REASON[i.reasonCode] || words(i.reasonCode)) + '</p>' : '') +
@@ -73,7 +73,7 @@
     return O.loaded('History', [['trusthistory', '/v1/trust/history', 'history']], function (list) {
       if (!list.length) return '<div class="card"><p class="empty">Nothing has happened to your verifications yet.</p></div>';
       return '<div class="card"><h2>Verification history</h2><ul class="evidence">' + list.map(function (h) {
-        return '<li><strong>' + esc(h.dimension) + ': ' + esc(words(h.event)) + ' → ' + esc(words(h.to)) + '</strong><span class="meta">' + esc(O.when(h.at)) + ' · ' + (h.byYou ? 'by you' : 'by a reviewer or the system') + (h.reasonCode ? ' · ' + esc(REASON[h.reasonCode] || words(h.reasonCode)) : '') + '</span></li>';
+        return '<li><strong>' + esc(h.dimension) + ': ' + esc(words(h.event)) + ' → ' + esc(words(h.to)) + '</strong><span class="meta">' + esc(O.when(h.at)) + ' · ' + (h.byYou ? 'by you' : 'by a reviewer or by software') + (h.reasonCode ? ' · ' + esc(REASON[h.reasonCode] || words(h.reasonCode)) : '') + '</span></li>';
       }).join('') + '</ul></div>';
     });
   };
@@ -200,7 +200,7 @@
     else if (st === 'not_started' && doc !== undefined) body += doc && /^(capturing|processing|under_review)$/.test(doc.status) ? '' : '<p class="sub">It is part of “Verify identity” above.</p>'; // one way in for both
     else if (k === 'photo' && /^profile_/.test(x.reason || '')) body += button('Choose or zoom a photo', 'go', { to: 'editProfile' }) + button('Compare again', 'checkOpen', { k: k }, 'link'); // the camera part went well: only another photo helps
     else body += button(action, 'checkOpen', { k: k === 'age' ? 'identity' : k });
-    return vRow(k, label, k === 'photo' && st === 'needs_action' && /^profile_/.test(x.reason || '') ? ['Other photo needed', 'warn'] : CST[st] || CST.not_started, st === 'verified' ? (x.verifiedAt ? 'Confirmed ' + O.when(x.verifiedAt) : '') : { live: 'That a real person is here', photo: 'That it shows the same person', age: 'That you are 18 or older', identity: 'Your name, by a reviewer' }[k], body);
+    return vRow(k, label, k === 'photo' && st === 'needs_action' && /^profile_/.test(x.reason || '') ? ['Other photo needed', 'warn'] : CST[st] || CST.not_started, st === 'verified' ? (x.verifiedAt ? 'Confirmed ' + O.when(x.verifiedAt) : '') : { live: 'That a real person is here', photo: 'That it shows the same person', age: 'That you are 18 or older', identity: 'Your name' }[k], body);
   }
   function accountRow(t, ph) {
     var c = t.contact, p = ph && (ph.verified || ph.deliveryAvailable || ph.telegramAvailable), ok = c.verified || (ph && ph.verified);
@@ -211,9 +211,9 @@
     var i = t.identity, old = /^(requested|in_review|needs_info)$/.test(i.status) && !(d.document && d.document.wantsIdentity && d.document.status === 'under_review');
     if (vOpen === 'phone') vOpen = 'email';
     var rows = [accountRow(t, ph), checkRow('live', 'Live person', d.live, 'You follow a few movements in front of the camera. It shows that a person is really there, not who it is. You do not need a profile photo.', d.live.status === 'not_started' ? 'Start' : 'Try again'), checkRow('photo', 'Profile photo', d.photo, 'The same live pictures are compared with your profile photo. A new photo needs a new comparison.', d.photo.status === 'not_started' ? 'Compare my photo' : 'Try again')];
-    if (d.available.document || d.age.status !== 'not_started') rows.push(checkRow('age', 'Age', d.age, 'A reviewer looks at a government document. Your birth date is not kept.', 'Continue', d.document || null));
+    if (d.available.document || d.age.status !== 'not_started') rows.push(checkRow('age', 'Age', d.age, (d.available.auto === 'on' ? 'Olora reads the birth date from your document. If anything is unclear, a person looks.' : 'A reviewer looks at a government document.') + ' Your birth date is not kept.', 'Continue', d.document || null));
     if (old) rows.push(vRow('identity', 'Identity', IST[i.status], 'Optional', S.identity(t)));
-    else if (d.available.document || d.identity.status !== 'not_started') rows.push(checkRow('identity', 'Identity', d.identity, 'A reviewer compares your document, your face and your name. It ends if you change your display name.', 'Continue', d.document || null));
+    else if (d.available.document || d.identity.status !== 'not_started') rows.push(checkRow('identity', 'Identity', d.identity, (d.available.auto === 'on' ? 'Your document, your face and your name are compared, usually within a few minutes.' : 'A reviewer compares your document, your face and your name.') + ' It ends if you change your display name.', 'Continue', d.document || null));
     return rows;
   }
   S.verification = function (t) {

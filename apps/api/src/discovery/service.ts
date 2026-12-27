@@ -103,12 +103,12 @@ export class DiscoveryService extends BaseService {
       ]);
       const evidence: Evidence[] = [];
       if (u.show_contact_verified === true && u.contact === true) evidence.push({ kind: 'contact', label: 'Email confirmed' });
-      if (u.show_identity_check === true && u.identity_at !== null) evidence.push({ kind: 'identity', label: u.identity_method === 'document_photo_review' ? 'Identity reviewed' : 'Identity checked by a reviewer', detail: u.identity_method === 'document_photo_review' ? 'A reviewer compared a photographed document with a live picture and the name. This does not prove the document is genuine. No copy is kept.' : 'A reviewer saw an identity document live and compared the person and name. No copy is kept.', at: iso(u.identity_at)! });
+      if (u.show_identity_check === true && u.identity_at !== null) evidence.push({ kind: 'identity', label: u.identity_method === 'document_photo_review' ? 'Identity checked' : 'Identity checked by a reviewer', detail: u.identity_method === 'document_photo_review' ? 'A photographed document was compared with a live picture and the name, by software or a reviewer. This does not prove the document is genuine. No copy is kept.' : 'A reviewer saw an identity document live and compared the person and name. No copy is kept.', at: iso(u.identity_at)! });
       const pub = (await publicChecks(this.pool, [id])).get(id), says = await this.pool.query(`SELECT value, self_text FROM profile_gender WHERE user_id = $1 AND shown`, [id]).then((r) => r.rows[0], () => undefined);
       const gender = says ? (says.value === 'self_described' ? optStr(says.self_text) : says.value === 'man' ? 'Man' : says.value === 'woman' ? 'Woman' : null) : null;
       if (pub?.live) evidence.push({ kind: 'live', label: 'Live person confirmed', detail: 'A person followed movements in front of a camera. It does not say who they are.' });
       if (pub?.photo) evidence.push({ kind: 'photo', label: 'Profile photo matched', detail: 'The live person looked like this profile photo. It does not show their name, or that the photo is unedited.' });
-      if (pub?.age) evidence.push({ kind: 'age', label: 'Age checked', detail: 'A reviewer saw a document showing 18 or older. The birth date is not kept.' });
+      if (pub?.age) evidence.push({ kind: 'age', label: 'Age checked', detail: 'A document showed 18 or older, checked by software or a reviewer. The birth date is not kept.' });
       if (f.person.communityConfirmed === true) evidence.push({ kind: 'community_signal', label: 'Has mutually confirmed connections', detail: 'A relationship signal. It does not prove who this person is.' });
       for (const k of comms.rows) evidence.push({ kind: 'community', label: `Member of ${asStr(k.name)}` });
       for (const m of mutuals.rows) evidence.push({ kind: 'mutual', label: `You both know ${asStr(m.display_name)}` });

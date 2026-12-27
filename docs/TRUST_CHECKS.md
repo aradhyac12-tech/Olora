@@ -19,10 +19,22 @@
 | Account | code | controls the email or number | who they are |
 | Live person confirmed | software, or a reviewer when asked | a person followed the movements in front of a camera | who it is, name, age |
 | Profile photo matched | software, or a reviewer when asked | that live person looks like this exact profile photo | name, age, honesty, or that the photo is unedited |
-| Age checked | **reviewer only** | a document showing 18+ and a matching live face | that the document is genuine |
-| Identity reviewed | **reviewer only** | as above, and the name matches the profile name | that the document is genuine, or that the person is trustworthy |
+| Age checked | software when nothing is in doubt (see “Without a reviewer”), otherwise a reviewer | a document showing 18+ and a matching live face | that the document is genuine |
+| Identity checked | software when nothing is in doubt, otherwise a reviewer | as above, and the name matches the profile name | that the document is genuine, or that the person is trustworthy |
 
 There is no combined badge. Doubt never becomes "verified", and software never rejects anybody.
+
+## Without a reviewer (added 2026-12-28, at the owner's request)
+`AUTO_VERIFY`: `on` (default), `chip` (only a genuine chip) or `off` (always a reviewer, as before). The rule is one function, `automatic` in `trust/checks/decide.ts`; every reason it gives is shown to the reviewer.
+
+| Way | Everything below must hold |
+|---|---|
+| Both | live movements followed with an ordinary camera; 18 or older; the profile name is on the document (at least a given and a family name; middle names may be missing); the document is on no other account; no open warning; nothing refused or taken back before; no appeal; the member agreed to `checks-v2` |
+| Chip | the country's signature is valid, the chip is the same document as the page, not expired, not shown to be a copy, and its photo is the live person |
+| Pictures | taken with Olora's camera screen; printed lines with every check digit right; chosen country and kind; the birth date found a second time on the page and one more value that agrees; the printed photo is the live person; not a black-and-white copy |
+
+**What the picture way cannot do:** recognise a good forgery. Check digits can be computed by anyone, and a printed or edited document that is consistent, with the photo of the person in front of the camera, will pass. Whoever needs more sets `AUTO_VERIFY=chip`. Never call the result "genuine document".
+Software never refuses. An automatic result has no reviewer in the history, is marked “automatic” under Admin > Verification > Confirmed lately, and can be taken back there. Tested with a specimen and a chip made by OpenSSL; **not measured on real passports**, so it is not known how many go through by themselves.
 
 ## Live pictures
 Five pictures: front, three movements (left, right, closer; 12 possible orders from a secure random source), front. The next movement is told only after the last picture arrived; 40 seconds each, 4 minutes in all, each answered once (row lock), one open session per account. The SHA-256 of every picture is kept for 30 days, so the same file is refused everywhere.

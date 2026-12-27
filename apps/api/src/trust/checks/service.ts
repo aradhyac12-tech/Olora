@@ -15,7 +15,7 @@ import { BaseService, hasRole, iso, optStr, trustAudit, validIds, verificationEv
 import { ageOn, IDENTITY_VALID_MONTHS, MIN_ADULT_AGE } from '../identity.ts';
 import { matchLegalName, tokens } from '../idv/names.ts';
 import { open as unseal, seal, type Keyring } from '../sealed.ts';
-import { followed, likeness, newSteps, samePersonThroughout, verdict, type FrameFacts, type Step } from './decide.ts';
+import { automatic, type AutoMode, type DocReport, followed, likeness, newSteps, samePersonThroughout, verdict, type FrameFacts, type Step } from './decide.ts';
 import { adult, outOfDate, readZone, type Zone } from './mrz.ts';
 import { cancelledList, type CancelledList, chipPhoto, chipZone, masterList, TRUST_LIST_DAYS, verifyChip, type ChipFiles, type MasterList, type TrustStore } from './chip.ts';
 import { cancelledUrls, officialSources, type Sources } from './chipSources.ts';
@@ -24,7 +24,7 @@ import { documentClass, documentProfile, type DocProfile, type DocType } from '.
 import { readLicence } from './barcode.ts';
 import { parseYmd, utcToday, cmp } from '../idv/age.ts';
 
-export const CHECK_CONSENT = 'checks-v1';
+export const CHECK_CONSENT = 'checks-v2'; // v2: software may confirm a document by itself
 export const STEP_SECONDS = 40, SESSION_MINUTES = 4, CAPTURE_MINUTES = 60, WORK_MINUTES = 12, IMAGE_DAYS = 14, PHOTO_VALID_MONTHS = 12, MAX_FRAME_BYTES = 260 * 1024, MAX_DOC_BYTES = 1_400_000, REVIEW_AFTER_FAILURES = 2, CHIP_MINUTES = 15, DOC_SIDE = 400, IMPORTS_AT_ONCE = 2;
 export type CheckStatus = 'not_started' | 'pending' | 'processing' | 'needs_action' | 'under_review' | 'verified' | 'rejected' | 'expired' | 'revoked';
 export type Dimension = 'live' | 'photo' | 'age';
@@ -35,9 +35,9 @@ export const AGAIN_REASONS = ['picture_unclear', 'part_missing', 'document_expir
 
 export interface CheckView { status: CheckStatus; reason: string | null; verifiedAt: string | null; expiresAt: string | null; shown: boolean }
 export interface ChecksView {
-  available: { photo: boolean; document: boolean }; live: CheckView; photo: CheckView & { hasPhoto: boolean; canAskReview: boolean }; age: CheckView & { hold: boolean };
+  available: { photo: boolean; document: boolean; /** May software confirm a document by itself? */ auto: AutoMode }; live: CheckView; photo: CheckView & { hasPhoto: boolean; canAskReview: boolean }; age: CheckView & { hold: boolean };
   identity: { status: CheckStatus; reason: string | null; verifiedAt: string | null; expiresAt: string | null };
-  document: { id: string; status: string; reason: string | null; docType: string; country: string | null; wantsIdentity: boolean; canAppeal: boolean; /** Can its chip be read? */ hasChip: boolean; /** Only a clearer picture of the document is missing. */ livePassed: boolean; /** What the passport chip said, or null when it was not read. */ chip: string | null } | null;
+  document: { id: string; status: string; reason: string | null; docType: string; country: string | null; wantsIdentity: boolean; canAppeal: boolean; /** Can its chip be read? */ hasChip: boolean; /** Only a clearer picture of the document is missing. */ livePassed: boolean; /** What the passport chip said, or null when it was not read. */ chip: string | null; /** Why a person looks, where the member can do something about it. Warnings on the account are never told. */ tips: string[] } | null;
   session: { id: string; purpose: 'photo' | 'document'; status: string } | null;
 }
 export interface LiveView { id: string; status: 'open' | 'processing'; step: Step | null; n: number; of: number; expiresAt: string }
@@ -61,14 +61,20 @@ function compareName(n: string | null, zone: Zone | null): string | null {
   return a === b ? 'exact' : matchLegalName({ given: t.slice(0, -1).join(' ') || t[0] || '', family: t[t.length - 1] ?? '' }, { given: zone.given, family: zone.surname }, undefined);
 }
 
+/** Is the profile name the document's name, perhaps without middle names? At least two words, all on the document, with one of the family name and one of the given names among them. A single word, or a word the document does not have, is for a person. */
+function nameFits(n: string, zone: Zone): boolean {
+  const t = [...new Set(tokens(n))], g = tokens(zone.given), f = tokens(zone.surname); return t.length >= 2 && t.every((w) => g.includes(w) || f.includes(w)) && t.some((w) => f.includes(w)) && t.some((w) => g.includes(w));
+}
+
 export class ChecksService extends BaseService {
   private readonly vision: Vision; private readonly ring: Keyring | null; private readonly fpKey: Buffer | null; private readonly clock: () => Date; private readonly sources: Sources;
+  private readonly auto: AutoMode;
   /** Live pictures exist only here, in memory, for as long as the check needs them. */
   private readonly frames = new Map<string, { at: number; list: Buffer[] }>();
   /** Between reading the page and reading the chip: the chip's key (from the printed lines) and our one-time number. Only in memory. */
   private readonly chips = new Map<string, { at: number; caseId: string; key: ChipKey | null; challenge: Buffer | null }>();
   private readonly working = new Set<Promise<void>>(); private readonly proofs: PictureProofs | null; private importing = 0;
-  constructor(pool: SocialPool, o: { vision: Vision; keyring: Keyring | null; fingerprintKey: Buffer | null; logger?: Logger; clock?: () => Date; sources?: Sources }) { super(pool, o.logger); this.vision = o.vision; this.ring = o.keyring; this.fpKey = o.fingerprintKey; this.clock = o.clock ?? (() => new Date()); this.sources = o.sources ?? officialSources; this.proofs = o.keyring ? new PictureProofs(o.keyring, this.clock) : null; }
+  constructor(pool: SocialPool, o: { vision: Vision; keyring: Keyring | null; fingerprintKey: Buffer | null; logger?: Logger; clock?: () => Date; sources?: Sources; /** May software confirm a document when nothing is in doubt? */ auto?: AutoMode }) { super(pool, o.logger); this.auto = o.auto ?? 'off'; this.vision = o.vision; this.ring = o.keyring; this.fpKey = o.fingerprintKey; this.clock = o.clock ?? (() => new Date()); this.sources = o.sources ?? officialSources; this.proofs = o.keyring ? new PictureProofs(o.keyring, this.clock) : null; }
   /** Tests and shutdown: waits for pictures being looked at. */
   async settled(): Promise<void> { while (this.working.size) await Promise.all([...this.working]); }
 
@@ -123,9 +129,9 @@ export class ChecksService extends BaseService {
       let identity: ChecksView['identity'] = { status: i ? (lapsed ? 'expired' : ID[asStr(i.status)] ?? 'not_started') : 'not_started', reason: optStr(i?.reason_code), verifiedAt: i?.status === 'verified' ? iso(i.verified_at) : null, expiresAt: i?.status === 'verified' ? iso(i.expires_at) : null };
       if (identity.status !== 'verified' && d?.wants_identity === true && (open || d.status === 'needs_action')) identity = { status: d.status === 'capturing' ? 'pending' : asStr(d.status) as CheckStatus, reason: optStr(d.reason_code), verifiedAt: null, expiresAt: null };
       const age = of('age'), rejected = d?.status === 'rejected';
-      return ok({ available: { photo: this.vision.configured, document: this.documents && current },
+      return ok({ available: { photo: this.vision.configured, document: this.documents && current, auto: this.auto },
         live: view(of('live')), photo: { ...view(of('photo')), hasPhoto: !!avatar.rows[0], canAskReview: await this.mayAskReview(c, userId) }, age: { ...view(age), hold: age?.age_hold === true }, identity,
-        document: d ? { id: asStr(d.id), status: asStr(d.status), reason: optStr(d.reason_code), docType: asStr(d.doc_type), country: optStr(d.issuing_country), hasChip: documentProfile(optStr(d.issuing_country) ?? '', asStr(d.doc_type))?.chip === true, wantsIdentity: d.wants_identity === true, canAppeal: rejected && !d.appeal_note, livePassed: (d.report as { livePassed?: boolean }).livePassed === true, chip: open && typeof (d.report as { chip?: string }).chip === 'string' ? (d.report as { chip: string }).chip : null } : null,
+        document: d ? { id: asStr(d.id), status: asStr(d.status), reason: optStr(d.reason_code), docType: asStr(d.doc_type), country: optStr(d.issuing_country), hasChip: documentProfile(optStr(d.issuing_country) ?? '', asStr(d.doc_type))?.chip === true, wantsIdentity: d.wants_identity === true, canAppeal: rejected && !d.appeal_note, livePassed: (d.report as { livePassed?: boolean }).livePassed === true, chip: open && typeof (d.report as { chip?: string }).chip === 'string' ? (d.report as { chip: string }).chip : null, tips: open ? ((d.report as { person?: string[] }).person ?? []).filter((t) => ['name_differs', 'not_camera', 'page_unclear', 'lines_unclear', 'face_unclear'].includes(t)) : [] } : null,
         session: s ? { id: asStr(s.id), purpose: asStr(s.purpose) as 'photo' | 'document', status: asStr(s.status) } : null });
     });
   }
@@ -361,15 +367,47 @@ export class ChecksService extends BaseService {
       const unclear = f.sidesAlike || (f.linesInFront && !f.portrait) ? 'wrong_side' : !zone && profile.barcode ? 'barcode_unreadable' : !zone && (profile.lines === 'always' || z.ok === false && z.reason === 'zone_unclear') ? 'lines_unreadable' : !f.portrait || (f.portraitPoor && likeness(f.toSelfie) !== 'yes') ? 'portrait_unclear' : null;
       if (unclear) this.log.info('checks.document.unclear', { code: unclear, tries, lines: z.ok ? 'read' : z.reason, portrait: f.portrait, poor: f.portraitPoor === true }); if (unclear && tries < 2) { await c.query(`UPDATE review_cases SET status = 'capturing', reason_code = $2, report = report || jsonb_build_object('again', $3::int), created_at = now() WHERE id = $1`, [caseId, unclear, tries + 1]); await age('needs_action', unclear); return ok(null); }
       const typed = this.readName(k), same = zone ? await this.print(c, userId, this.printOf(zone)) : false;
-      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : profile.lines === 'none' ? 'none' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compareName(typed, zone), profileName: compareName(asStr(u.rows[0]!.display_name), zone), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), usedElsewhere: same, live: had.live ?? 'followed', source: !zone ? 'none' : zone.format === 'AAMVA' ? 'barcode' : 'lines', ...(zone ? { stateSame: sameState(zone.country, profile.country), kindSame: this.zoneClass(zone) === documentClass(profile.type) } : {}), printed: f.printed ?? null, colourless: f.colourless === true, secondPhoto: f.secondPhoto ?? 'none', tilted: f.tilted ?? 'none', ...(f.sidesAlike ? { sidesAlike: true } : {}), // a poor printed photo is "cannot tell", never "someone else"
+      const isAdult = zone ? adult(zone, this.clock()) : null, report = { lines: zone ? 'read' : z.ok ? 'read' : profile.lines === 'none' ? 'none' : z.reason === 'no_zone' ? 'none' : 'unclear', adult: isAdult, legalName: compareName(typed, zone), profileName: compareName(asStr(u.rows[0]!.display_name), zone), portrait: !f.portrait ? 'none' : f.portraitPoor && likeness(f.toSelfie) !== 'yes' ? 'poor' : likeness(f.toSelfie), nameFits: zone ? nameFits(asStr(u.rows[0]!.display_name), zone) : false, usedElsewhere: same, live: had.live ?? 'followed', source: !zone ? 'none' : zone.format === 'AAMVA' ? 'barcode' : 'lines', ...(zone ? { stateSame: sameState(zone.country, profile.country), kindSame: this.zoneClass(zone) === documentClass(profile.type) } : {}), printed: f.printed ?? null, colourless: f.colourless === true, secondPhoto: f.secondPhoto ?? 'none', tilted: f.tilted ?? 'none', ...(f.sidesAlike ? { sidesAlike: true } : {}), // a poor printed photo is "cannot tell", never "someone else"
         ...(this.fpKey ? zone ? { dob: this.dobCode(caseId, zone.dob) } : { dates: [...new Set((f.dates ?? []).slice(0, 40).map((d) => this.dobCode(caseId, d)))] } : {}) };
       await c.query(`UPDATE review_cases SET status = 'under_review', report = $2::jsonb, reason_code = NULL, submitted_at = now(), delete_images_at = now() + make_interval(days => $3::int) WHERE id = $1`, [caseId, JSON.stringify(report), IMAGE_DAYS]);
       await age('under_review', null, isAdult === false ? true : undefined); // a document that says "under 18" closes everything involving other members at once; a person then decides
       if (zone && profile.chip) { const two = (n: number) => String(n % 100).padStart(2, '0'), day = (d: { y: number; m: number; d: number }) => two(d.y) + two(d.m) + two(d.d); this.chips.set(userId, { at: Date.now(), caseId, key: { number: zone.number, dob: day(zone.dob), expiry: day(zone.expiry) }, challenge: null }); }
-      await this.tellReviewers(c, caseId, userId);
+      if (!(await this.byItself(c, userId, caseId))) await this.tellReviewers(c, caseId, userId);
       return ok(null);
     });
   }
+  // ------------------------------------------------------------------ confirming: the same two steps for a reviewer and for software
+  /** One document confirms one account. Asked now, not of the report: the other account may have been confirmed after this case was read. Null = done. */
+  private async confirmAge(c: PgQueryable, k: Row, actorId: string | null): Promise<'IDENTITY_TAKEN' | 'INVALID_STATE' | null> {
+    const userId = asStr(k.user_id);
+    await c.query(`UPDATE document_prints o SET approved = false FROM document_prints p WHERE p.user_id = $1 AND p.created_at >= $2 AND o.fingerprint = p.fingerprint AND o.user_id <> p.user_id AND o.approved AND NOT ${HOLDS}`, [userId, k.created_at]);
+    const print = await c.query(`UPDATE document_prints p SET approved = true WHERE p.user_id = $1 AND p.created_at >= $2 AND NOT EXISTS (SELECT 1 FROM document_prints o WHERE o.fingerprint = p.fingerprint AND o.approved AND o.user_id <> p.user_id) RETURNING 1`, [userId, k.created_at]);
+    if (!print.rows[0]) return (await c.query(`SELECT 1 FROM document_prints WHERE user_id = $1 AND created_at >= $2 LIMIT 1`, [userId, k.created_at])).rows[0] ? 'IDENTITY_TAKEN' : 'INVALID_STATE';
+    const a = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = 'age'`, [userId]); if (a.rows[0]?.status !== 'verified') await this.set(c, userId, 'age', 'verified', { method: 'document_review', hold: false, event: 'approve', actor: actorId }); return null;
+  }
+  private async confirmIdentity(c: PgQueryable, k: Row, name: string, actorId: string | null): Promise<void> {
+    const userId = asStr(k.user_id), i = await c.query(`SELECT status FROM identity_checks WHERE user_id = $1 FOR UPDATE`, [userId]), from = i.rows[0] ? asStr(i.rows[0].status) : 'none';
+    await c.query(`INSERT INTO identity_checks (user_id, status, method, checks, verified_name, reviewer_id, requested_at, decided_at, verified_at, expires_at) VALUES ($1,'verified','document_photo_review', ARRAY['document_photo_reviewed','selfie_matches_document','name_matches_profile'] || $6::text[], $2, $3, $4, now(), now(), now() + make_interval(months => $5::int))
+      ON CONFLICT (user_id) DO UPDATE SET status = 'verified', method = EXCLUDED.method, provider = NULL, checks = EXCLUDED.checks, verified_name = EXCLUDED.verified_name, reviewer_id = EXCLUDED.reviewer_id, reason_code = NULL, decided_at = now(), verified_at = now(), expires_at = EXCLUDED.expires_at, updated_at = now()`, [userId, name, actorId, k.submitted_at, IDENTITY_VALID_MONTHS, actorId ? [] : ['by_software']]);
+    await verificationEvent(c, { userId, dimension: 'identity', event: 'approve', from, to: 'verified', actorId });
+  }
+  /** Confirms a waiting document case without a reviewer when `automatic` finds nothing in doubt. True when it did. Otherwise the case keeps why not, for the reviewer. */
+  private async byItself(c: PgQueryable, userId: string, caseId: string): Promise<boolean> {
+    if (this.auto === 'off' || !this.fpKey) return false;
+    const k = (await c.query(`SELECT * FROM review_cases WHERE id = $1 FOR UPDATE`, [caseId])).rows[0] as Row | undefined; if (!k || k.status !== 'under_review' || k.consent_version !== CHECK_CONSENT) return false; // whoever agreed to the older text was told that a person decides
+    const x = (await c.query(`SELECT u.display_name, u.account_status = 'active' AND NOT wcim_suspended(u.id) AS fine, (SELECT count(*) FROM case_files f WHERE f.case_id = $2 AND f.kind IN ('document','document_back') AND f.source IS DISTINCT FROM 'camera_capture') = 0 AS camera,
+        EXISTS (SELECT 1 FROM trust_checks t WHERE t.user_id = u.id AND t.dimension = 'age' AND t.age_hold) OR EXISTS (SELECT 1 FROM review_cases r WHERE r.user_id = u.id AND r.kind = 'document' AND r.status = 'rejected') OR EXISTS (SELECT 1 FROM verification_events e WHERE e.user_id = u.id AND e.dimension IN ('age','identity') AND e.to_status IN ('revoked','rejected')) AS history,
+        EXISTS (SELECT 1 FROM integrity_signals s WHERE s.user_id = u.id AND s.seen_at IS NULL AND s.kind NOT IN ('repeated_failures','similar_photo','photo_changed_after_check')) AS warned FROM users u WHERE u.id = $1`, [userId, caseId])).rows[0] as Row;
+    const v = automatic(k.report as DocReport, { wantsIdentity: k.wants_identity === true, camera: x.camera === true, history: x.history === true || !!k.appeal_note || x.fine !== true, warned: x.warned === true }, this.auto);
+    const later = async (why: string[]): Promise<false> => { await c.query(`UPDATE review_cases SET report = report || jsonb_build_object('person', $2::jsonb) WHERE id = $1`, [caseId, JSON.stringify(why)]); return false; };
+    if ('why' in v) return later(v.why);
+    await c.query('SAVEPOINT by_itself'); let taken: unknown = null; try { taken = await this.confirmAge(c, k, null); } catch (e) { if ((e as { code?: string }).code !== '23505') throw e; taken = 'IDENTITY_TAKEN'; } // two accounts, one document, the same moment
+    if (taken) { await c.query('ROLLBACK TO SAVEPOINT by_itself'); return later(['used_elsewhere']); }
+    if (k.wants_identity === true) await this.confirmIdentity(c, k, asStr(x.display_name), null);
+    await c.query(`UPDATE review_cases SET status = 'approved', decided_at = now(), report = (report - 'dob' - 'dates' - 'person') || jsonb_build_object('auto', $2::text) WHERE id = $1`, [caseId, v.by]); // a database trigger deletes the pictures and the typed name now
+    await trustAudit(c, 'check_approved', null, 'review_case', caseId, { kind: 'document', from: 'under_review', to: 'approved', by: v.by }); await notify(c, 'check_decided', userId, caseId); return true;
+  }
+
   /** Remembers a document as a keyed one-way code. True when another account used the same one. */
   private async print(c: PgQueryable, userId: string, fp: string): Promise<boolean> {
     if (!this.fpKey) return false;
@@ -394,7 +432,7 @@ export class ChecksService extends BaseService {
     return { age: l ? (this.clock().getTime() - new Date(iso(l.loaded_at)!).getTime()) / 86_400_000 : null, issuers: async (land) => (await this.pool.query(`SELECT der FROM chip_trust WHERE country = $1 LIMIT 60`, [land])).rows.map((r) => r.der as Buffer),
       cancelled: async (key, serial) => { const r = (await this.pool.query(`SELECT COALESCE(next_at, issued_at + interval '90 days') > now() AS current, EXISTS (SELECT 1 FROM chip_revoked x WHERE x.key_sha256 = l.key_sha256 AND x.serial = $2) AS revoked FROM chip_crl l WHERE l.key_sha256 = $1`, [key, serial])).rows[0]; return { revoked: r?.revoked === true, current: r?.current === true }; } };
   }
-  /** The bytes from the chip. They are looked at once and never stored; the case keeps coded results. A reviewer still decides. */
+  /** The bytes from the chip. They are looked at once and never stored; the case keeps coded results. If the country's signature, the face and the name all agree, the case is confirmed at once; otherwise a reviewer decides. */
   async submitChip(userId: string, f: ChipFiles): Promise<Out<{ result: string }>> {
     if (!validIds(userId)) return fail('NOT_FOUND'); const m = this.chips.get(userId); if (!m?.challenge || Date.now() - m.at > CHIP_MINUTES * 60_000 || !this.fpKey) return fail('INVALID_STATE'); const challenge = m.challenge; m.challenge = null; // one answer for one number
     let missing = false; const store = await this.trust().catch((e): TrustStore => { if (!missingTable(e)) throw e; missing = true; return { age: null, issuers: async () => [], cancelled: async () => ({ revoked: false, current: false }) }; }), now = this.clock();
@@ -411,11 +449,11 @@ export class ChecksService extends BaseService {
         Object.assign(add, { chipSame: same, chipFace: face, chipOriginal: v.original, chipCancelledChecked: v.cancelledChecked, chipCountry: v.country, chipExpired: outOfDate(z, now) });
         if (same !== false) { // the same passport as in the picture, or a page nobody could read: the chip's word counts
           const isAdult = adult(z, now); Object.assign(add, { adult: isAdult, dob: this.dobCode(m.caseId, z.dob) });
-          if (!read) { const u = await c.query(`SELECT display_name FROM users WHERE id = $1`, [userId]); Object.assign(add, { usedElsewhere: await this.print(c, userId, this.printOf(z)), legalName: compareName(this.readName(k), z), profileName: compareName(asStr(u.rows[0]!.display_name), z) }); }
+          if (!read) { const u = await c.query(`SELECT display_name FROM users WHERE id = $1`, [userId]); Object.assign(add, { usedElsewhere: await this.print(c, userId, this.printOf(z)), legalName: compareName(this.readName(k), z), profileName: compareName(asStr(u.rows[0]!.display_name), z), nameFits: nameFits(asStr(u.rows[0]!.display_name), z) }); }
           if (!isAdult) { await this.set(c, userId, 'age', 'under_review', { hold: true, event: 'sent_to_reviewer' }); }
         }
       }
-      await c.query(`UPDATE review_cases SET report = report || $2::jsonb WHERE id = $1`, [m.caseId, JSON.stringify(add)]); if (result === 'genuine') this.chips.delete(userId); return ok({ result });
+      await c.query(`UPDATE review_cases SET report = report || $2::jsonb WHERE id = $1`, [m.caseId, JSON.stringify(add)]); if (result === 'genuine') { this.chips.delete(userId); await this.byItself(c, userId, m.caseId); } return ok({ result });
     });
   }
   async trustList(actorId: string): Promise<Out<TrustListView | null>> {
@@ -487,17 +525,17 @@ export class ChecksService extends BaseService {
 
   // ------------------------------------------------------------------ reviewers
   private item(r: Row, actorId: string): CaseItem { return { id: asStr(r.id), kind: asStr(r.kind) as 'photo' | 'document', displayName: asStr(r.display_name), username: optStr(r.username), docType: optStr(r.doc_type), country: optStr(r.issuing_country), wantsIdentity: r.wants_identity === true, submittedAt: iso(r.submitted_at)!, mine: r.reviewer_id === actorId, taken: r.reviewer_id !== null, escalated: r.escalated === true, appeal: r.appeal_note !== null }; }
-  async queue(actorId: string): Promise<Out<{ cases: CaseItem[]; signals: Array<{ id: number; kind: string; n: number; displayName: string; username: string | null; at: string }>; approved: Array<{ userId: string; displayName: string; username: string | null; dimension: Dimension; at: string }>; /** The reviewer's own case, which someone else has to decide. */ own: { waiting: number; otherReviewers: number } } | null>> {
+  async queue(actorId: string): Promise<Out<{ cases: CaseItem[]; signals: Array<{ id: number; kind: string; n: number; displayName: string; username: string | null; at: string }>; approved: Array<{ userId: string; displayName: string; username: string | null; dimension: Dimension; at: string; /** Confirmed by software: a second look is worth it. */ auto: boolean }>; /** The reviewer's own case, which someone else has to decide. */ own: { waiting: number; otherReviewers: number } } | null>> {
     if (!validIds(actorId)) return fail('NOT_FOUND');
     return this.guard('checks.queue', async () => {
       if (!(await hasRole(this.pool, actorId, 'identity_reviewer'))) return fail('NOT_FOUND');
       try {
         const admin = await hasRole(this.pool, actorId, 'admin'), k = await this.pool.query(`SELECT k.*, u.display_name, u.username FROM review_cases k JOIN users u ON u.id = k.user_id WHERE k.status = 'under_review' AND k.delete_images_at > now() AND k.user_id <> $1 AND (NOT k.escalated OR $2 OR k.reviewer_id = $1) ORDER BY k.submitted_at LIMIT 100`, [actorId, admin]);
         const s = await this.pool.query(`SELECT s.id, s.kind, s.n, s.last_at, u.display_name, u.username FROM integrity_signals s JOIN users u ON u.id = s.user_id WHERE s.seen_at IS NULL AND s.user_id <> $1 ORDER BY s.last_at DESC LIMIT 50`, [actorId]);
-        const a = await this.pool.query(`SELECT t.user_id, t.dimension, t.verified_at, u.display_name, u.username FROM trust_checks t JOIN users u ON u.id = t.user_id WHERE t.status = 'verified' AND t.user_id <> $1 ORDER BY t.verified_at DESC LIMIT 20`, [actorId]);
+        const a = await this.pool.query(`SELECT t.user_id, t.dimension, t.verified_at, u.display_name, u.username, t.dimension = 'age' AND (SELECT r.report ? 'auto' FROM review_cases r WHERE r.user_id = t.user_id AND r.kind = 'document' AND r.status = 'approved' ORDER BY r.decided_at DESC LIMIT 1) IS TRUE AS auto FROM trust_checks t JOIN users u ON u.id = t.user_id WHERE t.status = 'verified' AND t.user_id <> $1 ORDER BY t.verified_at DESC LIMIT 20`, [actorId]);
         const own = (await this.pool.query(`SELECT (SELECT count(*)::int FROM review_cases WHERE user_id = $1 AND status = 'under_review' AND delete_images_at > now()) AS waiting, (SELECT count(DISTINCT s.user_id)::int FROM staff_roles s JOIN users u ON u.id = s.user_id WHERE s.role IN ('admin','identity_reviewer') AND s.user_id <> $1 AND u.account_status = 'active') AS others`, [actorId])).rows[0]!;
         return ok({ own: { waiting: Number(own.waiting), otherReviewers: Number(own.others) }, cases: k.rows.map((r) => this.item(r as Row, actorId)), signals: s.rows.map((r) => ({ id: Number(r.id), kind: asStr(r.kind), n: Number(r.n), displayName: asStr(r.display_name), username: optStr(r.username), at: iso(r.last_at)! })),
-          approved: a.rows.map((r) => ({ userId: asStr(r.user_id), displayName: asStr(r.display_name), username: optStr(r.username), dimension: asStr(r.dimension) as Dimension, at: iso(r.verified_at)! })) });
+          approved: a.rows.map((r) => ({ userId: asStr(r.user_id), displayName: asStr(r.display_name), username: optStr(r.username), dimension: asStr(r.dimension) as Dimension, at: iso(r.verified_at)!, auto: r.auto === true })) });
       } catch (e) { if (missingTable(e)) return ok(null); throw e; }
     });
   }
@@ -564,16 +602,10 @@ export class ChecksService extends BaseService {
       }
       if (years < MIN_ADULT_AGE) { await this.set(c, userId, 'age', 'rejected', { reason: 'under_18', hold: true, event: 'reject', actor: actorId }); await ended('under_18'); return close('rejected', 'under_18'); }
       if (rep.adult === false && !admin) return fail('INVALID_STATE'); // the printed lines say otherwise: an administrator has to settle that
-      await c.query(`UPDATE document_prints o SET approved = false FROM document_prints p WHERE p.user_id = $1 AND p.created_at >= $2 AND o.fingerprint = p.fingerprint AND o.user_id <> p.user_id AND o.approved AND NOT ${HOLDS}`, [userId, k.created_at]);
-      const print = await c.query(`UPDATE document_prints p SET approved = true WHERE p.user_id = $1 AND p.created_at >= $2 AND NOT EXISTS (SELECT 1 FROM document_prints o WHERE o.fingerprint = p.fingerprint AND o.approved AND o.user_id <> p.user_id) RETURNING 1`, [userId, k.created_at]);
-      if (!print.rows[0]) return fail((await c.query(`SELECT 1 FROM document_prints WHERE user_id = $1 AND created_at >= $2 LIMIT 1`, [userId, k.created_at])).rows[0] ? 'IDENTITY_TAKEN' : 'INVALID_STATE'); // one document confirms one account. Asked now, not of the report: the other account may have been confirmed after this case was read
-      const a = await c.query(`SELECT status FROM trust_checks WHERE user_id = $1 AND dimension = 'age'`, [userId]); if (a.rows[0]?.status !== 'verified') await this.set(c, userId, 'age', 'verified', { method: 'document_review', hold: false, event: 'approve', actor: actorId });
+      const refused = await this.confirmAge(c, k, actorId); if (refused) return fail(refused);
       if (k.wants_identity === true && d.identity === true) {
         if (!d.confirmed.includes('name_matches_profile') || d.expectedName !== k.display_name) return fail('INVALID_STATE'); // the name changed, or was not compared
-        const i = await c.query(`SELECT status FROM identity_checks WHERE user_id = $1 FOR UPDATE`, [userId]), from = i.rows[0] ? asStr(i.rows[0].status) : 'none';
-        await c.query(`INSERT INTO identity_checks (user_id, status, method, checks, verified_name, reviewer_id, requested_at, decided_at, verified_at, expires_at) VALUES ($1,'verified','document_photo_review', ARRAY['document_photo_reviewed','selfie_matches_document','name_matches_profile'], $2, $3, $4, now(), now(), now() + make_interval(months => $5::int))
-          ON CONFLICT (user_id) DO UPDATE SET status = 'verified', method = EXCLUDED.method, provider = NULL, checks = EXCLUDED.checks, verified_name = EXCLUDED.verified_name, reviewer_id = EXCLUDED.reviewer_id, reason_code = NULL, decided_at = now(), verified_at = now(), expires_at = EXCLUDED.expires_at, updated_at = now()`, [userId, asStr(k.display_name), actorId, k.submitted_at, IDENTITY_VALID_MONTHS]);
-        await verificationEvent(c, { userId, dimension: 'identity', event: 'approve', from, to: 'verified', actorId });
+        await this.confirmIdentity(c, k, asStr(k.display_name), actorId);
       } else await ended('name_mismatch');
       return close('approved', null);
     }, fail('IDENTITY_TAKEN'));
