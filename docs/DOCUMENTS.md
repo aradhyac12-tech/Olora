@@ -44,17 +44,20 @@ For people who do not have the document with them. It is the same check, case, s
 2. The answer is a plain JPEG, hints (small, blurred, dark, reflection) and a **sealed note**. The server keeps nothing at this point.
 3. The picture and its note go into the existing document request. The note is opened only for the same member, the same side and the same SHA-256, for two hours.
 
-**Camera pictures** get a ticket when Olora's camera opens (one use, ten minutes) and are named by SHA-256 the moment they are taken. **Without a valid note a picture counts as `gallery_import`** and the reviewer reads "Not known". `fromFile` and `edited` from older apps are accepted and ignored.
+**Camera pictures** get a ticket when Olora's camera opens (one use, ten minutes) and are named by SHA-256 the moment they are taken. A ticket counts for one picture and a note for one case; that is remembered in the database (`rate_limit_buckets`, one-way codes only), so it also holds after a restart and with several servers. The same request sent again gets the same answer. **Without a valid note a picture counts as `gallery_import`** and the reviewer reads "Not known". `fromFile` and `edited` from older apps are accepted and ignored.
 
 **What the note cannot do:** a changed app can still push a file through the camera way. No web page or ordinary app can prove that a lens saw a document. So a camera note never confirms anything either; the live pictures and the reviewer do.
 
 | Limit | Value |
 |---|---|
 | Pixels before opening | JPEG 64, PNG 40, WebP 25, HEIC 17 million. The phone makes larger photos smaller first where it can |
+| Memory a file may ask for | 120 MB for the whole picture. Progressive JPEG (about 40 million pixels, 20 million with full colour), JPEG with separate colour scans, and interlaced or 16-bit interlaced PNG are measured from their header, read the way the decoder reads it. A header that cannot be followed counts as the most the picture could need, never as ordinary. HEIC library: 200 MB. More than that: "too large", and the phone makes a smaller copy by itself |
 | Shortest side afterwards | 400 px; below 700 px only a hint |
-| At the same time | two uploads in memory, one picture opened |
+| At the same time | four uploads being received, two waiting, one picture opened. The fifth is told "busy" before it is read |
 | Measured in this workspace (not on Render) | highest memory of the opener process: 144 MB for a 50 megapixel JPEG, 204 MB for a 12 megapixel HEIC; 0.1 to 1 second on a fast processor. Render's free plan has far less processor time, so expect several seconds |
 
+- **Before 2026-12-27** a 2 MB progressive JPEG took 488 MB and a 0.3 MB PNG 449 MB. Now at most 265 MB in the same test (tests: `pictures.unit.test.ts`).
+- **Android 7 and 8** have no `ImageDecoder`: the plugin opens the photo at a half or a quarter with `BitmapFactory` and turns it upright. Not tried on a phone.
 - **Cut-off documents are not detected.** The form asks the member to look at the four corners.
 - Front and back alike, or swapped: asked for again, at most twice, then a person looks. The very same file on both sides is refused; the same file waiting on another account is a signal for the reviewer.
 - A photo that lost its data in a messenger is normal and never a reason to refuse. "Names an editing program" is easy to remove, so its absence means nothing.

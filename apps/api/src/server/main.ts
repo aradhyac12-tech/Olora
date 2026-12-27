@@ -52,10 +52,12 @@ for (const w of urlWarnings(cfg.databaseUrl)) logger.warn('db.config.warning', {
 // Probe once at boot so a bad DATABASE_URL shows up as ONE clear log line instead of silent "Server error." on every request. Does not stop the server.
 const boot = await probeDb(pool);
 if (boot.ok) logger.info('db.probe.ok'); else logger.error('db.probe.failed', { reason: boot.reason, errCode: boot.code, hint: DB_HINTS[boot.reason], ...(boot.missing ? { missing: boot.missing.join('; ') } : {}) });
+// One line for each missing object, in the words of the other migration check below.
+if (!boot.ok) for (const m of boot.missing ?? []) { const [migration, object] = m.split(': '); logger.error('db.migration_missing', { migration: migration!, object: object ?? '', hint: `apply database/migrations/${migration}.sql, then restart` }); }
 const service = new IntroductionService(pool, { logger });
 const auth = new AuthService(pool, { logger, oauthVerifier: cfg.supabase ? supabaseVerifier(cfg.supabase) : undefined, adminEmails: cfg.adminEmails });
 // People who signed in with Google before their address was listed.
-if (boot.ok) await grantListedAdmins(pool, cfg.adminEmails).then((n) => { if (n) logger.info('admin.granted', { count: n }); }, (e) => logger.error('admin.grant.failed', errFields(e)));
+if (boot.ok || boot.missing) await grantListedAdmins(pool, cfg.adminEmails).then((n) => { if (n) logger.info('admin.granted', { count: n }); }, (e) => logger.error('admin.grant.failed', errFields(e)));
 if (cfg.adminEmails.length === 0) logger.warn('admin.none_listed', { hint: 'Set ADMIN_EMAILS to the Google address of each administrator' });
 const search = new SearchService(pgSearchDeps(pool));
 const connections = new ConnectionService(pool, { logger });
@@ -65,6 +67,9 @@ const limiter = new PgRateLimiter(pool);
 const strengthSvc = new StrengthService(pool, logger);
 const social = { policy: new PolicyService(pool, { logger }), inbox: new InboxService(pool, { logger }), strength: strengthSvc, tree: new TreeService(pool, strengthSvc), usernames: new UsernameService(pool, { logger }), instagram, connections, profile: new ProfileService(pool, { logger }), safety, account: new AccountService(pool, { logger }), intro: service, search, limiter,
   trust: buildTrust(pool, trustCfg, { connections, safety, intro: service, search, logger }) };
+const pictures = trustCfg.vision?.configured === true, sealKey = !!(trustCfg.evidenceKeyring ?? trustCfg.evidenceKey), twiceKey = !!trustCfg.idv?.fingerprintKey;
+logger.info('checks.config', { pictures, evidenceKey: sealKey, fingerprintKey: twiceKey, documents: pictures && sealKey && twiceKey }); // only whether each setting is there, never its value
+if (pictures && !(sealKey && twiceKey)) logger.error('checks.documents_off', { missing: [sealKey ? '' : 'EVIDENCE_ENCRYPTION_KEY', twiceKey ? '' : 'IDV_FINGERPRINT_KEY'].filter(Boolean).join(', '), hint: 'Document checks are not offered until these are set on the server. Never replace a key that was used before.' });
 logger.info('trust.config', { mailProvider: trustCfg.mailer.name, identityReview: social.trust.capabilities.identityReview, requireVerifiedContact: trustCfg.requireVerifiedContact });
 const accountSecurity = new AccountSecurityService(pool, trustCfg.mailer, auth, { logger, passwordSignup: cfg.passwordSignup, appBaseUrl: trustCfg.appBaseUrl });
 const security = { security: accountSecurity, passkeys: new PasskeyService(accountSecurity, auth, passkeyCfg, { logger }) };

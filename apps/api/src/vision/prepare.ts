@@ -3,8 +3,9 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import sharp, { type Sharp } from 'sharp';
+import sharp, { type Metadata, type Sharp } from 'sharp';
 import { pictureKind, type PictureKind } from './kind.ts';
+import { jpegHeld } from './size.ts';
 
 /** Part of the picture to keep, as shares of its width and height, after turning. */
 export interface Cut { x: number; y: number; w: number; h: number }
@@ -12,8 +13,18 @@ export type PictureProblem = 'unsupported' | 'corrupt' | 'too_small' | 'too_larg
 export type PictureIssue = 'small' | 'blurry' | 'dark' | 'glare';
 export type Prepared = { ok: true; jpeg: Buffer; kind: PictureKind; /** Size of the file that arrived, as shown upright. */ from: { width: number; height: number }; width: number; height: number; upright: boolean; smaller: boolean; /** The file names a picture program. */ program: boolean; issues: PictureIssue[] } | { ok: false; problem: PictureProblem };
 
-/** Pixels each kind may have before it is opened. JPEG and PNG are read in strips, the other two need the whole picture in memory. */
+/** Pixels each kind may have before it is opened. Ordinary JPEG and PNG are read in strips, the other two need the whole picture in memory. */
 const PIXELS: Record<PictureKind, number> = { jpeg: 64_000_000, png: 40_000_000, webp: 25_000_000, heic: 17_000_000 };
+/** Pixels alone do not say how much memory a file needs: progressive JPEG and interlaced PNG must be held whole, 16-bit PNG twice as large. Above this the phone is asked for a smaller copy.
+ *  The API and this process share 512 MB on the server, so a file that asks for more would stop Olora for everybody. */
+const HELD = 120_000_000;
+/** Where our own reading of a JPEG header fails, or says less than the decoder's own "progressive", the most it could need counts, never "ordinary". */
+function heldWhole(kind: PictureKind, file: Buffer, m: Metadata): number {
+  const pixels = m.width! * m.height!, channels = m.channels ?? 4; if (kind === 'png') return m.isProgressive ? pixels * channels * (m.depth === 'ushort' ? 2 : 1) : 0;
+  if (kind !== 'jpeg') return 0; const own = jpegHeld(file); return own === null || (m.isProgressive && own < pixels * 2) ? pixels * channels * 2 : own;
+}
+/** The most memory the HEIC library may take. Its files can hold a larger picture inside than the outside says; the library then fails instead of the server. */
+export const HEIC_MEMORY = { most: 200_000_000 };
 const LONG = 2000, OUT_PIXELS = 3_000_000, WORK_PIXELS = 12_000_000, OUT_BYTES = 1_300_000; export const MIN_SIDE = 400;
 const PROGRAM = /photoshop|snapseed|picsart|canva\.com|GIMP \d|trainedAlgorithmicMedia|midjourney|stable.diffusion/i;
 /** How much smaller: as small as the part that is kept allows, so that a small document in a large photograph keeps its detail. */
@@ -25,6 +36,10 @@ type Plane = { width: number; height: number; stride: number; data: Uint8Array }
 type Heif = { HeifDecoder: new () => { decode(b: Uint8Array): Array<{ handle: unknown; get_width(): number; get_height(): number }>; free?(): void }; heif_image_handle_is_primary_image(h: unknown): number | boolean; heif_js_decode_image2(h: unknown, s: unknown, c: unknown): { image: unknown; channels?: Plane[] } | null; heif_image_release(i: unknown): void; heif_colorspace: Record<string, unknown>; heif_chroma: Record<string, unknown>; ready?: Promise<unknown> };
 /** HEIC, as iPhones and some Samsung phones save it. The library already turns it upright. The colour parts are averaged down directly, so the full picture never exists as colours in memory. */
 async function heic(b: Uint8Array, cut: Cut | null): Promise<Raw | PictureProblem> {
+  const M = WebAssembly.Memory.prototype, grow = M.grow; let full = false; M.grow = function (this: WebAssembly.Memory, n: number): number { if (this.buffer.byteLength + n * 65_536 > HEIC_MEMORY.most) { full = true; throw new RangeError('memory'); } return grow.call(this, n); };
+  try { const r = await openHeic(b, cut); return r === 'corrupt' && full ? 'too_large' : r; } catch (e) { if (full) return 'too_large'; throw e; } finally { M.grow = grow; }
+}
+async function openHeic(b: Uint8Array, cut: Cut | null): Promise<Raw | PictureProblem> {
   const req = createRequire(import.meta.url), dir = join(dirname(req.resolve('libheif-js/package.json')), 'libheif-wasm'), lib = (req(join(dir, 'libheif.js')) as (o: object) => Heif)({ wasmBinary: readFileSync(join(dir, 'libheif.wasm')), print() {}, printErr() {} }); if (lib.ready) await lib.ready;
   const list = new lib.HeifDecoder().decode(b); if (!list.length) return 'corrupt'; const one = list.find((i) => lib.heif_image_handle_is_primary_image(i.handle)) ?? list[0]!, W = one.get_width(), H = one.get_height();
   if (!(W > 0 && H > 0)) return 'corrupt'; if (W * H > PIXELS.heic) return 'too_large';
@@ -59,7 +74,8 @@ export async function prepare(b: Uint8Array, how: { turns?: number; cut?: Cut | 
     if (kind === 'heic') { const r = await heic(b, seenAs); if (typeof r === 'string') return { ok: false, problem: r }; ({ width: W, height: H } = r.full); ({ width: w, height: h } = r); img = sharp(r.data, { raw: { width: w, height: h, channels: 3 } }); }
     else {
       const open = { failOn: 'error', limitInputPixels: false, sequentialRead: true } as const, m = await sharp(file, open).metadata(); if (m.format !== kind || !m.width || !m.height) return { ok: false, problem: 'corrupt' }; // only the header was read so far
-      if (m.width * m.height > PIXELS[kind] || (m.pages ?? 1) > 1) return { ok: false, problem: (m.pages ?? 1) > 1 ? 'unsupported' : 'too_large' }; const side = (m.orientation ?? 1) >= 5; upright = (m.orientation ?? 1) !== 1; [W, H] = side ? [m.height, m.width] : [m.width, m.height];
+      if (m.width * m.height > PIXELS[kind] || (m.pages ?? 1) > 1) return { ok: false, problem: (m.pages ?? 1) > 1 ? 'unsupported' : 'too_large' }; if (heldWhole(kind, file, m) > HELD) return { ok: false, problem: 'too_large' };
+      const side = (m.orientation ?? 1) >= 5; upright = (m.orientation ?? 1) !== 1; [W, H] = side ? [m.height, m.width] : [m.width, m.height];
       const k = scale(W, H, seenAs); w = Math.max(1, Math.round(W * k)); h = Math.max(1, Math.round(H * k));
       const r = await sharp(file, { ...open, limitInputPixels: PIXELS[kind] }).autoOrient().flatten({ background: '#fff' }).toColourspace('srgb').resize(w, h, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true }); w = r.info.width; h = r.info.height; img = sharp(r.data, { raw: { width: w, height: h, channels: r.info.channels as 1 | 3 } });
     }

@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -30,7 +32,7 @@ import java.util.concurrent.Executors;
  */
 @CapacitorPlugin(name = "OloraGallery")
 public class OloraGalleryPlugin extends Plugin {
-    private static final int MAX_BYTES = 7_900_000, LONG_SIDE = 3200;
+    private static final int MAX_BYTES = 7_900_000, LONG_SIDE = 3200, OLD_LONG_SIDE = 4000;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private ActivityResultLauncher<PickVisualMediaRequest> picker;
     private PluginCall waiting;
@@ -76,8 +78,7 @@ public class OloraGalleryPlugin extends Plugin {
                 byte[] data = read(uri);
                 boolean smaller = data == null || heavy(data);
                 if (smaller) {
-                    if (Build.VERSION.SDK_INT < 28) { call.reject("too_large", "too_large"); return; }
-                    data = shrink(uri); // also HEIC and WebP photos with more pixels than the server opens
+                    data = Build.VERSION.SDK_INT >= 28 ? shrink(uri) : shrinkOld(uri); // also photos with more pixels than the server opens
                 }
                 JSObject r = new JSObject();
                 r.put("data", Base64.encodeToString(data, Base64.NO_WRAP));
@@ -104,12 +105,12 @@ public class OloraGalleryPlugin extends Plugin {
         }
     }
 
-    /** JPEG can be opened in strips on the server; the other kinds need the whole photo in memory there. */
+    /** More pixels than the server opens. JPEG can be read in strips there; the other kinds need the whole photo in memory. */
     private static boolean heavy(byte[] data) {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(data, 0, data.length, o);
-        return o.outMimeType != null && !"image/jpeg".equals(o.outMimeType) && (long) o.outWidth * o.outHeight > 16_000_000L && Build.VERSION.SDK_INT >= 28;
+        return o.outMimeType != null && (long) o.outWidth * o.outHeight > ("image/jpeg".equals(o.outMimeType) ? 60_000_000L : 16_000_000L);
     }
 
     /** Android opens it smaller from the start and turns it upright. */
@@ -126,6 +127,50 @@ public class OloraGalleryPlugin extends Plugin {
             b.compress(Bitmap.CompressFormat.JPEG, 92, out);
             return out.toByteArray();
         } finally { b.recycle(); }
+    }
+
+    /** Android 7 and 8 have no ImageDecoder. The photo is opened at a half, a quarter and so on, never in full, and turned upright here because the older opener does not do that. */
+    private byte[] shrinkOld(Uri uri) throws IOException {
+        ContentResolver c = getContext().getContentResolver();
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (InputStream in = c.openInputStream(uri)) { BitmapFactory.decodeStream(in, null, o); }
+        if (o.outWidth <= 0 || o.outHeight <= 0) throw new IOException("unknown");
+        int turn = 0;
+        if ("image/jpeg".equals(o.outMimeType)) try (InputStream in = c.openInputStream(uri)) {
+            if (in != null) turn = degrees(new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL));
+        } catch (IOException e) { turn = 0; } // no such note in the file
+        int sample = 1;
+        while (Math.max(o.outWidth, o.outHeight) / sample > OLD_LONG_SIDE) sample *= 2;
+        for (int tries = 0; ; tries++, sample *= 2) {
+            Bitmap b = null;
+            try {
+                BitmapFactory.Options small = new BitmapFactory.Options();
+                small.inSampleSize = sample;
+                try (InputStream in = c.openInputStream(uri)) { b = BitmapFactory.decodeStream(in, null, small); }
+                if (b == null) throw new IOException("unreadable");
+                if (turn != 0) {
+                    Matrix m = new Matrix();
+                    m.postRotate(turn);
+                    Bitmap up = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, false);
+                    if (up != b) { b.recycle(); b = up; }
+                }
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                b.compress(Bitmap.CompressFormat.JPEG, 92, out);
+                if (out.size() <= MAX_BYTES || tries >= 2) return out.toByteArray();
+            } catch (OutOfMemoryError e) {
+                if (tries >= 2) throw e; // a phone with little memory gets a smaller copy instead of an error
+            } finally { if (b != null) b.recycle(); }
+        }
+    }
+
+    private static int degrees(int orientation) {
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_ROTATE_90: return 90;
+            case ExifInterface.ORIENTATION_ROTATE_180: return 180;
+            case ExifInterface.ORIENTATION_ROTATE_270: return 270;
+            default: return 0;
+        }
     }
 
     @Override
