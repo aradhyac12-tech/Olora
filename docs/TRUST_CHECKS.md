@@ -105,7 +105,7 @@ Birth date, document number and names from a document are never written anywhere
 
 ## Running it
 - **Database:** apply `database/migrations/0058_trust_checks.sql`, then `0059_live_person.sql` (row level security is included). Until then the app shows the old Verification page.
-- **Settings:** `EVIDENCE_ENCRYPTION_KEY` and `IDV_FINGERPRINT_KEY` (both already set in production). `PHOTO_CHECKS=false` switches the photo and document checks off without a new release.
+- **Settings:** `EVIDENCE_ENCRYPTION_KEY` and `IDV_FINGERPRINT_KEY`. Both are needed for documents: without one the check is not offered. Look for `checks.config` in the start-up log (it says only whether each is there). `PHOTO_CHECKS=false` switches the photo and document checks off without a new release.
 - **Reviewers:** staff role `identity_reviewer` or `admin`. Admin > Verification. Emails tell them when a case waits. An appeal goes to somebody else when there is somebody else.
 - **Load:** pictures are read in a separate process with low priority, one job at a time, up to 6 waiting. Measured here: at most 238 MB and 3.5 seconds of processor time for a photo check. The API used 98 to 177 MB on Render on 2026-12-23, so both fit in 512 MB, without much room. Render's free plan gives 0.15 of a processor: expect roughly **25 seconds for a photo check, up to a minute for a document**, during which the rest of the API is slower. **Not measured on Render.** If the service runs out of memory, switch it off with `PHOTO_CHECKS=false`, or run it elsewhere: `vision/client.ts` has a small interface (`Vision`) for that.
 

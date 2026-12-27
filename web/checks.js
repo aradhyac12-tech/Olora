@@ -56,7 +56,7 @@
   // One side of the document. A picture comes from Olora's camera or from the gallery; the server notes which, and this page cannot change that.
   var PIC = { unsupported: 'This kind of file cannot be used. Choose a JPEG, PNG, WebP or HEIC photo.', corrupt: 'This photo is damaged and could not be opened. Choose another one.', too_small: 'This photo is too small to read. Choose a larger one, or the original instead of a forwarded copy.', too_large: 'This photo is too large. Choose a smaller copy, or take a photo.', busy: 'Many people are sending pictures right now. Try again in a moment.', offline: 'The photo was not sent. Check your connection.' };
   var LOOK = { small: 'It is quite small. The text may be hard to read.', blurry: 'It looks blurred.', dark: 'It looks dark.', glare: 'There may be a bright reflection.' };
-  function P(k) { return C.pic[k] || (C.pic[k] = { n: 0, busy: false, err: '', src: '', turns: 0, cut: null, issues: [], proof: '', ticket: '', wait: null, swap: false, crop: null, gallery: false }); }
+  function P(k) { return C.pic[k] || (C.pic[k] = { n: 0, busy: false, err: '', src: '', turns: 0, cut: null, issues: [], proof: '', ticket: '', wait: null, swap: false, crop: null, gallery: false, small: false }); }
   function dropPictures() { Object.keys(C.pic).forEach(function (k) { C.pic[k].n++; }); C.pic = {}; C.front = C.back = ''; C.tilts = []; }
   function pickers(k, label, again) {
     var sr = '<span class="sr-only">: ' + esc(label) + '</span>';
@@ -268,12 +268,13 @@
   document.addEventListener('click', function (ev) { if (ev.target && /^ck-(front|back)$/.test(ev.target.id || '') && !C.back2 && !agreed()) ev.preventDefault(); }, true); // consent comes before the first picture
   document.addEventListener('change', function (ev) {
     var m = /^ck-(front|back)$/.exec(ev.target && ev.target.id || ''), f = m && ev.target.files && ev.target.files[0]; if (!f) return; // closed without choosing: everything stays as it was
-    delete state.draft[ev.target.id]; keep(); var k = m[1], p = P(k), n = ++p.n; p.busy = true; p.err = ''; O.render();
+    delete state.draft[ev.target.id]; keep(); var k = m[1], p = P(k), n = ++p.n; p.busy = true; p.err = ''; p.small = false; O.render();
     (f.size > 7900000 ? smaller(f) : base64(f)).then(function (d) { if (n !== p.n) return; bring(k, d); p.file = f; }, function () { if (n !== p.n) return; p.busy = false; p.err = f.size > 7900000 ? 'too_large' : 'corrupt'; O.render(); });
     ev.target.value = ''; // the same file can be chosen again
   });
   function base64(f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onerror = no; r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.readAsDataURL(f); }); }
-  // Only for very large files: smaller before it is sent.
+  function asFile(d) { var s = atob(d), u = new Uint8Array(s.length); for (var i = 0; i < u.length; i++) u[i] = s.charCodeAt(i); return new Blob([u]); }
+  // Only for very large files, or when the server says that a photo needs too much memory: smaller before it is sent.
   function smaller(f) { return openPicture(f).then(function (i) { var k = Math.min(1, 3200 / Math.max(i.width, i.height)), c = document.createElement('canvas'), d; c.width = Math.round(i.width * k); c.height = Math.round(i.height * k); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); if (i.close) i.close(); d = c.toDataURL('image/jpeg', 0.92).split(',')[1]; if (!d) throw new Error('empty'); return d; }); }
   // Older iPhones do not know createImageBitmap, or not for every kind of photo: then an ordinary image opens it.
   function openPicture(f) {
@@ -284,7 +285,7 @@
   function bring(k, d, turns, cut) {
     var p = P(k), n = ++p.n, b = { side: k, file: d, consent: true }; if (turns) b.turns = turns; if (cut) b.cut = cut; p.busy = true; p.err = ''; p.crop = null; p.next = { d: d, turns: turns || 0, cut: cut || null }; O.render();
     call('POST', '/v1/checks/document/import', b).then(function (j) {
-      if (n !== p.n) return; p.busy = false; var x = j.picture, f = p.file; p.file = null; if (x.problem === 'too_large' && f) { p.busy = true; return smaller(f).then(function (s) { if (n === p.n) bring(k, s); }, function () { if (n !== p.n) return; p.busy = false; p.err = 'too_large'; O.render(); }); } if (x.problem) { p.err = x.problem; if (!/busy/.test(x.problem)) p.src = p.gallery ? p.src : ''; else p.src = d; return O.render(); }
+      if (n !== p.n) return; p.busy = false; var x = j.picture, f = p.file; p.file = null; if (x.problem === 'too_large' && !p.small) { p.small = p.busy = true; return new Promise(function (ok) { ok(smaller(f || asFile(d))); }).then(function (s) { if (n === p.n) bring(k, s, turns, cut); }, function () { if (n !== p.n) return; p.busy = false; p.err = 'too_large'; O.render(); }); } if (x.problem) { p.err = x.problem; if (!/busy/.test(x.problem)) p.src = p.gallery ? p.src : ''; else p.src = d; return O.render(); }
       var other = k === 'front' ? C.back : C.front; if (other && other === x.image) { p.err = ''; O.toast('This is the same photo as the other side. Choose the ' + (k === 'back' ? 'back' : 'front') + '.'); return O.render(); }
       C[k] = x.image; p.src = d; p.turns = turns || 0; p.cut = cut || null; p.proof = x.proof; p.issues = x.issues; p.gallery = true; p.swap = false; p.wait = null; if (k === 'front') C.tilts = []; C.err = ''; O.render();
     }, function (e) { if (n !== p.n) return; p.busy = false; if (e && e.code === 'NETWORK') { p.err = 'offline'; p.src = p.src || d; } else C.err = e && e.status === 429 ? 'That is enough for today. Please try again tomorrow.' : O.explain(e); O.render(); });
@@ -324,7 +325,7 @@
     },
     ckGallery: function (el) {
       if (!C.back2 && !agreed()) return; keep(); var k = el.getAttribute('data-k'), G = gallery(), p = P(k), n = ++p.n; if (!G) return;
-      G.pick().then(function (f) { if (n !== p.n) return; bring(k, f.data); }, function (e) { if (n !== p.n || (e && e.code === 'cancelled')) return; p.err = e && e.code === 'too_large' ? 'too_large' : 'corrupt'; O.render(); });
+      G.pick().then(function (f) { if (n !== p.n) return; p.small = false; bring(k, f.data); }, function (e) { if (n !== p.n || (e && e.code === 'cancelled')) return; p.err = e && e.code === 'too_large' ? 'too_large' : 'corrupt'; O.render(); });
     },
     ckRetry: function (el) { var k = el.getAttribute('data-k'), x = P(k).next; if (x) { keep(); bring(k, x.d, x.turns, x.cut); } },
     ckSwap: function (el) { keep(); P(el.getAttribute('data-k')).swap = true; O.render(); }, ckKeep: function (el) { keep(); var p = P(el.getAttribute('data-k')); p.swap = false; p.err = ''; O.render(); },

@@ -10,8 +10,17 @@ Source of truth is the folder `database/migrations/`: **46 forward migrations**,
 5. Re-run `migration-state.sql`; every row must say `true`. Then deploy the API. `/readyz` now answers 503 (reason `schema`) while a required object is missing, and the start-up log names the missing migration.
 6. **Rollback:** restore the backup. The `.down.sql` files exist for the local test harness and a rehearsal on a throwaway copy; several delete data. Because every migration here only adds objects or tightens constraints, the API of the previous release keeps working against the newer schema, so rolling back the *code* is normally enough.
 
+## Is the live database ready for Trust v2? (added 2026-12-27)
+Yes, as the owner reported after running the check on 2026-12-27: every row true, 104 of 104 tables closed. Nothing below has to be done now, 0029 included. It stays here for a new database and for later migrations.
+
+Run `database/check-trust-v2.sql` in the Supabase SQL editor. It is read-only. Every row must say `true`; a row that says `false` names the file to apply. If files are missing: back up, then one at a time, in this order, each as one run: `0063_chip_updates.sql`, `0064_more_documents.sql`, `0065_picture_source.sql`, and last `database/supabase/0029_enable_rls_all_public.sql` (closes every table to Supabase's public key; safe to run again). 0063 and 0064 need 0061 and 0062; 0065 needs 0058 and 0059. Running one of the three twice stops with "already exists" and changes nothing.
+
+**Before 0029: which user does the API connect as?** Look at `DATABASE_URL` on Render, without copying it anywhere: the user name stands after `//` and before the next `.` or `:`. It must own the tables or have BYPASSRLS, otherwise the API reads no rows once row level security is on, and nothing in the log says why. `check-trust-v2.sql` has one row for this, for the user `postgres`; for another name, write it in the line `api(u)` first. If that row says `false`, do not run 0029: make that user the owner, or connect as the owner, first. After 0029, open the app once and check that your own profile still shows; to undo, run `ALTER TABLE <name> DISABLE ROW LEVEL SECURITY` for the table concerned (its rights for the public key stay revoked).
+
+**After 0029:** a new function can be run only by the role that made it. A later migration that adds a function for `olora_scan_worker` must grant it by name.
+
 ## 0065 picture source
-Adds `source`, `facts` and `received_at` to `case_files`. Existing pictures keep NULL ("not recorded"). No new table, index or policy: row level security and the revoked rights of the table stay. The rollback drops the three columns and keeps every picture. **Apply before the new server starts**, or sending a document fails.
+Adds `source`, `facts` and `received_at` to `case_files`. Existing pictures keep NULL ("not recorded"). No new table, index or policy: row level security and the revoked rights of the table stay. The rollback drops the three columns and keeps every picture. Without it the document check is not offered (before 2026-12-27: sending a document failed).
 
 ## 0064 more documents
 Driving licence, residence permit and travel document; the issuing country; codes made from a document are removed when its case ends. Existing results stay.

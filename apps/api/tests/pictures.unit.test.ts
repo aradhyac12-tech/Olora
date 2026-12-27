@@ -2,10 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { crc32 } from 'node:zlib';
 import sharp from 'sharp';
 import { pictureKind } from '../src/vision/kind.ts';
-import { prepare, type Prepared } from '../src/vision/prepare.ts';
-import { jpegSize } from '../src/vision/size.ts';
+import { HEIC_MEMORY, prepare, type Prepared } from '../src/vision/prepare.ts';
+import { jpegHeld, jpegSize } from '../src/vision/size.ts';
 import { LocalVision } from '../src/vision/client.ts';
 import { readZone } from '../src/trust/checks/mrz.ts';
 
@@ -25,6 +26,21 @@ test('a wrong, renamed, cut-off, damaged or enormous file is explained and never
   assert.equal(await bad(specimen.subarray(0, 60_000)), 'corrupt'); assert.equal(await bad(Buffer.concat([specimen.subarray(0, 4), Buffer.alloc(5000, 7)])), 'corrupt'); assert.equal(await bad(fx('specimen.heic').subarray(0, 9000)), 'corrupt'); assert.equal(await bad(Buffer.concat([fx('specimen.heic').subarray(0, 32), Buffer.alloc(4000, 1)])), 'corrupt');
   const bomb = Buffer.from(await sharp({ create: { width: 500, height: 500, channels: 3, background: '#fff' } }).png().toBuffer()); bomb.writeUInt32BE(30_000, 16); bomb.writeUInt32BE(30_000, 20); const t = Date.now(); assert.ok(['too_large', 'corrupt'].includes(await bad(bomb))); assert.ok(Date.now() - t < 2000);
   const wide = await sharp({ create: { width: 9000, height: 5000, channels: 3, background: '#fff' } }).png().toBuffer(); assert.ok(wide.length < 400_000, 'small file'); assert.equal(await bad(wide), 'too_large'); assert.equal(await bad(await sharp(specimen).resize(500, 352).jpeg().toBuffer()), 'too_small');
+});
+test('a small file that needs too much memory is refused from its header: progressive JPEG, colours sent one after the other, interlaced 16-bit PNG, HEIC', async () => {
+  const flat = (w: number, h: number) => sharp({ create: { width: w, height: h, channels: 3, background: '#c8b4a0' }, limitInputPixels: false }), quick = async (b: Buffer): Promise<string> => { const t = Date.now(), r = await bad(b); assert.ok(Date.now() - t < 1500, 'before it is opened'); return r; };
+  const plain = await flat(8000, 7900).jpeg({ quality: 40 }).toBuffer(), prog = await flat(8000, 7900).jpeg({ quality: 40, progressive: true }).toBuffer(); assert.ok(prog.length < 1_500_000, 'a small file');
+  assert.equal(jpegHeld(plain), 0); assert.ok((await prepare(plain)).ok, 'the same photo, ordinary, is fine'); assert.ok(jpegHeld(prog)! > 180_000_000); assert.equal(await quick(prog), 'too_large');
+  const full = await flat(5000, 5000).jpeg({ quality: 40, progressive: true, chromaSubsampling: '4:4:4' }).toBuffer(); assert.ok(jpegHeld(full)! > 149_000_000); assert.equal(await quick(full), 'too_large'); const usual = await sharp(specimen).resize(4000).jpeg({ progressive: true }).toBuffer(); assert.ok(jpegHeld(usual)! > 0 && (await prepare(usual)).ok, 'an ordinary progressive photo is fine');
+  const at = plain.indexOf(Buffer.from([0xff, 0xda])), split = Buffer.concat([plain.subarray(0, at), Buffer.from([0xff, 0xda, 0, 8, 1, plain[at + 5]!, plain[at + 6]!, 0, 63, 0]), plain.subarray(at + 14)]); assert.ok(jpegHeld(split)! > 180_000_000, 'one colour in the first scan'); assert.equal(await quick(split), 'too_large');
+  // Bytes between two parts of the file are passed over by the decoder, so they must not make the file look ordinary: a stray byte, a stuffed or lone marker, a part with an impossible length.
+  for (const [what, extra] of [['stray byte', [0]], ['stuffed marker', [0xff, 0]], ['marker without a length', [0xff, 0xd0]], ['fill bytes', [0xff, 0xff]], ['impossible length', [0xff, 0xfe, 0, 0]]] as Array<[string, number[]]>) for (const [name, f] of [['progressive', prog], ['one colour in the first scan', split]] as Array<[string, Buffer]>) {
+    const first = 4 + f.readUInt16BE(4), odd = Buffer.concat([f.subarray(0, first), Buffer.from(extra), f.subarray(first)]); assert.equal((await sharp(odd, { limitInputPixels: false }).metadata()).width, 8000, `${what}: it still opens`); assert.ok(jpegHeld(odd)! > 180_000_000, `${what}, ${name}`); assert.equal(await quick(odd), 'too_large', `${what}, ${name}`);
+  }
+  const small = await sharp(specimen).jpeg({ progressive: true }).toBuffer(), first = 4 + small.readUInt16BE(4); assert.ok((await prepare(Buffer.concat([small.subarray(0, first), Buffer.from([0]), small.subarray(first)]))).ok, 'an ordinary photo with a stray byte is still fine'); assert.equal(jpegHeld(small.subarray(0, 60)), null, 'cannot tell is not "ordinary"');
+  const png = Buffer.from(await flat(700, 700).png({ progressive: true }).toBuffer()), size = (w: number, h: number, depth: number, colour: number) => { const b = Buffer.from(png); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); b[24] = depth; b[25] = colour; b.writeUInt32BE(crc32(b.subarray(12, 29)), 29); return b; }; assert.equal(await quick(size(6000, 6000, 16, 6)), 'too_large'); assert.equal(await quick(size(6000, 6000, 8, 6)), 'too_large'); assert.equal(await quick(size(3000, 3000, 16, 6)), 'corrupt', 'small enough, and then really opened');
+  const most = HEIC_MEMORY.most, grow = WebAssembly.Memory.prototype.grow, box = Buffer.alloc(30_000_000), padded = Buffer.concat([fx('specimen.heic'), box]); box.writeUInt32BE(box.length, 0); box.write('free', 4); box.copy(padded, fx('specimen.heic').length); assert.ok((await prepare(padded)).ok, 'an empty part at the end does not matter'); HEIC_MEMORY.most = 20_000_000; try { assert.equal(await bad(padded), 'too_large', 'the library asked for more than it may have'); } finally { HEIC_MEMORY.most = most; } assert.equal(WebAssembly.Memory.prototype.grow, grow); assert.ok((await prepare(fx('specimen.heic'))).ok);
+  const lie = Buffer.from(fx('specimen.heic')), i = lie.indexOf('ispe'); lie.writeUInt32BE(420, i + 8); lie.writeUInt32BE(420, i + 12); assert.equal(await bad(lie), 'corrupt', 'the size outside is not the size inside');
 });
 test('upright, without place, time or program name, and never larger than needed', async () => {
   const side = await sharp(specimen).rotate(270).jpeg({ quality: 92 }).withExif({ IFD0: { Orientation: '6', Software: 'Adobe Photoshop 26' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '42/1 52/1 0/1' } }).toBuffer(), tagged = await sharp(side).metadata(); assert.ok(tagged.exif);

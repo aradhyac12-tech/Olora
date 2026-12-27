@@ -7,12 +7,10 @@ import { open, seal, type Keyring } from '../sealed.ts';
 export type Side = 'front' | 'back';
 export type Source = 'camera_capture' | 'gallery_import';
 export interface PictureNote { source: Source; sha256: string; facts: Record<string, unknown> }
-const TICKET_MS = 10 * 60_000, NOTE_MS = 2 * 3_600_000;
+export const TICKET_MS = 10 * 60_000, NOTE_MS = 2 * 3_600_000;
 
 export class PictureProofs {
   private readonly ring: Keyring; private readonly clock: () => Date;
-  /** Tickets that were used, until they would have run out anyway. */
-  private readonly used = new Map<string, number>();
   constructor(ring: Keyring, clock: () => Date) { this.ring = ring; this.clock = clock; }
   /** Its own key, made from the evidence key that already exists. */
   private key(version: number): Buffer | null { const k = this.ring.get(version); return k ? createHmac('sha256', k).update('olora-picture-note-v1').digest() : null; }
@@ -24,10 +22,10 @@ export class PictureProofs {
     } catch { return null; } // changed, for someone else, or for the other side
   }
   ticket(userId: string, side: Side): string { return this.pack({ n: randomBytes(12).toString('hex') }, `ticket:${userId}:${side}`); }
-  taken(userId: string, side: Side, ticket: string, sha256: string): string | null {
-    const t = this.unpack(ticket, `ticket:${userId}:${side}`, TICKET_MS), now = this.clock().getTime(); if (!t) return null; for (const [k, at] of this.used) if (now - at > TICKET_MS + 60_000) this.used.delete(k);
-    const n = String(t.n); if (this.used.has(n)) return null; this.used.set(n, now); return this.write(userId, side, { source: 'camera_capture', sha256, facts: { format: 'jpeg' } });
-  }
+  /** The one-time number inside a ticket, or null when it is not a valid one for this member and side. Whether it was used before is asked of the database (service.ts): this process may have restarted, or may not be the only one. */
+  ticketNumber(userId: string, side: Side, ticket: string): string | null { const t = this.unpack(ticket, `ticket:${userId}:${side}`, TICKET_MS); return t ? String(t.n) : null; }
+  /** Only after the ticket was claimed. */
+  taken(userId: string, side: Side, sha256: string): string { return this.write(userId, side, { source: 'camera_capture', sha256, facts: { format: 'jpeg' } }); }
   write(userId: string, side: Side, n: PictureNote): string { return this.pack(n, `note:${userId}:${side}`); }
   /** Null when the note is missing, old, changed, about another picture, side or member. */
   read(userId: string, side: Side, text: string, sha256: string): PictureNote | null { const o = this.unpack(text, `note:${userId}:${side}`, NOTE_MS); return o && o.sha256 === sha256 ? { source: o.source as Source, sha256, facts: o.facts as Record<string, unknown> } : null; }

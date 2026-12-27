@@ -28,6 +28,8 @@ export interface Route {
   public?: true;
   /** Request size limit in bytes when the default (8 KiB) is too small. */
   bodyLimit?: number;
+  /** Large uploads: how many may be in work at once in this process, and the answer to the next one, given before its body is read. */
+  atOnce?: { most: number; busy: RouteResponse };
 }
 
 export interface SocialDeps {

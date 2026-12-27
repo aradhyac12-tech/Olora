@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { poolOptions, stripSslParams, urlWarnings } from '../src/server/dbConfig.ts';
 import { probeDb, REQUIRED_TABLES, resetCoreSchemaCache } from '../src/server/dbHealth.ts';
+import { CONSTRAINTS, TRIGGERS, TRUST_COLUMNS } from '../src/server/coreSchema.ts';
 import { classifyDbError, errFields } from '../src/introductions/logger.ts';
 import { loadConfig } from '../src/server/config.ts';
 import { buildApp } from '../src/server/app.ts';
@@ -62,8 +63,8 @@ test('probeDb: ok only when every required table exists; schema/connection probl
   resetCoreSchemaCache();
   const all = REQUIRED_TABLES.map((t) => ({ t, present: true }));
   // a database that has every core object: the second-stage schema guard asks pg_class, information_schema.columns and pg_indexes
-  const core = (sql: string, rows: typeof all, omit = '') => sql.includes('unnest') ? rows : sql.includes('pg_class') ? ['app_releases', 'tap_exchanges', 'idv_attempts'].filter((x) => x !== omit).map((relname) => ({ relname }))
-    : sql.includes('information_schema.columns') ? ['users.discovery_notice_pending', 'idv_attempts.provider_session_id', 'notification_outbox.email_outcome', 'notification_outbox.email_message_id'].map((c) => ({ c })) : ['outbox_welcome_once', 'outbox_connection_event_once'].map((indexname) => ({ indexname }));
+  const core = (sql: string, rows: typeof all, omit = '') => sql.includes('unnest') ? rows : sql.includes('pg_constraint') ? CONSTRAINTS.map(([, conname, d]) => ({ conname, d })) : sql.includes('pg_trigger') ? TRIGGERS.map(([, tgname, prosrc]) => ({ tgname, prosrc })) : sql.includes('NOT relrowsecurity') ? [] : sql.includes('pg_class') ? ['app_releases', 'tap_exchanges', 'idv_attempts'].filter((x) => x !== omit).map((relname) => ({ relname }))
+    : sql.includes('information_schema.columns') ? ['users.discovery_notice_pending', 'idv_attempts.provider_session_id', 'notification_outbox.email_outcome', 'notification_outbox.email_message_id', ...TRUST_COLUMNS.map(([, t, c]) => `${t}.${c}`)].map((c) => ({ c })) : ['outbox_welcome_once', 'outbox_connection_event_once', 'document_prints_one_approved', 'review_cases_one_open', 'live_sessions_one_open'].map((indexname) => ({ indexname }));
   assert.deepEqual(await probeDb({ query: async (sql: string) => ({ rows: core(sql, all) as never }) }), { ok: true });
   assert.deepEqual(await probeDb({ query: async (sql: string) => ({ rows: core(sql, all.map((r, i) => (i === 2 ? { ...r, present: false } : r))) as never }) }), { ok: false, reason: 'schema', code: null });
   assert.deepEqual(await probeDb({ query: async () => ({ rows: [] }) }), { ok: false, reason: 'schema', code: null });
@@ -72,7 +73,7 @@ test('probeDb: ok only when every required table exists; schema/connection probl
 test('probeDb: a database that is reachable but missing a recent migration fails readiness and names it', async () => {
   resetCoreSchemaCache();
   const all = REQUIRED_TABLES.map((t) => ({ t, present: true }));
-  const r = await probeDb({ query: async (sql: string) => ({ rows: (sql.includes('unnest') ? all : sql.includes('pg_class') ? [{ relname: 'app_releases' }, { relname: 'tap_exchanges' }] : sql.includes('information_schema.columns') ? [] : []) as never }) });
+  const r = await probeDb({ query: async (sql: string) => ({ rows: (sql.includes('unnest') ? all : sql.includes('pg_constraint') || sql.includes('pg_trigger') || sql.includes('NOT relrowsecurity') ? [] : sql.includes('pg_class') ? [{ relname: 'app_releases' }, { relname: 'tap_exchanges' }] : sql.includes('information_schema.columns') ? [] : []) as never }) });
   assert.equal(r.ok, false); assert.ok(!r.ok && r.reason === 'schema' && (r.missing ?? []).some((m) => m.startsWith('0050_identity_verification')) && (r.missing ?? []).some((m) => m.startsWith('0053_')));
 });
 

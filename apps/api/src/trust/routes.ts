@@ -61,7 +61,7 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
 
   /** A write: ceilings, then the body schema, then the service. `limits` adds tighter per-route ceilings (per user AND per IP). */
   const write = <Sch extends z.ZodTypeAny, T>(method: Method, path: string, schema: Sch, key: string, run: (r: RouteRequest, body: z.infer<Sch>, id: string) => Promise<Out<T>>,
-    o: { status?: number; limit?: [name: string, perUser: number, windowMs: number]; lookup?: boolean; bodyLimit?: number } = {}) => routes.push({ method, path, ...(o.bodyLimit ? { bodyLimit: o.bodyLimit } : {}), async handle(r) {
+    o: { status?: number; limit?: [name: string, perUser: number, windowMs: number]; lookup?: boolean; bodyLimit?: number; atOnce?: Route['atOnce'] } = {}) => routes.push({ method, path, ...(o.bodyLimit ? { bodyLimit: o.bodyLimit } : {}), ...(o.atOnce ? { atOnce: o.atOnce } : {}), async handle(r) {
     const limited = (await g.mutate(r))
       ?? (o.limit ? (await g.hit(`${o.limit[0]}:${r.userId}`, o.limit[1], o.limit[2])) ?? (await g.hit(`${o.limit[0]}ip:${r.ip}`, o.limit[1] * 5, o.limit[2])) : null)
       ?? (o.lookup ? await g.lookupGate(r) : null);
@@ -226,7 +226,7 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/checks/live/:id/cancel', S.Empty, 'live', (r, _b, id) => d.checks.cancelLive(r.userId, id));
   write('POST', '/v1/checks/photo/review', S.PhotoReviewBody, 'review', (r, b) => d.checks.askPhotoReview(r.userId, b.note ?? null), { status: 201, limit: ['photoreview', 3, DAY] });
   // A picture from the gallery goes through here and comes back as one plain JPEG with a sealed note that says so. A camera picture is announced first and named by its SHA-256 the moment it is taken.
-  write('POST', '/v1/checks/document/import', S.PictureImportBody, 'picture', (r, b) => d.checks.importPicture(r.userId, b.side, bytes(b.file), { turns: b.turns ?? 0, cut: b.cut ?? null }), { bodyLimit: 10_800_000, limit: ['docimport', 40, DAY] });
+  write('POST', '/v1/checks/document/import', S.PictureImportBody, 'picture', (r, b) => d.checks.importPicture(r.userId, b.side, bytes(b.file), { turns: b.turns ?? 0, cut: b.cut ?? null }), { bodyLimit: 10_800_000, atOnce: { most: 4, busy: { status: 200, body: { picture: { problem: 'busy' } } } }, limit: ['docimport', 40, DAY] });
   write('POST', '/v1/checks/document/camera', S.CameraOpenBody, 'camera', async (r, b) => d.checks.openCamera(r.userId, b.side), { limit: ['doccamera', 60, DAY] });
   write('POST', '/v1/checks/document/camera/taken', S.CameraTakenBody, 'camera', async (r, b) => d.checks.cameraTook(r.userId, b.side, b.ticket, b.sha256), { limit: ['doctaken', 60, DAY] });
   write('POST', '/v1/checks/document', S.DocumentBody, 'document', (r, b) => d.checks.submitDocument(r.userId, { docType: b.docType, country: b.country, front: bytes(b.front), back: b.back ? bytes(b.back) : null, legalName: b.legalName ?? null, appeal: b.appeal ?? null, frontProof: b.frontProof, backProof: b.backProof, tilts: (b.tilts ?? []).map(bytes) }), { status: 201, bodyLimit: 5_200_000, limit: ['document', 6, DAY] });

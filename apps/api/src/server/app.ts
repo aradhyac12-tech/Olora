@@ -289,7 +289,10 @@ export function buildApp(o: AppOptions): FastifyInstance {
     if (o.social) {
       const social = o.social;
       for (const route of socialRoutes({ ...social, intro: social.intro ?? o.service, search: social.search ?? o.search })) {
-        r.route({ method: route.method, url: route.path, ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}), handler: async (req, reply) => {
+        // One large upload takes about three times its size in memory while it is read. The limits per member are counted after that, so many at once are turned away here, before the first byte of the body.
+        const many = route.atOnce; let now = 0;
+        const door = many ? { onRequest: async (_req: FastifyRequest, reply: import('fastify').FastifyReply) => { if (now >= many.most) return reply.code(many.busy.status).header('Cache-Control', 'no-store').send(many.busy.body); now++; let gone = false; const done = () => { if (!gone) { gone = true; now--; } }; reply.raw.once('finish', done); reply.raw.once('close', done); } } : {};
+        r.route({ method: route.method, url: route.path, ...door, ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}), handler: async (req, reply) => {
           const q: Record<string, string> = {};
           for (const [k, v] of Object.entries((req.query ?? {}) as Record<string, unknown>)) if (typeof v === 'string') q[k] = v;
           const out = await route.handle({ userId: req.userId ?? '', ip: req.ip, headers: { 'x-telegram-bot-api-secret-token': String(req.headers['x-telegram-bot-api-secret-token'] ?? ''), 'x-timestamp': String(req.headers['x-timestamp'] ?? ''), 'x-signature-v2': String(req.headers['x-signature-v2'] ?? ''), 'x-signature-v2-previous': String(req.headers['x-signature-v2-previous'] ?? ''), 'svix-id': String(req.headers['svix-id'] ?? ''), 'svix-timestamp': String(req.headers['svix-timestamp'] ?? ''), 'svix-signature': String(req.headers['svix-signature'] ?? '') }, rawBody: (req as { rawBody?: string }).rawBody, params: (req.params ?? {}) as Record<string, string>, query: q, body: req.body, idempotencyKey: idemKey(req) });

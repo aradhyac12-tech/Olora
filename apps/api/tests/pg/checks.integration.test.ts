@@ -2,7 +2,7 @@
 // what it really sees is tested with real pictures in vision.real.test.ts.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { closeDb, num, q, skip, world, type Member, type WorldOptions } from './trustHarness.ts';
+import { closeDb, db, num, q, skip, world, type Member, type WorldOptions } from './trustHarness.ts';
 import type { DocumentFacts, LiveAnswer, Vision } from '../../src/vision/client.ts';
 import type { Prepared } from '../../src/vision/prepare.ts';
 import { pictureKind } from '../../src/vision/kind.ts';
@@ -12,6 +12,8 @@ import { jpeg, segment } from '../jpegFixture.ts';
 import { Country, list, passport, zipOf, type Made } from '../support/chipMaker.ts';
 import { keyringOf } from '../../src/trust/sealed.ts';
 import { PictureProofs } from '../../src/trust/checks/source.ts';
+import { ChecksService } from '../../src/trust/checks/service.ts';
+import { checkCoreSchema } from '../../src/server/coreSchema.ts';
 import { checkDigit } from '../../src/trust/idv/passport.ts';
 after(closeDb);
 
@@ -238,10 +240,10 @@ test('a photo from the gallery: the server says where it came from, an app canno
 
 test('the note about a camera picture is for one member, one side, one file, once and not for long', { skip }, async () => {
   let now = Date.now(); const ring = keyringOf(new Map([[1, Buffer.alloc(32, 1)]])), P = new PictureProofs(ring, () => new Date(now)), A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b', sha = 'a'.repeat(64), t = P.ticket(A, 'front');
-  assert.equal(P.taken(B, 'front', t, sha), null); assert.equal(P.taken(A, 'back', t, sha), null); assert.equal(P.taken(A, 'front', t.slice(0, -3) + 'AAA', sha), null); const n = P.taken(A, 'front', t, sha)!; assert.ok(n); assert.equal(P.taken(A, 'front', t, sha), null, 'once');
+  assert.equal(P.ticketNumber(B, 'front', t), null); assert.equal(P.ticketNumber(A, 'back', t), null); assert.equal(P.ticketNumber(A, 'front', t.slice(0, -3) + 'AAA'), null); assert.ok(P.ticketNumber(A, 'front', t)); const n = P.taken(A, 'front', sha);
   assert.equal(P.read(A, 'front', n, sha)!.source, 'camera_capture'); for (const [u, s, h] of [[B, 'front', sha], [A, 'back', sha], [A, 'front', 'b'.repeat(64)]] as const) assert.equal(P.read(u, s, n, h), null); assert.equal(P.read(A, 'front', t, sha), null, 'a ticket is not a note');
   assert.equal(new PictureProofs(keyringOf(new Map([[1, Buffer.alloc(32, 2)]])), () => new Date(now)).read(A, 'front', n, sha), null, 'made with another key'); const g = P.write(A, 'front', { source: 'gallery_import', sha256: sha, facts: {} }); assert.equal(P.read(A, 'front', g, sha)!.source, 'gallery_import');
-  const late = P.ticket(A, 'front'); now += 11 * 60_000; assert.equal(P.taken(A, 'front', late, sha), null); now += 2 * 3_600_000; assert.equal(P.read(A, 'front', n, sha), null);
+  const late = P.ticket(A, 'front'); now += 11 * 60_000; assert.equal(P.ticketNumber(A, 'front', late), null); now += 2 * 3_600_000; assert.equal(P.read(A, 'front', n, sha), null);
   const x = await start(), a = await x.w.member('Ann Member'), one = await importOf(a, x); // over the API: a gallery note cannot be turned into a camera one
   assert.ok((await x.w.call(a, 'POST', '/v1/checks/document/camera/taken', { side: 'front', ticket: one.proof, sha256: sha })).status >= 400);
 });
@@ -385,4 +387,49 @@ test('one document, two accounts: the reviewer is told, only an administrator se
   // a restricted account keeps the document: a new account is no way around a restriction
   await x.w.expect(200, boss, 'POST', `/v1/review/members/${a.id}/revoke-check`, { dimension: 'age', reasonCode: 'impersonation_confirmed' }); await x.w.expect(200, boss, 'POST', `/v1/admin/members/${a.id}/block`, { reason: 'used a document of someone else', days: 7 }); await x.w.refused(409, 'IDENTITY_TAKEN', boss, 'POST', `/v1/review/checks/${k.id}/decision`, dec);
   await x.w.expect(200, boss, 'POST', `/v1/admin/members/${a.id}/unblock`, { reason: 'settled' }); await x.w.expect(200, boss, 'POST', `/v1/review/checks/${k.id}/decision`, dec); s = await state(b, x); assert.equal(s.age.status, 'verified'); assert.equal(await num('SELECT count(*)::int AS n FROM document_prints WHERE approved'), 1, 'still one account for one document');
+});
+
+// ------------------------------------------------------------------ audit of 2026-12-27
+test('a camera ticket counts once, also after a restart and on a second server, and a request repeated after a lost answer gets the same result', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), sha = 'a'.repeat(64), other = 'b'.repeat(64), took = (c: typeof x.checks, ticket: string, s = sha) => c.cameraTook(a.id, 'front', ticket, s);
+  const second = new ChecksService(await db(), { vision: x.eyes, keyring: keyringOf(new Map([[1, Buffer.alloc(32, 7)]])), fingerprintKey: KEY }); // another process with the same settings
+  const o = await x.checks.openCamera(a.id, 'front'); assert.ok(o.ok); const t = o.value.ticket;
+  assert.ok((await took(x.checks, t)).ok); assert.ok((await took(x.checks, t)).ok, 'the first answer was lost'); assert.ok((await took(second, t)).ok, 'also when another server answers');
+  for (const c of [x.checks, second]) { const r = await took(c, t, other); assert.ok(!r.ok && r.code === 'EXPIRED', 'never for another picture'); }
+  const two = await x.checks.openCamera(a.id, 'front'); assert.ok(two.ok); const both = await Promise.all([took(x.checks, two.value.ticket, sha), took(second, two.value.ticket, other)]); assert.equal(both.filter((r) => r.ok).length, 1, 'at the same moment');
+});
+test('a note counts for one case: the same picture sent into another case is "not known", never a camera picture again', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), front = pic(700), sha = createHash('sha256').update(Buffer.from(front, 'base64')).digest('hex'), way = async () => (await q(`SELECT f.source, f.facts FROM case_files f JOIN review_cases k ON k.id = f.case_id WHERE f.kind = 'document' AND k.status = 'capturing'`))[0] as { source: string; facts: { note?: string } };
+  const t = (await x.w.expect(200, a, 'POST', '/v1/checks/document/camera', { side: 'front' })).camera.ticket, frontProof = (await x.w.expect(200, a, 'POST', '/v1/checks/document/camera/taken', { side: 'front', ticket: t, sha256: sha })).camera.proof;
+  const one = (await send(a, x, { front, frontProof, tilts: [pic(400)] })).document.id; assert.equal((await way()).source, 'camera_capture'); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE kind LIKE 'tilt%'`), 1);
+  assert.equal((await send(a, x, { front, frontProof, tilts: [pic(400)] })).document.id, one, 'repeated after a lost answer'); assert.equal((await way()).source, 'camera_capture');
+  await x.w.expect(200, a, 'POST', '/v1/checks/document/cancel', {}); const two = (await send(a, x, { front, frontProof, tilts: [pic(400)] })).document.id; assert.notEqual(two, one); assert.deepEqual([(await way()).source, (await way()).facts.note], ['gallery_import', 'none']); assert.equal(await num(`SELECT count(*)::int AS n FROM case_files WHERE kind LIKE 'tilt%'`), 0);
+});
+test('one document, two accounts waiting at the same time: whoever is confirmed second is refused, also when the first reading knew of nobody else', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), b = await x.w.member('Ann Member'), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), dec = { decision: 'approve', confirmed: yes, dateOfBirth: '1990-01-15' };
+  await send(a, x); await live(a, x, 'document'); await send(b, x); await live(b, x, 'document'); // a was read before b existed
+  const id = async (m: Member) => String((await q(`SELECT id FROM review_cases WHERE user_id = $1 AND status = 'under_review'`, [m.id]))[0]!.id), ka = await id(a), kb = await id(b); assert.equal((await q(`SELECT report->>'usedElsewhere' AS u FROM review_cases WHERE id = $1`, [ka]))[0]!.u, 'false');
+  for (const k of [kb, ka]) await x.w.expect(200, rev, 'POST', `/v1/review/checks/${k}/open`, {}); await x.w.expect(200, rev, 'POST', `/v1/review/checks/${kb}/decision`, dec);
+  const r = await x.w.call(rev, 'POST', `/v1/review/checks/${ka}/decision`, dec); assert.equal(r.json.error?.code, 'IDENTITY_TAKEN'); assert.equal((await state(a, x)).age.status, 'under_review'); assert.equal(await num(`SELECT count(*)::int AS n FROM trust_checks WHERE dimension = 'age' AND status = 'verified'`), 1);
+});
+test('without the key that notices one document on two accounts, the document check is not offered; the photo check stays', { skip }, async () => {
+  const x = await start({ idv: { fingerprintKey: null, providers: {}, indiaAssessed: false } }), a = await x.w.member('Ann Member'); assert.deepEqual((await state(a, x)).available, { photo: true, document: false });
+  for (const [path, body] of [['document', { docType: 'passport', country: 'KG', front: pic(700), consent: true }], ['document/import', { side: 'front', file: pic(900), consent: true }], ['document/camera', { side: 'front' }]] as const) assert.equal((await x.w.call(a, 'POST', `/v1/checks/${path}`, body)).json.error.code, 'REVIEW_UNAVAILABLE', path);
+});
+test('an older database: the document check is not offered instead of failing half way, and readiness names what is missing', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), p = await db(), names = async () => (await checkCoreSchema(p)).map((m) => `${m.migration}: ${m.object}`); assert.deepEqual(await names(), [], 'a complete database');
+  const without = async (off: string, on: string, want: string[]) => { await p.query(off); try { assert.deepEqual(await names(), want); } finally { await p.query(on); } };
+  await p.query('ALTER TABLE case_files RENAME COLUMN source TO source_x'); try { assert.equal((await state(a, x)).available.document, false); assert.equal((await state(a, x)).available.photo, true); assert.deepEqual(await names(), ['0065_picture_source: column case_files.source', '0065_picture_source: constraint case_files_source_check'].slice(0, 1)); } finally { await p.query('ALTER TABLE case_files RENAME COLUMN source_x TO source'); }
+  const kinds = (extra: string) => `ALTER TABLE case_files DROP CONSTRAINT case_files_kind_check; ALTER TABLE case_files ADD CONSTRAINT case_files_kind_check CHECK (kind IN ('document','document_back','selfie','selfie_2','selfie_3'${extra}))`;
+  await without(kinds(''), kinds(",'tilt_1','tilt_2','tilt_3'"), ['0062_document_tilt: constraint case_files_kind_check']);
+  await without('ALTER TABLE review_cases DISABLE TRIGGER review_cases_closed', 'ALTER TABLE review_cases ENABLE TRIGGER review_cases_closed', ['0064_more_documents: trigger review_cases_closed']);
+  await without('ALTER TABLE case_files DISABLE ROW LEVEL SECURITY', 'ALTER TABLE case_files ENABLE ROW LEVEL SECURITY', ['0058_trust_checks: row level security on case_files']);
+  assert.deepEqual(await names(), []); assert.equal((await state(a, x)).available.document, true);
+});
+test('many large uploads at once: the fifth is told "busy" before it is read, and the places are free again afterwards', { skip }, async () => {
+  const x = await start(), a = await x.w.member('Ann Member'), body = { side: 'front', file: pic(900), consent: true }; let go = () => {}; const wait = new Promise<void>((r) => { go = r; }), real = x.checks.importPicture.bind(x.checks); let inside = 0;
+  x.checks.importPicture = async (...p: Parameters<typeof real>) => { inside++; await wait; return real(...p); };
+  const four = [1, 2, 3, 4].map(() => x.w.call(a, 'POST', '/v1/checks/document/import', body)); while (inside < 4) await new Promise((r) => setTimeout(r, 10));
+  const fifth = await x.w.call(a, 'POST', '/v1/checks/document/import', body); assert.deepEqual([fifth.status, fifth.json.picture], [200, { problem: 'busy' }]); assert.equal(inside, 4); assert.equal((await x.w.call(null, 'POST', '/v1/checks/document/import', body)).status, 401, 'who is not signed in is refused first');
+  go(); for (const r of await Promise.all(four)) assert.equal(r.status, 200); x.checks.importPicture = real; for (let i = 0; i < 6; i++) assert.ok((await importOf(a, x)).image, 'free again');
 });
