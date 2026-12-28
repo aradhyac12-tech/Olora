@@ -20,3 +20,5 @@ docs/slice-5-4-screens/
 !web/*.png
 !resources/**
 !web/**
+
+.native-code

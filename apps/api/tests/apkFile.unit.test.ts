@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readApk } from '../src/admin/apkFile.ts';
 import { FORGE_FILES } from '../src/admin/appRelease.ts';
 import { Country } from './support/chipMaker.ts';
 import { makeApk, signApk } from './support/apkMaker.mjs';
-import { nativeCode, stamp } from '../../../scripts/app-version.mjs';
+import { keepCode, keptCode, nativeCode, stamp } from '../../../scripts/app-version.mjs';
 const mine = new Country('AA'), other = new Country('BB'), key = (c: Country) => readFileSync(join(c.dir, 'ca.key')), print = (c: Country) => createHash('sha256').update(c.cert).digest('hex').toUpperCase(); after(() => { mine.done(); other.done(); });
 const plain = makeApk({ pack: 'com.heyolora.app', build: 29973669, version: '2026.12.28-44c47184' });
 
@@ -28,4 +29,8 @@ test('only finished builds of APKForge are fetched', () => {
 test('every build gets a higher number; the version names the day and the native part', () => {
   const g = 'defaultConfig {\n        versionCode 1\n        versionName "1.0"\n }', a = stamp(g, new Date('2026-12-28T01:09:00Z'), 'abcdef01'), b = stamp(a.text, new Date('2026-12-28T01:10:30Z'), 'abcdef01');
   assert.equal(a.version, '2026.12.28-abcdef01'); assert.ok(b.build > a.build && b.build < 2_000_000_000); assert.ok(b.text.includes(`versionCode ${b.build}`) && b.text.includes('versionName "2026.12.28-abcdef01"')); assert.throws(() => stamp('nothing', new Date(), 'x')); assert.match(nativeCode(), /^[0-9a-f]{8}$/); assert.equal(nativeCode(), nativeCode());
+});
+test('files changed while the app is being built do not change the code of the native part', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'olora-code-')); for (const f of ['package-lock.json', 'capacitor.config.json']) cpSync(new URL(`../../../${f}`, import.meta.url), join(dir, f)); const before = nativeCode(dir); keepCode(dir); writeFileSync(join(dir, 'capacitor.config.json'), '{"changed":true}');
+  assert.notEqual(nativeCode(dir), before); assert.equal(keptCode(dir), before); writeFileSync(join(dir, 'capacitor.config.json'), '{"changed":false}'); keepCode(dir); assert.notEqual(keptCode(dir), before, 'a new build of changed source gets a new code'); rmSync(dir, { recursive: true });
 });
