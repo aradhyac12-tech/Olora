@@ -937,3 +937,20 @@ details.card>summary,.card details>summary{min-height:44px;padding:11px 0;box-si
 .ck-arrow{position:absolute;top:50%;width:34px;height:34px;margin-top:-17px;border:solid #fff;border-width:5px 0 0 5px;filter:drop-shadow(0 0 4px #000)}.ck-arrow.left{left:22px;transform:rotate(-45deg);animation:cknl .9s ease-in-out infinite alternate}.ck-arrow.right{right:22px;transform:rotate(135deg);animation:cknr .9s ease-in-out infinite alternate}
 @keyframes cknl{to{left:10px}}@keyframes cknr{to{right:10px}}@media (prefers-reduced-motion:reduce){.ck-arrow.left,.ck-arrow.right{animation:none}}
 #ckNow[hidden]{display:none}
+
+/* Verification at a glance: four round icons, green = shown as checked, red = not shown. Colour is never the only sign: each carries a tick or a cross. */
+.vbs{display:flex;gap:12px;margin:14px 0 4px;flex-wrap:wrap}
+.vb{position:relative;display:flex;align-items:center;justify-content:center;width:48px;height:48px;min-width:48px;padding:0;border-radius:50%;border:1.5px solid currentColor;background:transparent;cursor:pointer;transition:transform .15s ease,background-color .15s ease}
+.vb svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.vb.yes{color:var(--ok);background:var(--ok-bg)}
+.vb.no{color:var(--err);background:var(--err-bg)}
+.vb i{position:absolute;right:-3px;bottom:-3px;display:flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font-style:normal;font-size:10px;font-weight:700;line-height:1;color:var(--bg,#fff)}
+.vb.yes i{background:var(--ok)}.vb.no i{background:var(--err)}
+.vb.open{transform:scale(1.06);box-shadow:0 0 0 3px var(--bg,transparent),0 0 0 4.5px currentColor}
+.vb:active{transform:scale(.94)}
+.vb:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.vb-tip{margin:8px 0 0;font-size:.875rem;line-height:1.45;color:var(--text-2)}
+.vb-tip.yes::before,.vb-tip.no::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;vertical-align:1px}
+.vb-tip.yes::before{background:var(--ok)}.vb-tip.no::before{background:var(--err)}
+.tap-card .vbs{justify-content:center}
+@media(prefers-reduced-motion:reduce){.vb{transition:none}.vb.open,.vb:active{transform:none}}

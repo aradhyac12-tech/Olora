@@ -72,8 +72,10 @@ await priya.page.reload(); await t.trust(priya); await priya.page.waitForSelecto
 await t.tab(priya, 'Profile'); await priya.page.click('button.rowlink:has-text("Privacy")'); await t.toggle(priya, 'showIdentityCheck', true);
 
 step('profile authenticity shows only consented evidence');
-await t.lookup(arjun, 'priya.n'); await t.see(arjun, 'What is known'); const card = await arjun.page.textContent('.profile-card');
-assert.ok(!/universit/i.test(card), 'no university claim'); assert.ok(/identity/i.test(card), 'identity shown'); assert.ok(!card.includes('priya@'), 'no email'); await t.shot(arjun, '11-authenticity');
+await t.lookup(arjun, 'priya.n'); await arjun.page.waitForSelector('.profile-card .vbs'); const card = await arjun.page.textContent('.profile-card');
+assert.ok(!/universit/i.test(card), 'no university claim'); assert.equal(await arjun.page.locator('.profile-card .vb.yes[aria-label^="Identity"]').count(), 1, 'identity shown as a green icon');
+assert.equal(await arjun.page.locator('.profile-card .vb').count(), 4, 'four icons, nothing more');
+await arjun.page.click('.profile-card .vb[aria-label^="Identity"]'); await t.see(arjun, 'Identity checked.'); assert.ok(!card.includes('priya@'), 'no email'); await t.shot(arjun, '11-authenticity');
 
 step('impersonation report, moderation, restriction, appeal');
 await t.register(mallory, 'Priya Nair', 'priya.nair.real'); await t.trust(mallory, 'Privacy'); await t.toggle(mallory, 'discoverable', true);

@@ -156,6 +156,39 @@
       (dir.list === null ? '<p class="meta" role="status">Loading…</p>' : dir.list.length ? '<div class="pgrid">' + rows + '</div>' : (dir.err ? '' : '<p class="empty">' + 'Nobody else is here yet.</p>' + button('Invite someone you know', 'go', { to: 'invites' }, 'sec'))) +
       (dir.next ? button('Show more', 'dirMore', {}, 'sec', 'directory') : '') + '</section>';
   }
+  // ---- Verification at a glance: four icons, green when the check is shown as done, red when it is not. A tap says exactly what that one icon means.
+  // Red never says "fake": it only says the check is not shown (not done, or kept private by the owner). Nothing else from the evidence list is drawn here.
+  var BADGES = [
+    { k: 'identity', name: 'Identity', icon: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.8-3.6 3.6-5.6 7-5.6s6.2 2 7 5.6"/>',
+      no: 'Identity: not shown as checked. Either no document check was done, or they keep it private.' },
+    { k: 'live', name: 'Live person', icon: '<rect x="3.5" y="6.5" width="17" height="12" rx="3"/><circle cx="12" cy="12.5" r="3.2"/><path d="M8.5 6.5l1.4-2h4.2l1.4 2"/>',
+      no: 'Live person: not shown as checked. Nobody has confirmed a real person in front of a camera, or they keep it private.' },
+    { k: 'age', name: 'Age 18+', icon: '<path d="M7 9.5l2-1.5v8"/><circle cx="15" cy="10.3" r="2.1"/><circle cx="15" cy="14.4" r="2.3"/>',
+      no: 'Age 18+: not shown as checked. No document has shown their age, or they keep it private.' },
+    { k: 'contact', name: 'Email', icon: '<rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M4.5 7.5l7.5 6 7.5-6"/>',
+      no: 'Email: not shown as confirmed. Either the address was not confirmed, or they keep it private.' }
+  ];
+  var badgeOpen = '';
+  function badgeYes(b, have) {
+    var e = have[b.k];
+    if (b.k === 'identity') return 'Identity checked. ' + (e.detail || 'A reviewer compared an official document with this person. It does not say that they are safe or honest.');
+    if (b.k === 'live') return 'Live person confirmed. A real person followed movements in front of a camera. It does not say who they are.' + (have.photo ? ' Their profile photo matched that person.' : '');
+    if (b.k === 'age') return 'Age 18+ checked. A document showed 18 or older. The birth date is not kept.';
+    return 'Email confirmed. They opened a code sent to their email address. It does not say who they are.';
+  }
+  /** `scope` keeps two rows on one screen apart. */
+  O.badges = function (evidence, scope) {
+    var have = {}; (evidence || []).forEach(function (e) { if (e && e.kind) have[e.kind] = e; });
+    var open = null;
+    var row = BADGES.map(function (b) {
+      var yes = !!have[b.k], id = scope + ':' + b.k, on = badgeOpen === id; if (on) open = { b: b, yes: yes };
+      return '<button type="button" class="vb ' + (yes ? 'yes' : 'no') + (on ? ' open' : '') + '" data-do="badgeTip" data-k="' + esc(id) + '" aria-expanded="' + on + '" aria-label="' + esc(b.name + (yes ? ': checked' : ': not shown as checked')) + '">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + b.icon + '</svg><i aria-hidden="true">' + (yes ? '&#10003;' : '&#10005;') + '</i></button>';
+    }).join('');
+    return '<div class="vbs" role="group" aria-label="Verification">' + row + '</div>' +
+      (open ? '<p class="vb-tip ' + (open.yes ? 'yes' : 'no') + '" role="status">' + esc(open.yes ? badgeYes(open.b, have) : open.b.no) + '</p>' : '');
+  };
+  O.DO.badgeTip = function (el) { var k = el.getAttribute('data-k') || ''; badgeOpen = badgeOpen === k ? '' : k; O.render(); };
   function profileCard() {
     var f = state.found; if (!f) return '';
     if (f.error) return '<div class="card"><p class="empty" role="alert">' + esc(f.error) + '</p>' + (f.retryId ? button('Try again', 'openProfile', { id: f.retryId, from: f.retryList ? 'list' : '' }, 'sec', 'profileCard:' + f.retryId) : '') + '</div>' + (f.none ? alternatives() : '');
@@ -164,9 +197,7 @@
       (f.distinguishingNote ? '<div class="msg"><span class="meta">In their words:</span><br>' + esc(f.distinguishingNote) + '</div>' : '') +
       (f.universities && f.universities.length ? '<p class="meta">' + f.universities.map(esc).join(' · ') + '</p>' : '') +
       (f.locked ? '<div class="notice lock" role="note"><strong>This profile is locked.</strong> Their details open when you are connected.</div>' : '') +
-      (f.locked && !f.evidence.length ? '' : '<h3 class="sect">What is known</h3>') + (f.evidence.length ? '<ul class="evidence">' + f.evidence.map(function (e) {
-        return '<li class="ev ' + esc(e.kind) + '"><strong>' + esc(e.label) + (e.kind === 'affiliation' ? ' · ' + esc(e.detail) : '') + '</strong>' + (e.at ? '<span class="meta">' + esc(O.when(e.at)) + '</span>' : '') + (e.detail && e.kind !== 'affiliation' ? '<span class="meta">' + esc(e.detail) + '</span>' : '') + '</li>';
-      }).join('') + '</ul><p class="meta">Each line confirms one thing. None of them says that a person is safe or honest.</p>' : (f.locked ? '' : '<p class="empty">Nothing about this account has been checked or shared. The name and picture were chosen by the account owner.</p>')) +
+      O.badges(f.evidence, 'p:' + f.username) +
       (f.similarNames > 0 ? '<p class="notice" role="note">' + f.similarNames + ' other findable account' + (f.similarNames > 1 ? 's use' : ' uses') + ' this name. Check the username and details.</p>' : '');
     var actions;
     if (!f.confirmed) actions = '<fieldset class="ask"><legend>Is this the person you are looking for?</legend><p class="meta">Check the username and details above. Olora has not verified this is the person you mean.</p><div class="actions">' + button('Yes, this is them', 'confirmPerson', {}, '', 'confirmPerson') + button('No, not this person', 'notPerson', {}, 'sec') + '</div></fieldset>';

@@ -44,8 +44,9 @@
   /** The card for this browser; empty where it cannot apply (the phone app has its own). */
   O.pushCard = function () {
     init();
-    if (O.cap() || wp.st === 'unknown' || wp.st === 'unavailable') return '';
+    if (O.cap() || wp.st === 'unknown') return '';
     var h = '<h3>Browser notifications</h3>';
+    if (wp.st === 'unavailable') return h + '<p class="meta" role="status">Olora\'s server is not set up to send browser notices yet, so this browser cannot be signed up. Updates still show here when Olora is open.</p>'; // it used to hide, which looked as if notices were simply missing
     if (wp.st === 'unsupported') return '';
     if (wp.st === 'blocked') return h + '<p class="meta" role="status">Notifications are blocked for Olora in this browser. To turn them on, allow notifications for this site in the browser\'s site settings, then come back.</p>';
     if (wp.st === 'on') return h + '<label class="switch"><input type="checkbox" data-do="wpOff" checked' + (wp.busy ? ' disabled' : '') + '> <span><strong>On in this browser</strong><br><span class="meta">A short notice when something needs your answer, even when Olora is closed.</span></span></label>';

@@ -43,6 +43,36 @@ export class PushService {
     catch (e) { this.log.error('push.unregister.error', errFields(e)); return fail('INTERNAL'); }
   }
 
+  /** What this server can send, and how many of the person's devices are signed up. Counts only: never a token or an address. */
+  async status(userId: string): Promise<Out<{ phone: boolean; browser: boolean; devices: number }>> {
+    if (!isUuid(userId)) return fail('NOT_FOUND');
+    try {
+      const r = await this.pool.query(`SELECT (SELECT count(*)::int FROM device_tokens WHERE user_id = $1) + (SELECT count(*)::int FROM web_push_subscriptions WHERE user_id = $1) AS n`, [userId]);
+      return ok({ phone: this.sender.configured, browser: this.web.configured, devices: Number(r.rows[0]?.n ?? 0) });
+    } catch (e) { this.log.error('push.status.error', errFields(e)); return fail('INTERNAL'); }
+  }
+
+  /** Sends one fixed test notice to the person's own devices now, outside the outbox, and reports what the push services said. Dead addresses are forgotten as usual. */
+  async test(userId: string): Promise<Out<{ phone: boolean; browser: boolean; devices: number; sent: number }>> {
+    if (!isUuid(userId)) return fail('NOT_FOUND');
+    try {
+      const toks = (await this.pool.query(`SELECT token FROM device_tokens WHERE user_id = $1`, [userId])).rows.map((t) => String(t.token));
+      const subs = (await this.pool.query(`SELECT endpoint, p256dh, auth FROM web_push_subscriptions WHERE user_id = $1`, [userId])).rows;
+      const body = 'This is a test notice from Olora. Notices work on this device.', tag = 'olora-test';
+      let sent = 0; const outcomes: string[] = [];
+      if (this.web.configured) for (const s of subs) {
+        const res = await this.web.send({ endpoint: String(s.endpoint), p256dh: String(s.p256dh), auth: String(s.auth) }, JSON.stringify({ title: 'Olora', body, kind: 'update', open: '', tag }));
+        outcomes.push('web:' + res); if (res === 'sent') sent++; else if (res === 'dead') await this.pool.query(`DELETE FROM web_push_subscriptions WHERE endpoint = $1`, [String(s.endpoint)]);
+      }
+      if (this.sender.configured) for (const token of toks) {
+        const res = await this.sender.send({ token, title: 'Olora', body, kind: 'update', open: 'introductions', tag });
+        outcomes.push('phone:' + res); if (res === 'sent') sent++; else if (res === 'dead') await this.pool.query(`DELETE FROM device_tokens WHERE token = $1`, [token]);
+      }
+      this.log.info('push.test', { phone: this.sender.configured, browser: this.web.configured, devices: toks.length + subs.length, sent, outcomes: outcomes.join(',') }); // counts and results only
+      return ok({ phone: this.sender.configured, browser: this.web.configured, devices: toks.length + subs.length, sent });
+    } catch (e) { this.log.error('push.test.error', errFields(e)); return fail('INTERNAL'); }
+  }
+
   /** One pass: new outbox rows that the person may see (same rules as the in-app list) become one push each. Returns how many were sent.
    *  Rows are claimed with a lease (SKIP LOCKED), so two passes or two servers never push the same event. A phone that already got it is not sent it again because another device failed. */
   async dispatch(limit = 50): Promise<number> {
