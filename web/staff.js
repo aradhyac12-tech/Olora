@@ -31,6 +31,7 @@
     ['directory', 'University directory', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['communities', 'Communities', function (a) { return has(a, 'admin'); }],
     ['feedback', 'Stars and bugs', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
+    ['problems', 'App problems', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['updates', 'App updates', function (a) { return a.staffRoles.indexOf('admin') >= 0; }],
     ['analytics', 'Pilot analytics', function (a) { return has(a, 'analyst'); }],
   ];
@@ -246,6 +247,29 @@
     });
   };
   O.DO.fbDone = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/admin/feedback/' + id + '/done', {}, 'fbd:' + id, 'Done', ['afb']); };
+  // ------------------------------------------------------------------ app problems (administrators): what the app reported by itself. Every text here came from a device: shown escaped, never as a link.
+  var PKIND = { crash: 'Crash', freeze: 'Freeze', error: 'Error', blank: 'Empty screen', load: 'Did not start', server: 'Server', check: 'Device' };
+  function count(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function phoneLine(d) { var p = d.phone || {}; return [p.where, p.model, p.system, p.chrome && 'Chrome ' + p.chrome, p.app && 'app ' + p.app, p.web && 'web ' + p.web].filter(Boolean).join(' · '); }
+  function asText(p) {
+    return ['Olora problem: ' + p.title, 'Kind: ' + p.kind + ', seen ' + p.total + ' times, first ' + p.firstAt + ', last ' + p.lastAt].concat(p.reports.map(function (r, i) { var d = r.details || {}; return ['', 'Report ' + (i + 1) + ' (' + (d.happenedAt || r.at) + ', ' + (r.signedIn ? 'signed in' : 'not signed in') + ')', 'Phone: ' + JSON.stringify(d.phone || {}), 'Screen: ' + (d.place || ''), 'Steps: ' + (d.trail || []).join(' | '), d.stack || d.message || ''].join('\n'); })).join('\n').slice(0, 12000);
+  }
+  S.problems = function () {
+    return O.loaded('App problems', [['problems', '/v1/admin/problems', 'problems']], function (x) {
+      var server = '<div class="card"><h2>Server now</h2><ul class="ck-report">' + x.server.map(function (s) { return '<li><span>' + esc(s.name) + '<br><span class="meta">' + esc(s.say) + '</span></span><span class="pill ' + (s.ok ? 'ok' : 'bad') + '">' + (s.ok ? 'OK' : 'Look') + '</span></li>'; }).join('') + '</ul>' + button('Check again', 'problemsAgain', {}, 'sec') + '</div>';
+      if (!x.ready) return '<div class="card"><h2>One step is missing</h2><p>The database has no place for reports yet. Run <strong>0066_app_problems.sql</strong> once in the Supabase SQL editor. Until then phones keep their reports and send them later.</p></div>' + server;
+      return '<h2 class="sect">Open (' + x.open.length + ')</h2>' + (x.open.length ? x.open.map(function (p) {
+        var d = p.reports[0] && p.reports[0].details || {}, o = state.data.pOpen === p.id;
+        return '<article class="card problem"><div class="row"><span class="pill ' + (p.kind === 'crash' || p.kind === 'blank' || p.kind === 'load' ? 'bad' : 'info') + '">' + esc(PKIND[p.kind] || p.kind) + '</span><span class="meta">' + esc(O.when(p.lastAt)) + '</span></div><h3 class="break">' + esc(p.title) + '</h3><p class="meta">' + esc([count(p.total, 'time', 'times'), p.people ? count(p.people, 'member', 'members') : 'not signed in', d.place && 'on ' + d.place].filter(Boolean).join(' · ')) + '</p><p class="meta break">' + esc(phoneLine(d)) + '</p>' +
+          (o ? p.reports.map(function (r) { var y = r.details || {}; return '<div class="p-more"><p class="meta">' + esc(O.when(r.at)) + ' · ' + esc(phoneLine(y)) + '</p>' + ((y.trail || []).length ? '<p class="meta break">Steps: ' + esc(y.trail.join(' → ')) + '</p>' : '') + '<pre tabindex="0" aria-label="Technical details">' + esc(y.stack || y.message || 'No more details') + '</pre></div>'; }).join('') : '') +
+          '<div class="actions">' + button(o ? 'Hide details' : 'Details', 'problemMore', { id: p.id }, 'sec') + button('Copy for Claude', 'problemCopy', { id: p.id }, 'sec') + button('Fixed', 'problemFixed', { id: p.id }, 'sec', 'pf:' + p.id) + '</div></article>';
+      }).join('') : empty('No open problems. When Olora fails on any phone, it appears here by itself.')) + (x.fixed ? '<p class="meta">' + count(x.fixed, 'problem', 'problems') + ' marked fixed. One comes back here if a newer version still has it.</p>' : '') + server;
+    });
+  };
+  O.DO.problemMore = function (el) { var id = el.getAttribute('data-id'); state.data.pOpen = state.data.pOpen === id ? null : id; O.render(); };
+  O.DO.problemFixed = function (el) { var id = el.getAttribute('data-id'); send('POST', '/v1/admin/problems/' + id + '/fixed', {}, 'pf:' + id, 'Marked fixed', ['problems']); };
+  O.DO.problemsAgain = function () { O.stale('problems'); O.render(); };
+  O.DO.problemCopy = function (el) { var p = (O.state.data.problems && O.state.data.problems.open || []).filter(function (x) { return x.id === el.getAttribute('data-id'); })[0]; if (!p) return; navigator.clipboard.writeText(asText(p)).then(function () { O.toast('Copied. Paste it to Claude.', true); }, function () { O.toast('Copying is not allowed here.'); }); };
   var KIND = { national_id: 'ID card', passport: 'Passport', driving_licence: 'Driving licence', residence_permit: 'Residence permit', travel_document: 'Travel document' };
   // What this document is, and what software cannot say about it.
   function docFacts(k) { var p = k.profile; return '<h3>' + esc((KIND[k.docType] || 'Document') + (k.country ? ', ' + land(k.country) : '')) + '</h3>' + (p ? '<p class="meta">Expected: ' + esc(p.versions) + '. Issued by: ' + esc(p.authority) + '. ' + esc(p.limits) + '</p>' : ''); }
@@ -353,10 +377,10 @@
   var ADMIN_GROUPS = [
     ['People and safety', ['members', 'Reports and appeals']],
     ['Verification', ['Verification', 'Universities']],
-    ['Community and product', ['feedback', 'communities', 'updates', 'analytics']],
+    ['Community and product', ['problems', 'feedback', 'communities', 'updates', 'analytics']],
   ];
   var clusterOf = function (k) { return CLUSTERS.filter(function (c) { return c[2].indexOf(k) >= 0; })[0]; };
-  var TAB_NOTE = { members: 'Search, block, choose admins and reviewers', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', feedback: 'What members say and what is broken', identity: 'Checks done in a live meeting', chips: 'Country certificates for passport chips', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', analytics: 'Whole-service totals' };
+  var TAB_NOTE = { members: 'Search, block, choose admins and reviewers', reports: 'Open reports and decisions', appeals: 'Appeals against decisions', checks: 'Cases waiting for a decision', feedback: 'What members say and what is broken', identity: 'Checks done in a live meeting', chips: 'Country certificates for passport chips', directory: 'Requests for missing universities', communities: 'Proposals and members', updates: 'Publish app versions', problems: 'Crashes and failures, reported by the app', analytics: 'Whole-service totals' };
   O.addHub('profile', function () {
     var a = access() || O.accessHint();
     return a && (a.staffRoles.length) ? '<div class="card list admin-entry"><button type="button" class="rowlink stack" data-do="go" data-to="staff" data-arg="home"><span><strong>Admin</strong><small>Members, reports, reviews, communities, updates</small></span></button></div>' : '';

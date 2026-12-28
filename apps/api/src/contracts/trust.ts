@@ -132,5 +132,10 @@ export const GenderBody = z.object({ value: z.enum(['man', 'woman', 'self_descri
 // Stars for the app, bug reports (admin/feedback.ts)
 export const RatingBody = z.object({ stars: z.number().int().min(1).max(5), text: z.string().max(1000).optional(), device: z.string().max(160).optional() }).strict();
 export const BugBody = z.object({ text: z.string().min(5).max(1000), place: z.string().max(40).optional(), device: z.string().max(160).optional() }).strict();
+// What the app reports by itself when something fails (admin/problems.ts, web/health.js)
+const Problem = z.object({ kind: z.enum(['crash', 'freeze', 'error', 'blank', 'load', 'server', 'check']), name: z.string().min(1).max(120), message: z.string().max(600), stack: z.string().max(6000).optional(), place: z.string().max(60).optional(), trail: z.array(z.string().max(120)).max(25).optional(),
+  at: z.string().max(40).optional(), times: z.number().int().min(1).max(1000).optional(), phone: z.record(z.string().max(24), z.union([z.string().max(200), z.number(), z.boolean()])).refine((o) => Object.keys(o).length <= 24).optional() }).strict();
+export type ProblemReport = z.infer<typeof Problem>;
+export const ProblemsBody = z.object({ reports: z.array(Problem).min(1).max(5) }).strict();
 // One picture of a document again, without starting over
 export const DocumentAgainBody = z.object({ front: b64(1_400_000).optional(), back: b64(1_400_000).optional(), frontProof: proof.optional(), backProof: proof.optional(), tilts: z.array(b64(260 * 1024)).max(3).optional(), fromFile: z.boolean().optional(), edited: z.boolean().optional() }).strict().refine((x) => !!x.front || !!x.back);

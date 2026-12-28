@@ -1,3 +1,9 @@
+# UPDATE 2026-12-29 (the app reports its own failures) — newest, read first
+- **What:** `web/health.js` starts before the application and catches errors, empty screens, freezes over 5 seconds, files that do not start and server errors (500). The new plugin `plugins/health` adds what Android knows: crashes, "not responding", closed for too little memory. Once a day it checks storage, graphics and start time. Reports are cleaned on the phone and again on the server, wait while offline, and go to `POST /v1/app/problems` (also without a sign-in).
+- **Admin > App problems:** one entry per problem, with phone, steps, technical details, "Copy for Claude" and "Fixed", and the state of the server. Administrators get one notice per new problem (in the app, email, push). Details: docs/APP_PROBLEMS.md.
+- **Owner: run `database/migrations/0066_app_problems.sql` once in the Supabase SQL editor.** Phone crashes need the next app file (new native part).
+- NOT RUN: the Android part on a real phone.
+
 # UPDATE 2026-12-28 (notices that can be checked, verification as four icons)
 - **Why notices never arrived (found in the live server's request log, Dec 21 to Dec 28):** no phone and no browser ever called `/v1/devices/*`, so nothing was ever signed up to receive a notice. In the app the phone signed up only after a second Olora switch was turned on, and the question was asked only once an introduction was waiting. In the browser the Settings card hid itself whenever the server has no VAPID keys.
 - **Fixed:** the app signs the phone up by itself once Android allows notices (an explicit "off" in Olora still wins), asks once on the Introduction tab from the first day, and Settings says in plain words when the server cannot send, when Firebase refused this phone, or when saving failed. The browser card now says when the server cannot send instead of disappearing.
@@ -7,7 +13,7 @@
 - EXECUTED: typecheck; unit 368/368; PostgreSQL store tests 417/417, 0 skipped (incl. the new status and test-notice test); web build; badge markup rendered in Node.
 - NOT RUN: browser journeys (no Chromium could be downloaded here), a real Android phone, a real browser notice, the Render settings themselves.
 
-# UPDATE 2026-12-28 (updates through APKForge) — newest, read first
+# UPDATE 2026-12-28 (updates through APKForge)
 - A merge to `main` builds in APKForge and publishes itself on the website and to installed apps: `apkforge.json`, `POST /v1/app/apkforge`, `scripts/app-version.mjs`, docs/APP_DOWNLOAD.md. Needs the APKForge site version with `release-hook.server.ts` (commit "Hand finished builds of linked apps to the app's own server") to be published in Lovable. No migration.
 
 # UPDATE 2026-12-28 (documents, start, download)

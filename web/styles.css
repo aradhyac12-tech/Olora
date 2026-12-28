@@ -954,3 +954,4 @@ details.card>summary,.card details>summary{min-height:44px;padding:11px 0;box-si
 .vb-tip.yes::before{background:var(--ok)}.vb-tip.no::before{background:var(--err)}
 .tap-card .vbs{justify-content:center}
 @media(prefers-reduced-motion:reduce){.vb{transition:none}.vb.open,.vb:active{transform:none}}
+.ck-report .pill{align-self:center}.problem h3{margin:8px 0 4px;font-size:1rem}.problem .break{word-break:normal}.problem pre{max-height:260px;overflow:auto;margin:8px 0;padding:12px;border-radius:12px;background:var(--sunk);font-size:.75rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}

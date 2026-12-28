@@ -95,7 +95,7 @@ const PUBLIC = new Set(['/v1/invites/card/:ref', '/v1/telegram/webhook', '/v1/id
 /** One address may be tried this often per quarter hour, from anywhere. */
 const LOGIN_PER_ADDRESS = 20;
 /** Open to anonymous callers, but a valid session is still recognised. */
-const OPTIONAL_AUTH = new Set(['/v1/invites/preview', '/v1/invites/decline']);
+const OPTIONAL_AUTH = new Set(['/v1/app/problems', '/v1/invites/preview', '/v1/invites/decline']);
 
 const BEFORE_TERMS = new Set([
   'POST /v1/auth/logout', 'POST /v1/auth/logout-all', 'GET /v1/me', 'GET /v1/policy', 'POST /v1/policy', 'GET /v1/capabilities',

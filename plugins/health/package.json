@@ -1,0 +1,8 @@
+{
+  "name": "olora-health",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reads why Android closed the app earlier, so that a crash can be reported at the next start.",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } }
+}

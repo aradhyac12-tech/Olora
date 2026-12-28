@@ -8,7 +8,7 @@ const p = await t.person('loader'); const seen = [];
 p.page.on('request', (r) => { if (/\.js(\?|$)/.test(r.url())) seen.push(r.url().split('/').pop().split('?')[0]); });
 await p.page.goto(t.base); await p.page.waitForSelector('h1, h2, button');
 // order: the loader added every script in dependency order, and nothing was requested twice
-const order = ['boot.js', 'load.js', 'config.js', 'build.js', 'app.js', 'signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'feedback.js', 'gestures.js'];
+const order = ['boot.js', 'load.js', 'config.js', 'build.js', 'health.js', 'app.js', 'signin.js', 'contacts.js', 'network.js', 'discover.js', 'orb.js', 'thread.js', 'constellation.js', 'orb3d.js', 'tap.js', 'idv.js', 'university.js', 'trust.js', 'staff.js', 'webpush.js', 'update.js', 'feedback.js', 'gestures.js'];
 const firsts = order.map((f) => seen.indexOf(f)); assert.ok(firsts.every((i) => i >= 0), `all scripts requested: ${seen}`);
 assert.deepEqual(seen.filter((f, i) => seen.indexOf(f) !== i), [], 'no script is fetched twice');
 assert.ok(!seen.includes('phone-lib.js'), 'the phone library is not fetched at start');
@@ -31,7 +31,7 @@ await q.page.goto(t.base, { waitUntil: 'domcontentloaded' }); await q.page.waitF
 const failedState = await q.page.evaluate(() => ({ ev: window.__events, status: window.__oloraLoader.status(), app: typeof window.Olora, dataDo: document.querySelectorAll('[data-do]').length, ready: window.__oloraReady }));
 assert.deepEqual(failedState.ev, ['error:network.js'], 'one error, no ready');
 assert.equal(failedState.ready, false); assert.equal(failedState.dataDo, 0, 'the application did not start half-loaded');
-assert.deepEqual(Object.entries(failedState.status).filter(([, v]) => v === 'ok').map(([k]) => k), ['config.js', 'build.js', 'app.js', 'signin.js', 'contacts.js'], 'everything before the failure ran; nothing after it');
+assert.deepEqual(Object.entries(failedState.status).filter(([, v]) => v === 'ok').map(([k]) => k), ['config.js', 'build.js', 'health.js', 'app.js', 'signin.js', 'contacts.js'], 'everything before the failure ran; nothing after it');
 assert.equal(await q.page.locator('#loadError').getAttribute('role'), 'alert');
 await t.shot(q, 'load-failed');
 blocked = false; const before = seen2.length;

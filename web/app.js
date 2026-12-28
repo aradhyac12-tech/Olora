@@ -201,6 +201,7 @@
         // An answer cut off part-way is a failed request, never an empty success.
         return r.json().catch(function () { if (r.ok) throw { code: 'NETWORK' }; return {}; }).then(function (j) {
           if (!r.ok) {
+            if (window.OloraHealth) window.OloraHealth.server(method, path, r.status);
             if (r.status === 401 && !(extra && (extra.anon || extra.keep)) && j && j.error && j.error.code === 'UNAUTHENTICATED') { localStorage.removeItem(KEY); setTimeout(function () { try { render(); } catch (e) { /* the watchdog repaints */ } }, 0); }
             if (j && j.error && j.error.code === 'TERMS_REQUIRED') termsChanged();
             if (j && j.error && j.error.code === 'ACCOUNT_RESTRICTED') restricted();
@@ -211,7 +212,7 @@
       });
   }
   function explain(e) {
-    var m;
+    var m; if (window.OloraHealth) window.OloraHealth.thrown(e); // a mistake in our own code ends here as "Something went wrong"
     if (e && e.code === 'NO_API') m = 'This build has no server configured.';
     else if (e && e.code === 'OAUTH_STATE') m = 'Google sign-in did not complete. Please try again.';
     else if (e && e.code === 'OAUTH_EXCHANGE') m = 'Google sign-in did not complete. Please try again.';
@@ -1062,7 +1063,7 @@
   }
 
   /** Where a notice, an email button or a link leads. Unknown places open Home. */
-  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'feedback') { stale('afb'); go('staff', 'feedback'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
+  function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'feedback') { stale('afb'); go('staff', 'feedback'); } else if (k === 'problems') { stale('problems'); go('staff', 'problems'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
   /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
   function awaiting() { return (state.list || []).length > 0 || (state.conns || []).some(function (c) { return c.status === 'pending' && c.awaiting !== 'you'; }); }
   /** Asked once, in the phone app only, while the system has not been asked yet: the explanation comes first, then Android's own question. */
@@ -1296,7 +1297,8 @@
       '<div class="card"><h2>Appearance</h2><label for="themeSelect">Theme</label><select id="themeSelect"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select><p class="meta">This device only.</p>' +
       '<label class="switch"><input type="checkbox" data-do="motion"' + (calmOn ? ' checked' : '') + '> <span><strong>Reduce motion</strong><br><span class="meta">Turns off animation. Your phone’s setting is followed too.</span></span></label></div>' +
       '<div class="card"><h2>Notifications</h2><p class="sub">Olora tells you only when someone answers you or needs your answer.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + pushTestCard() + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.mailOn && window.Olora.mailOn() ? '<label class="switch"><input type="checkbox" data-do="emailPref"' + (pr.emailUpdates !== false ? ' checked' : '') + '> <span><strong>Email me too</strong><br><span class="meta">For requests and good news. Security messages are always sent.</span></span></label>' : '') + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
-      '<div class="card list"><button type="button" class="rowlink stack" data-do="tapOpen"><span><strong>Tap to meet</strong><small>Share your card with someone in front of you</small></span></button></div>' + hub('settings');
+      '<div class="card list"><button type="button" class="rowlink stack" data-do="tapOpen"><span><strong>Tap to meet</strong><small>Share your card with someone in front of you</small></span></button></div>' +
+      (window.OloraHealth ? '<div class="card"><h2>Problem reports</h2><label class="switch"><input type="checkbox" data-do="problemReports"' + (window.OloraHealth.on() ? ' checked' : '') + '> <span><strong>Tell Olora when something fails</strong><br><span class="meta">Sends what went wrong, the app version and your phone model. Never your messages, contacts or anything you typed.</span></span></label></div>' : '') + hub('settings');
   };
   views.help = function () {
     var mail = cfg.contactEmail ? '<a href="mailto:' + esc(cfg.contactEmail) + '">' + esc(cfg.contactEmail) + '</a>' : '';
@@ -1407,6 +1409,7 @@
     aboutSkip: function () { setSetup({ about: true, net: true }); state.setupView = null; state.tab = 'home'; state.sub = null; render(); },
     aboutOff: function () { try { localStorage.setItem('olora.aboutOff.' + state.owner, '1'); } catch (e) { /* hidden for this visit */ } render(); },
     stepBack: function (el) { state.setupView = el.getAttribute('data-k'); if (state.setupView === 'visibility') setSetup({ net: false, about: false }); if (state.setupView === 'about') setSetup({ net: false, about: false }); render(); },
+    problemReports: function (el) { window.OloraHealth.turn(el.checked); toast(el.checked ? 'Problem reports on' : 'Problem reports off', true, true); render(); },
     motion: function (el) { try { if (el.checked) localStorage.setItem('olora.motion', 'reduce'); else localStorage.removeItem('olora.motion'); } catch (e) { /* storage unavailable */ } toast(el.checked ? 'Motion reduced' : 'Motion on', true, true); render(); },
     rmPhone: function () { sure('Remove your contact number?', 'Remove number', function () { savePhone(null, 'Number removed'); }); },
     checkAccount: function () { state.checkAccount = false; state.moderation = null; Object.keys(state.load).forEach(function (k) { stale(k); }); render(); },
@@ -1869,6 +1872,7 @@
       try { if (force || blank()) render(); } catch (e) { /* fall through to the notice */ }
       if (blank()) {
         var again = false; try { again = sessionStorage.getItem('olora.healed') === '1'; sessionStorage.setItem('olora.healed', '1'); } catch (e) { /* ignore */ }
+        if (window.OloraHealth) window.OloraHealth.add('blank', again ? 'The screen stayed empty' : 'The screen was empty', again ? 'after a reload' : 'reloaded by itself');
         if (!again) { location.reload(); return; }
         root.innerHTML = '<section class="card"><h2>Olora needs a refresh</h2><p class="meta">Something went wrong while opening the app. Your account and data are safe.</p><button type="button" id="reloadNow">Reload</button></section>';
         var rb = document.getElementById('reloadNow'); if (rb) rb.addEventListener('click', function () { try { sessionStorage.removeItem('olora.healed'); } catch (e) { /* ignore */ } location.reload(); });

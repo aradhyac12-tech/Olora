@@ -3,7 +3,7 @@ import type { PgQueryable } from '../graph/pgStore.ts';
 import { expireOffnet } from './offnet.ts';
 
 export const RETENTION = {
-  codesDays: 7, deadInviteLinkDays: 90, offnetRedactDays: 30, offnetDeleteDays: 180, closedReportDays: 365, moderationDays: 730, verificationHistoryDays: 730, trustAuditDays: 730,
+  codesDays: 7, deadInviteLinkDays: 90, offnetRedactDays: 30, offnetDeleteDays: 180, closedReportDays: 365, moderationDays: 730, verificationHistoryDays: 730, trustAuditDays: 730, problemReportDays: 30, problemDays: 90,
 } as const;
 
 export async function runRetention(c: PgQueryable): Promise<Record<string, number>> {
@@ -29,6 +29,11 @@ export async function runRetention(c: PgQueryable): Promise<Record<string, numbe
   await run('trustAudit', `DELETE FROM trust_audit_events WHERE created_at < now() - make_interval(days => $1::int)`, [RETENTION.trustAuditDays]);
   await run('signInCodes', `DELETE FROM auth_codes WHERE created_at < now() - interval '24 hours'`); // includes unfinished sign-ups
   await run('passkeyChallenges', `DELETE FROM webauthn_challenges WHERE expires_at < now()`);
+  // Written after migration 0066; on an older database there is nothing to delete.
+  if ((await c.query(`SELECT to_regclass('public.app_problems') IS NOT NULL AS there`)).rows[0]?.there === true) {
+    await run('problemReports', `DELETE FROM app_problem_reports WHERE created_at < now() - make_interval(days => $1::int)`, [RETENTION.problemReportDays]);
+    await run('problems', `DELETE FROM app_problems WHERE last_at < now() - make_interval(days => $1::int)`, [RETENTION.problemDays]);
+  }
   await run('rateBuckets', `DELETE FROM rate_limit_buckets WHERE reset_at < now()`);
   await run('bans', `DELETE FROM banned_identifiers WHERE expires_at < now()`);
   return out;

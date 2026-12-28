@@ -6,8 +6,9 @@ WITH api(u) AS (VALUES ('postgres')),
 col(file, t, c) AS (VALUES
   ('0058_trust_checks','trust_checks','age_hold'), ('0058_trust_checks','case_files','key_version'), ('0058_trust_checks','document_prints','approved'), ('0058_trust_checks','live_sessions','frame_hashes'), ('0059_live_person','review_cases','member_note'),
   ('0060_app_feedback','app_feedback','stars'), ('0061_passport_chip','chip_trust','der'), ('0062_document_tilt','chip_crl','key_sha256'), ('0062_document_tilt','chip_revoked','serial'), ('0063_chip_updates','chip_updates','tried_at'),
-  ('0064_more_documents','review_cases','issuing_country'), ('0065_picture_source','case_files','source'), ('0065_picture_source','case_files','facts'), ('0065_picture_source','case_files','received_at')),
+  ('0064_more_documents','review_cases','issuing_country'), ('0065_picture_source','case_files','source'), ('0065_picture_source','case_files','facts'), ('0065_picture_source','case_files','received_at'), ('0066_app_problems','app_problems','fingerprint'), ('0066_app_problems','app_problem_reports','details')),
 con(file, n, has) AS (VALUES
+  ('0066_app_problems','outbox_requestless_events','app_problem'),
   ('0058_trust_checks','age_verified_needs_review','document_review'), ('0058_trust_checks','identity_checks_method_check','document_photo_review'), ('0058_trust_checks','outbox_requestless_events','check_waiting'), ('0059_live_person','trust_checks_dimension_check','live'),
   ('0061_passport_chip','integrity_signals_kind_check','chip_changed'), ('0062_document_tilt','case_files_kind_check','tilt_3'), ('0064_more_documents','review_cases_doc_type_check','travel_document'), ('0065_picture_source','case_files_source_check','gallery_import'), ('0065_picture_source','case_files_facts_check','1000')),
 trg(file, n, says) AS (VALUES
