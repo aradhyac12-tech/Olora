@@ -8,6 +8,8 @@ import { FaceEngine, dhash, pose, type Face, type Pixels } from '../src/vision/f
 import { jpegSize } from '../src/vision/size.ts';
 import { LocalVision } from '../src/vision/client.ts';
 import { likeness, newSteps, verdict, type LiveFacts, type Step } from '../src/trust/checks/decide.ts';
+import { readPage } from '../src/trust/checks/page.ts';
+import { documentProfile } from '../src/trust/checks/documents.ts';
 import { readZone, adult, outOfDate } from '../src/trust/checks/mrz.ts';
 import { readLicence } from '../src/trust/checks/barcode.ts';
 import { checkDigit } from '../src/trust/idv/passport.ts';
@@ -100,6 +102,7 @@ test('the photo of a chip: JPEG and JPEG 2000, the right and the wrong person, a
 test('made-up cards without a passport page: an ID card is read from its back, a licence gives dates, a North American one its barcode', async () => {
   const id = await V.document(fx('specimen-id-front.jpg'), fx('specimen-id-back.jpg'), fx('face-a.jpg'), [], { lines: true, barcode: false }), z = readZone(id.text, new Date('2026-12-24')); assert.ok(z.ok); assert.deepEqual([z.zone.format, z.zone.number, z.zone.surname], ['TD1', 'ID1234567', 'MEMBER']); assert.deepEqual(id.printed, { dob: true, expiry: true, number: true, name: true }); assert.equal(likeness(id.toSelfie), 'yes');
   const eu = await V.document(fx('specimen-licence.jpg'), null, fx('face-b.jpg'), [], { lines: false, barcode: false }); assert.equal(eu.text, ''); assert.ok(eu.dates!.some((d) => d.y === 1990 && d.m === 1 && d.d === 15)); assert.equal(likeness(eu.toSelfie), 'no', 'someone else’s licence');
+  const pg = readPage(eu.page!, documentProfile('DE', 'driving_licence')!)!; assert.deepEqual([pg.zone.surname, pg.zone.given, pg.zone.number, pg.zone.dob.y, pg.zone.expiry.y, pg.kind, pg.state], ['MEMBER', 'ANN', 'UT12345624', 1990, 2034, true, false], 'read from the picture, both times the same; Utopia is not Germany');
   const us = await V.document(fx('specimen-us-front.jpg'), fx('specimen-us-back.jpg'), fx('face-a.jpg'), [], { lines: false, barcode: true }), l = readLicence(us.barcode ?? '')!; assert.deepEqual([l.number, l.surname, l.dob.d], ['T64235789', 'MEMBER', 15]); assert.deepEqual(us.printed, { dob: true, expiry: true, number: true, name: true });
   const none = await V.document(fx('specimen-us-front.jpg'), fx('specimen-id-back.jpg'), fx('face-a.jpg'), [], { lines: false, barcode: true }); assert.equal(none.barcode, null); assert.ok((await V.memory()).rss < 330e6);
 });

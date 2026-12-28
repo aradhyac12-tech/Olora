@@ -13,6 +13,7 @@ import { Country, list, passport, zipOf, type Made } from '../support/chipMaker.
 import { keyringOf } from '../../src/trust/sealed.ts';
 import { PictureProofs } from '../../src/trust/checks/source.ts';
 import { ChecksService } from '../../src/trust/checks/service.ts';
+import { documentProfile } from '../../src/trust/checks/documents.ts';
 import { checkCoreSchema } from '../../src/server/coreSchema.ts';
 import { checkDigit } from '../../src/trust/idv/passport.ts';
 after(closeDb);
@@ -452,6 +453,24 @@ test('automatic: a camera picture where everything agrees is confirmed at once, 
   await x.w.expect(200, rev, 'POST', `/v1/review/members/${mid.id}/revoke-check`, { dimension: 'age', reasonCode: 'new_evidence' }); s = await go(mid, { text: zone({ number: 'MM1000001', name: 'MEMBER<<ANN<MARIE' }) }, { more: { legalName: undefined } }); assert.equal(s.age.status, 'under_review'); assert.deepEqual(await person(mid), ['history']);
 });
 
+test('automatic, every kind of document: a licence without lines and one with a barcode are read, compared with the live picture and confirmed, or go to a person', { skip }, async () => {
+  const x = await start({ auto: 'on' }), rev = await x.w.staff('Rita Reviewer', 'identity_reviewer'), text = (o: { name?: string; no?: string; dob?: string; end?: string; land?: string } = {}) => `FUHRERSCHEIN BUNDESREPUBLIK ${o.land ?? 'DEUTSCHLAND'}\n1. MEMBER\n2. ${o.name ?? 'ANN'}\n3. ${o.dob ?? '15.01.1990'} BERLIN\n4a. 01.02.2020\n4b. ${o.end ?? '31.01.2034'}\n5. ${o.no ?? 'B072RRE2I55'}\n`;
+  const cam = async (m: Member, side: string, d: string) => { const t = (await x.w.expect(200, m, 'POST', '/v1/checks/document/camera', { side })).camera.ticket; return (await x.w.expect(200, m, 'POST', '/v1/checks/document/camera/taken', { side, ticket: t, sha256: createHash('sha256').update(Buffer.from(d, 'base64')).digest('hex') })).camera.proof; };
+  const go = async (m: Member, doc: Partial<DocumentFacts>, o: { docType: string; country: string; back?: boolean }) => { x.eyes.doc = { text: '', ...doc }; const front = pic(700), back = pic(700); await q('TRUNCATE rate_limit_buckets'); await send(m, x, { docType: o.docType, country: o.country, front, frontProof: await cam(m, 'front', front), ...(o.back ? { back, backProof: await cam(m, 'back', back) } : {}), legalName: 'Ann Member' }); await live(m, x, 'document'); return state(m, x); };
+  const DE = { docType: 'driving_licence', country: 'DE', back: documentProfile('DE', 'driving_licence')!.back }, why = async (m: Member) => (await q(`SELECT report->'person' AS p FROM review_cases WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1`, [m.id]))[0]!.p, page = (o?: Parameters<typeof text>[0]) => ({ page: [text(o), text(o)] });
+  const a = await x.w.member('Ann Member'); let s = await go(a, page(), DE); assert.deepEqual([s.document.status, s.age.status, s.identity.status], ['approved', 'verified', 'verified'], JSON.stringify(await why(a))); assert.deepEqual(s.document.read, { name: true, birth: true, expiry: true, face: true });
+  assert.ok(!/B072RRE2I55|15\.01\.1990|1990-01-15|FUHRERSCHEIN/.test(JSON.stringify([await q('SELECT * FROM review_cases'), await q('SELECT * FROM document_prints'), await q('SELECT * FROM trust_audit_events'), await q('SELECT * FROM verification_events')])), 'what was read is not kept');
+  const doubt = async (code: string, doc: Partial<DocumentFacts>) => { const m = await x.w.member('Ann Member'); s = await go(m, doc, DE); assert.equal(s.document.status, 'under_review', code); assert.deepEqual(((await why(m)) as string[]).filter((w) => w !== 'warning' || code !== 'used_elsewhere'), [code]); return m; };
+  await doubt('used_elsewhere', page()); await doubt('name_differs', page({ no: 'B1000001', name: 'BEA' })); await doubt('expired', page({ no: 'B1000002', end: '31.01.2022' })); await doubt('other_document', page({ no: 'B1000003', land: 'UTOPIA' })); await doubt('face_unclear', { ...page({ no: 'B1000004' }), toSelfie: 0.45 });
+  const kid = await x.w.member('Ann Member'); s = await go(kid, page({ no: 'B1000005', dob: '15.01.2012' }), DE); assert.deepEqual([s.document.status, s.age.hold], ['under_review', true]);
+  // the two readings differ: one better picture is asked for, then a person looks; nothing is refused
+  const b = await x.w.member('Ann Member'), odd = { page: [text({ no: 'B1000006' }), text({ no: 'B1000008' })] }; s = await go(b, odd, DE); assert.deepEqual([s.document.status, s.document.reason], ['capturing', 'page_unreadable']); const f = pic(700); await again(b, x, { front: f, frontProof: await cam(b, 'front', f) }); s = await state(b, x); assert.equal(s.document.status, 'under_review'); assert.ok(((await why(b)) as string[]).includes('lines_unclear')); assert.equal(s.document.read.birth, false);
+  assert.ok((await caseOf(rev, x)).length >= 6);
+  // North America: the barcode, when the front says the same
+  const us = { docType: 'driving_licence', country: 'US', back: true }, code = '@\n\x1e\rANSI 636000100002DL00410278ZV03190008DLDAQT64235789\nDCSMEMBER\nDACANN\nDADNONE\nDBB01151990\nDBA01152034\nDCGUSA\n', c = await x.w.member('Ann Member');
+  s = await go(c, { barcode: code, printed: { dob: true, expiry: true, number: true, name: true } }, us); assert.equal(s.document.status, 'approved', JSON.stringify(await why(c)));
+  const d = await x.w.member('Ann Member'); s = await go(d, { barcode: code.replace('T64235789', 'T64235780'), printed: { dob: false, expiry: false, number: false, name: false } }, us); assert.equal(s.document.status, 'under_review'); assert.deepEqual(await why(d), ['page_unclear']);
+});
 test('automatic, chip: a genuine chip that agrees finishes the case at once, also where only the chip may decide', { skip }, async () => {
   const kg = new Country('KG'), de = new Country('DE'); try {
     const x = await start({ auto: 'chip' }), good = kg.signer(), PHOTO = Buffer.concat([Buffer.from('ffd8ffe0', 'hex'), Buffer.alloc(500, 7)]), rest = ['AA', 'BB', 'CC'].map((c) => new Country(c)); await q('TRUNCATE chip_trust, chip_trust_lists, chip_crl, chip_revoked, chip_updates CASCADE'); const file = zipOf('DE_ML.ml', list(de, de.signer(), [de, kg, ...rest].map((c) => c.cert)));

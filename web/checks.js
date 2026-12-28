@@ -116,7 +116,12 @@
   }
   function working() { return '<div class="card ck-wait" role="status"><h2>' + (isDoc() ? 'Reading your pictures' : 'Comparing') + '</h2><p class="sub">This can take a minute. You can leave this page; the result will be in Verification.</p><div class="ck-bar" aria-hidden="true"><i></i></div></div>'; }
   // Why it did not go by itself, where the member can change something. "A person looks" never means "refused".
-  var TIP = { name_differs: 'The name on your profile is not the name on the document.', not_camera: 'The picture came from a gallery, so it cannot be confirmed automatically.', page_unclear: 'Not everything printed on the page could be read.', lines_unclear: 'The printed lines could not be read for certain.', face_unclear: 'The photo on the document could not be compared for certain.' };
+  var TIP = { name_differs: 'The name on your profile is not the name on the document.', not_camera: 'The picture came from a gallery, so it cannot be confirmed automatically.', page_unclear: 'Not everything printed on the page could be read.', lines_unclear: 'The name, dates or number could not be read for certain.', face_unclear: 'The photo on the document could not be compared for certain.' };
+  /** What was read and compared, as facts without the values. "Not certain" never means "refused". */
+  function readList(x) {
+    var r = x.read; if (!r) return '';
+    return '<ul class="ck-two ck-read">' + [['Name fits your profile', r.name, x.wantsIdentity], ['Birth date read', r.birth, true], ['Still valid', r.expiry, true], ['Your live picture and the document', r.face, true]].filter(function (f) { return f[2]; }).map(function (f) { return '<li class="' + (f[1] ? 'ok' : '') + '">' + f[0] + '<strong>' + (f[1] ? 'Yes' : 'Not certain') + '</strong></li>'; }).join('') + '</ul>';
+  }
   function result(d) {
     var x = d.document, st = x ? x.status : 'needs_action', why = x && x.reason ? WHY[x.reason] || 'It could not be confirmed.' : '';
     if (!isDoc()) {
@@ -128,7 +133,7 @@
         (photo.canAskReview ? '<div class="card"><h3>Ask a person to look</h3><p class="sub">For example if you cannot do a movement, or cannot take something off.</p><label for="ckNote">What should they know? (optional)</label><textarea id="ckNote" rows="2" maxlength="300"></textarea><p class="meta">Up to three of the live pictures are saved, encrypted, until they decide, 14 days at most.</p><div class="actions">' + btn('Send to a person', 'ckAsk', 'sec') + '</div></div>' : '');
     }
     if (st === 'approved') return card('Confirmed', 'Everything on your document agreed. The pictures were deleted.', btn('Done', 'ckDone'), '', '<ul class="ck-two"><li class="ok">18 or older<strong>Confirmed</strong></li>' + (x.wantsIdentity ? '<li class="' + (d.identity.status === 'verified' ? 'ok' : '') + '">Your name<strong>' + (d.identity.status === 'verified' ? 'Confirmed' : 'Not confirmed') + '</strong></li>' : '') + '</ul>');
-    if (st === 'under_review') return card('A person will look at it', (x.tips.length ? x.tips.map(function (t) { return TIP[t]; }).join(' ') + ' ' : '') + 'You do not need to do anything. You will get an email when there is a result.', btn('Done', 'ckDone')) + chipOffer(x);
+    if (st === 'under_review') return card('A person will look at it', (x.tips.length ? x.tips.map(function (t) { return TIP[t]; }).join(' ') + ' ' : '') + 'You do not need to do anything. You will get an email when there is a result.', btn('Done', 'ckDone'), '', readList(x)) + chipOffer(x);
     if (st === 'capturing' && x.livePassed) { // only the document needs a better picture; the face part is done
       C.back2 = true; C.type = x.docType; C.country = x.country || ''; if (!docs()) return O.skeleton(); var two = chosen() && chosen().back, sides = x.reason === 'wrong_side' && two ? ['front', 'back'] : [(x.reason === 'lines_unreadable' || x.reason === 'barcode_unreadable') && two ? 'back' : 'front'], full = sides.every(function (k) { return C[k] && !P(k).busy && !P(k).crop; });
       return '<div class="card" role="status"><h2>' + (sides.length > 1 ? 'Both sides again' : 'One more picture') + '</h2><p class="sub">' + esc(why || 'Please take a clearer picture of your document.') + '</p><p class="meta">Everything else is kept. You do not need to show your face again.</p>' + sides.map(function (k) { return shot(k, sideName(k)); }).join('') + '<div class="actions">' + btn(C.busy ? 'Sending…' : 'Send', 'ckSendAgain', '', C.busy || !full) + btn('Later', 'ckDone', 'link') + '</div></div>';

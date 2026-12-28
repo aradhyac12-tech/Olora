@@ -31,7 +31,16 @@ There is no combined badge. Doubt never becomes "verified", and software never r
 |---|---|
 | Both | live movements followed with an ordinary camera; 18 or older; the profile name is on the document (at least a given and a family name; middle names may be missing); the document is on no other account; no open warning; nothing refused or taken back before; no appeal; the member agreed to `checks-v2` |
 | Chip | the country's signature is valid, the chip is the same document as the page, not expired, not shown to be a copy, and its photo is the live person |
-| Pictures | taken with Olora's camera screen; printed lines with every check digit right; chosen country and kind; the birth date found a second time on the page and one more value that agrees; the printed photo is the live person; not a black-and-white copy |
+| Pictures | taken with Olora's camera screen; not expired; chosen country and kind; the printed photo is the live person; not a black-and-white copy; and one of the three readings below |
+
+| Reading | Documents | What has to agree |
+|---|---|---|
+| Lines | passports, travel documents, most cards and permits | every check digit; the birth date a second time on the page and one more value |
+| Barcode | licences of the United States and Canada | the barcode on the back and the text on the front: birth date and one more value |
+| Page (`page.ts`) | licences of the EU model and of India, cards with English labels | the page is read twice in two ways: surname, first name, birth date, end date and number must be the same both times, and the page must name the chosen country and the kind of document |
+
+The page reading is the weakest: nothing on such a page can check itself, so it shows only that the text was read correctly. If the first picture gives nothing certain, a licence is asked for once more (`page_unreadable`); after that a person looks. Pages in other alphabets, or without labels in a known form, always go to a person. The member sees which parts were read (name fits, birth date, still valid, face), never the values. The text itself is used in memory and not kept.
+**Tested with made-up specimens only.** How often real licences go through by themselves is not known.
 
 **What the picture way cannot do:** recognise a good forgery. Check digits can be computed by anyone, and a printed or edited document that is consistent, with the photo of the person in front of the camera, will pass. Whoever needs more sets `AUTO_VERIFY=chip`. Never call the result "genuine document".
 Software never refuses. An automatic result has no reviewer in the history, is marked “automatic” under Admin > Verification > Confirmed lately, and can be taken back there. Tested with a specimen and a chip made by OpenSSL; **not measured on real passports**, so it is not known how many go through by themselves.

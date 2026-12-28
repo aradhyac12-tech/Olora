@@ -775,7 +775,13 @@
   function failView(key, code) {
     return '<div class="auth"><div class="card"><p class="empty" role="alert">' + esc(status(code)) + '</p><button type="button" class="sec" data-do="retry" data-k="' + key + '">Try again</button><button type="button" class="link quiet" data-do="out">Sign out</button></div></div>';
   }
-  function gettingReady() { return '<div class="auth ready" role="status"><img class="logo-lg" src="logo.svg" alt=""><p class="meta"><span class="spin dark" aria-hidden="true"></span> Getting things ready…</p></div>'; }
+  var readyFrom = 0, readyTimer = null, READY_SAY = 4000;
+  /** The first moments after signing in. When the server is asleep this takes longer, and then it says so instead of only turning. */
+  function gettingReady() {
+    var now = Date.now(); if (!readyFrom || !root.querySelector('.ready')) readyFrom = now; var slow = now - readyFrom >= READY_SAY;
+    if (!slow) { clearTimeout(readyTimer); readyTimer = setTimeout(function () { if (root.querySelector('.ready')) queueRender(); }, READY_SAY - (now - readyFrom) + 50); }
+    return '<div class="auth ready' + (slow ? ' reach' : '') + '" role="status"><img class="logo-lg" src="logo.svg" alt=""><p class="meta"><span class="spin dark" aria-hidden="true"></span> ' + (slow ? 'Olora is waking up…' : 'Getting things ready…') + '</p>' + (slow ? '<p class="meta small">This can take up to a minute, and it carries on by itself.</p>' : '') + '</div>';
+  }
   function calm() { return (function () { try { if (localStorage.getItem('olora.motion') === 'reduce') return true; } catch (e) { /* storage unavailable */ } return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); })(); }
   var EASE = 'cubic-bezier(.2,.8,.2,1)';
   /** Shows a step. When it is a different step from the one on screen, the old one slides away as the new one arrives. */
@@ -1121,8 +1127,8 @@
     return '<div class="auth flow" data-step="sec-' + at + '"><div class="flow-top"><img class="logo-lg" src="logo.svg" alt="olora"><span class="meta" role="status">Step ' + at.n + ' of ' + total + '</span></div>' +
       '<div class="flow-body"><h1 tabindex="-1" data-heading>' + esc(title) + '</h1><p class="tag">' + esc(tag) + '</p>' + body + '<button type="button" class="link quiet" data-do="out">Sign out</button></div></div>';
   }
-  // Once everything is done, the app does not wait for the check on later launches: it opens at once and looks again in the background (at most once a day).
-  function secKnownDone() { try { var v = JSON.parse(localStorage.getItem('olora.setupOk') || 'null'); return !!v && v.who === state.owner && Date.now() - v.at < 86400000; } catch (e) { return false; } }
+  // Once everything is done, the app never waits for this again on this phone: it opens at once and looks again in the background. If a step is needed after all, it then appears, and the server enforces it either way.
+  function secKnownDone() { try { var v = JSON.parse(localStorage.getItem('olora.setupOk') || 'null'); return !!v && v.who === state.owner; } catch (e) { return false; } }
   function secRemember() { try { localStorage.setItem('olora.setupOk', JSON.stringify({ who: state.owner, at: Date.now() })); } catch (e) { /* checked again next launch */ } }
   function securityGate() {
     need('setupInfo');
@@ -1752,13 +1758,16 @@
   try {
     var apkP = document.querySelector('[data-apk]'), nat = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
     if (apkP && nat) apkP.hidden = true;
-    else if (apkP && apiBase()) fetchT(apiBase() + '/v1/app/release', { method: 'GET', cache: 'no-store' }, 20000).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    else if (apkP) (function ask(left) { fetchT(apiBase() + '/v1/app/release', { method: 'GET', cache: 'no-store' }, 20000).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (j) {
       var rel = j && j.result && j.result.release, note = apkP.querySelector('[data-apk-note]'), a = apkP.querySelector('a');
-      if (!rel || !/^https:\/\//.test(rel.url || '')) return; // none published: keep what the page was built with
+      if (!rel || !/^https:\/\//.test(rel.url || '')) { // none published: say so, unless the page was built with a fixed address
+        if (apkP.hidden) { a.hidden = true; note.textContent = 'The Android app cannot be downloaded yet. Olora works here in your browser.'; apkP.hidden = false; }
+        return;
+      }
       if (a) a.setAttribute('href', apiBase() + '/v1/app/download'); // the newest upload wins over a fixed fallback
       if (note) note.textContent = 'Version ' + rel.version + ' · ' + (rel.sizeBytes / 1048576).toFixed(0) + ' MB';
-      apkP.hidden = false;
-    }).catch(function () { /* the page stays as built */ });
+      if (a) a.hidden = false; apkP.hidden = false;
+    }).catch(function () { if (left) setTimeout(function () { ask(left - 1); }, 4000); /* a sleeping server needs longer than one try */ }); }(5));
   } catch (e) { /* the button is a nicety */ }
   window.Olora = {
     orbListOpen: function () { return !!state.orbListOpen; }, openConnection: function (id) { state.connOpen = id; DO.tab({ getAttribute: function (k) { return k === 'data-k' ? 'connections' : null; } }); }, warmGet: warmGet, warmSet: warmSet,
