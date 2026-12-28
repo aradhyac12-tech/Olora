@@ -969,11 +969,12 @@
     try { return Promise.resolve(P.firebase()).then(function (r) { fcmReady = !!(r && r.ready === true); }, function () { /* older app: no Firebase check, push stays off */ }); } catch (e) { return Promise.resolve(); }
   }
   function devPlug() { var c = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() ? window.Capacitor.Plugins : null; return c && c.OloraNotify || null; }
-  function devOn() { try { return localStorage.getItem('olora.devNotify') === '1'; } catch (e) { return false; } }
-  function devSet(v) { try { if (v) localStorage.setItem('olora.devNotify', '1'); else localStorage.removeItem('olora.devNotify'); } catch (e) { /* kept for this visit only */ } }
+  // On unless the person switched it off in Olora: once Android allows notices, this phone signs up by itself (it used to wait for a second switch nobody found).
+  function devOn() { try { return localStorage.getItem('olora.devNotify') !== '0'; } catch (e) { return true; } }
+  function devSet(v) { try { localStorage.setItem('olora.devNotify', v ? '1' : '0'); } catch (e) { /* kept for this visit only */ } }
   function newer(a, b) { a = String(a); b = String(b); return a.length !== b.length ? a.length > b.length : a > b; } // ids are whole numbers as text
   function devBaseline(j) { try { localStorage.setItem('olora.devSeen', j && j.items && j.items.length ? String(j.items[0].id) : '0'); } catch (e) { /* ignore */ } }
-  function devCheck() { var P = devPlug(); if (!P) return Promise.resolve(); return fcmProbe().then(function () { return P.check(); }).then(function (r) { var was = dev.perm; dev.perm = r.notifications; if (was !== dev.perm && state.owner !== null) queueRender(); if (r.notifications !== 'granted' && devOn()) { devSet(false); pushRemove(); } else if (r.notifications === 'granted' && devOn()) pushRegister(); }, function () { dev.perm = 'unknown'; }); }
+  function devCheck() { var P = devPlug(); if (!P) return Promise.resolve(); return fcmProbe().then(function () { return P.check(); }).then(function (r) { var was = dev.perm; dev.perm = r.notifications; if (was !== dev.perm && state.owner !== null) queueRender(); if (r.notifications !== 'granted' && devOn()) { pushRemove(); } else if (r.notifications === 'granted' && devOn()) pushRegister(); }, function () { dev.perm = 'unknown'; }); }
   function devNotify(j) {
     var P = devPlug(); if (!P || !devOn() || dev.perm !== 'granted' || !j || !j.items) return;
     var seen = '0'; try { seen = localStorage.getItem('olora.devSeen') || '0'; } catch (e) { /* ignore */ }
@@ -992,14 +993,17 @@
     var P = fcmReady ? pushPlug() : null; if (!P || !devOn() || dev.perm !== 'granted' || state.owner === null) return;
     if (!pushWired) {
       pushWired = true;
-      P.addListener('registration', function (t) { if (!t || !t.value || state.owner === null) return; pushSave(t.value); call('PUT', '/v1/devices/push', { token: t.value }).catch(function () { pushSave(''); }); });
-      P.addListener('registrationError', function () { /* push is optional: the app still shows updates when it is open */ });
+      P.addListener('registration', function (t) { if (!t || !t.value || state.owner === null) return; pushSave(t.value); call('PUT', '/v1/devices/push', { token: t.value }).then(function () { pushState('ok'); }, function () { pushSave(''); pushState('server'); }); });
+      P.addListener('registrationError', function () { pushState('phone'); }); // Firebase refused: Settings says so instead of staying silent
       P.addListener('pushNotificationActionPerformed', function (e) { openPlace(e && e.notification && e.notification.data && e.notification.data.open || 'introductions'); });
       // The channel must exist before a notice arrives while the app is closed, or Android files it under "Miscellaneous".
       if (P.createChannel) { try { Promise.resolve(P.createChannel({ id: 'olora_updates', name: 'Requests and answers', description: 'When someone needs your answer, or answers you', importance: 4, visibility: 0 })).catch(function () { /* the default channel is used */ }); } catch (x) { /* ignore */ } }
     }
-    try { P.register(); } catch (e) { /* ignore */ }
+    try { P.register(); } catch (e) { pushState('phone'); }
   }
+  /** How signing this phone up for notices last went: '' not tried, 'ok', 'server' (Olora's server refused), 'phone' (Android or Firebase refused). */
+  var pushReg = '';
+  function pushState(v) { if (pushReg !== v) { pushReg = v; if (state.owner !== null && state.tab === 'profile') queueRender(); } }
   /** Sign-out is ONE server request: this device names its own native token and web-push endpoint, and the server removes them in the same transaction that revokes the session.
    *  Nothing local is touched until the server confirmed, so a failed sign-out leaves the person signed in WITH their notifications, and a retry is safe. */
   function pushIds() {
@@ -1027,12 +1031,36 @@
   function devCard() {
     var P = devPlug(), p = dev.perm;
     if (!P) return '';
-    var on = devOn() && p === 'granted';
-    var what = pushLive() ? 'A short notice when something needs your answer, even when Olora is closed. Notices never include names or messages.'
-      : 'A short notice when Olora checks for updates while the app is open. Delivery while the app is closed is not switched on in this version.';
-    return '<label class="switch"><input type="checkbox" data-do="devToggle"' + (on ? ' checked' : '') + '> <span><strong>Phone notifications</strong><br><span class="meta">' + what + '</span></span></label>' +
+    var on = devOn() && p === 'granted', st = pushStatus(), line;
+    if (!pushLive()) line = 'This version of the app cannot get notices while it is closed. Install the newest Olora app.';
+    else if (st && st.phone === false) line = 'Olora\'s server is not set up to send phone notices yet, so none can arrive while the app is closed.';
+    else if (on && pushReg === 'phone') line = 'This phone could not be signed up for notices. Check that Google Play services is up to date, then turn this off and on again.';
+    else if (on && pushReg === 'server') line = 'Olora could not save this phone for notices. Check your connection, then turn this off and on again.';
+    else if (on && (pushReg === 'ok' || (st && st.devices > 0))) line = 'On. A short notice arrives when someone needs your answer, even when Olora is closed. Never a name or a message.';
+    else line = 'A short notice when someone needs your answer, even when Olora is closed. Never a name or a message.';
+    return '<label class="switch"><input type="checkbox" data-do="devToggle"' + (on ? ' checked' : '') + '> <span><strong>Phone notifications</strong><br><span class="meta">' + esc(line) + '</span></span></label>' +
       (p === 'denied' ? '<p class="meta" role="status">Notifications are off for Olora on this phone. Turn them on in settings to use this.</p><button type="button" class="sec" data-do="devSettings">Open phone settings</button>' : '');
   }
+
+  // What the server can send and how many of this person's devices it can reach. Asked when Settings opens; names and addresses never come back.
+  var pushSt = { data: null, at: 0, loading: false, testing: false, test: '' };
+  function pushStatus() {
+    if (!pushSt.loading && Date.now() - pushSt.at > 30000) { pushSt.loading = true; pushSt.at = Date.now();
+      call('GET', '/v1/devices/push/status').then(function (j) { pushSt.data = j.result; }, function () { /* an older server: say nothing extra */ }).then(function () { pushSt.loading = false; if (state.owner !== null) queueRender(); }); }
+    return pushSt.data;
+  }
+  /** One button that sends a notice to this person's own phones and browsers now, and says plainly what happened. */
+  function pushTestCard() {
+    var st = pushStatus(); if (!st) return '';
+    return '<div class="push-test"><button type="button" class="sec" data-do="pushTest"' + (pushSt.testing ? ' disabled' : '') + '>Send a test notice</button>' + (pushSt.test ? '<p class="meta" role="status">' + esc(pushSt.test) + '</p>' : '') + '</div>';
+  }
+  function pushTestText(r) {
+    if (!r.phone && !r.browser) return 'Olora\'s server is not set up to send notices yet. Nothing was sent.';
+    if (!r.devices) return 'No phone or browser of yours is signed up yet. Turn notifications on above, then try again.';
+    if (r.sent > 0) return 'Sent to ' + r.sent + ' of your ' + (r.devices === 1 ? 'device' : r.devices + ' devices') + '. It should arrive within a minute. If it does not, check that notifications for Olora are allowed in your phone or browser settings.';
+    return 'The notice service did not accept it for any of your devices. Turn notifications off and on again, then try once more.';
+  }
+
   /** Where a notice, an email button or a link leads. Unknown places open Home. */
   function openPlace(k) { state.sub = null; if (k === 'search') k = 'introductions'; if (k === 'introductions' || k === 'connections') { if (k === 'introductions') clearFind(); state.tab = k; stale(k === 'connections' ? 'conns' : 'intros', 'inbox'); render(); } else if (k === 'communities') { staleLike('comm:'); go('communities'); } else if (k === 'verification') { stale('checks'); go('trust', 'verification'); } else if (k === 'feedback') { stale('afb'); go('staff', 'feedback'); } else if (k === 'reviews') { stale('ckq'); go('staff', 'checks'); } else { state.tab = 'home'; render(); } window.scrollTo(0, 0); }
   /** Something of this person's is in motion, so an answer may come: only then is a question about notices worth asking. */
@@ -1042,8 +1070,9 @@
   function devMarkAsked() { try { localStorage.setItem('olora.devAsked', '1'); } catch (e) { /* ask again next visit */ } }
   /** The one place the phone-notification question appears: the Introduction tab, and only once the person actually has an introduction that could change. Asked once; "Not now" is remembered. */
   function devAskCard() {
-    if (!awaiting() || devAsked()) return '';
-    if (!devPlug()) return window.Olora.pushAsk ? window.Olora.pushAsk() : '';
+    if (devAsked()) return '';
+    if (!devPlug()) return awaiting() && window.Olora.pushAsk ? window.Olora.pushAsk() : ''; // the browser asks only once something could change
+    // The phone app asks once, on its own screen, so notices work from the first day instead of only after a first introduction.
     if (dev.perm !== 'prompt') return '';
     var what = pushLive() ? 'Olora can tell you when your request is answered, even when it is closed. Android will ask you next.' : 'See a notice on your phone when Olora checks for updates while the app is open. Android will ask you next.';
     return '<section class="card" role="region" aria-label="Phone notifications"><h2>Know when they answer?</h2><p class="sub">' + what + '</p>' +
@@ -1266,7 +1295,7 @@
     return subHeader('', 'Settings') +
       '<div class="card"><h2>Appearance</h2><label for="themeSelect">Theme</label><select id="themeSelect"><option value="system">System default</option><option value="light">Light</option><option value="dark">Dark</option></select><p class="meta">This device only.</p>' +
       '<label class="switch"><input type="checkbox" data-do="motion"' + (calmOn ? ' checked' : '') + '> <span><strong>Reduce motion</strong><br><span class="meta">Turns off animation. Your phone’s setting is followed too.</span></span></label></div>' +
-      '<div class="card"><h2>Notifications</h2><p class="sub">Olora tells you only when someone answers you or needs your answer.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.mailOn && window.Olora.mailOn() ? '<label class="switch"><input type="checkbox" data-do="emailPref"' + (pr.emailUpdates !== false ? ' checked' : '') + '> <span><strong>Email me too</strong><br><span class="meta">For requests and good news. Security messages are always sent.</span></span></label>' : '') + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
+      '<div class="card"><h2>Notifications</h2><p class="sub">Olora tells you only when someone answers you or needs your answer.</p>' + devCard() + (window.Olora.pushCard ? window.Olora.pushCard() : '') + pushTestCard() + loaded('Updates', [['notifprefs', '/v1/notifications/preferences', 'preferences']], function (pr) { return '<label class="switch"><input type="checkbox" data-do="progressPref"' + (pr.progressUpdates ? ' checked' : '') + '> <span><strong>Show progress updates</strong><br><span class="meta">When someone agrees, declines or a request expires. Requests that need your answer are always shown.</span></span></label>' + (window.Olora.mailOn && window.Olora.mailOn() ? '<label class="switch"><input type="checkbox" data-do="emailPref"' + (pr.emailUpdates !== false ? ' checked' : '') + '> <span><strong>Email me too</strong><br><span class="meta">For requests and good news. Security messages are always sent.</span></span></label>' : '') + (window.Olora.quietCard ? window.Olora.quietCard(pr) : ''); }) + '</div>' +
       '<div class="card list"><button type="button" class="rowlink stack" data-do="tapOpen"><span><strong>Tap to meet</strong><small>Share your card with someone in front of you</small></span></button></div>' + hub('settings');
   };
   views.help = function () {
@@ -1413,6 +1442,12 @@
       P.request().then(function (r) { dev.perm = r.notifications; if (r.notifications === 'granted') { devSet(true); devBaseline(state.inbox); pushRegister(); toast('Phone notifications are on'); } render(); }, function () { render(); });
     },
     devLater: function () { devMarkAsked(); render(); },
+    pushTest: function () {
+      if (pushSt.testing) return; pushSt.testing = true; pushSt.test = 'Sending…'; render();
+      call('POST', '/v1/devices/push/test', {}).then(function (j) { pushSt.test = pushTestText(j.result); pushSt.data = { phone: j.result.phone, browser: j.result.browser, devices: j.result.devices }; },
+        function (e) { pushSt.test = e && e.code === 'RATE_LIMITED' ? 'Please wait a few minutes before sending another test.' : 'The test could not be sent. ' + explain(e); })
+        .then(function () { pushSt.testing = false; render(); });
+    },
     devSettings: function () { var P = devPlug(); if (P) P.openSettings().catch(function () {}); },
     emailPref: function (el) { var on = el.checked; act(function () { return call('PUT', '/v1/notifications/preferences', { emailUpdates: on }).then(function () { stale('notifprefs'); }); }, on ? 'Emails on' : 'Emails off', ['notifprefs'], 'prefs'); },
     progressPref: function (el) { var on = el.checked; act(function () { return call('PUT', '/v1/notifications/preferences', { progressUpdates: on }).then(function () { stale('notifprefs'); state.changed.inbox = true; }); }, 'Saved', ['notifprefs', 'inbox'], 'prefs'); },

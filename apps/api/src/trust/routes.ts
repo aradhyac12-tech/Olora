@@ -192,6 +192,8 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
     write('POST', '/v1/devices/web-push/remove', S.WebPushRemoveBody, 'push', (r, b) => push.unregisterWeb(r.userId, b.endpoint), { limit: ['webpushrm', 30, HOUR] });
     get('/v1/devices/web-push/key', 'result', async () => (push.webKey ? okOut({ publicKey: push.webKey }) : failOut<{ publicKey: string }>('NOT_FOUND')));
     write('POST', '/v1/devices/push/remove', S.PushTokenBody, 'push', (r, b) => push.unregister(r.userId, b.token), { limit: ['pushrm', 30, HOUR] });
+    get('/v1/devices/push/status', 'result', (r) => push.status(r.userId));
+    write('POST', '/v1/devices/push/test', S.Empty, 'result', (r) => push.test(r.userId), { limit: ['pushtest', 6, HOUR] });
   }
   write('PUT', '/v1/contact/phone', S.PhoneBody, 'contact', (r, b) => d.phone.set(r.userId, b.phone), { limit: ['phone', 20, HOUR] });
 

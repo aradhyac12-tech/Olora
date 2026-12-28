@@ -9,7 +9,7 @@ Server (built, tested with a mocked FCM): `apps/api/src/push/` (HTTP v1 sender w
 2. Render: set `FCM_SERVICE_ACCOUNT_JSON` to the service-account key JSON. Never commit it. Rotate the key if it was ever pasted into a chat or file.
 3. Apply migration 0028 (and on Supabase `database/supabase/0023_enable_rls_push.sql`).
 4. Build a NEW APK: the app uses `@capacitor/push-notifications` (a native plugin, so an over-the-air update is not enough). The APK builder must place `google-services.json` at `android/app/google-services.json` and apply the `com.google.gms.google-services` Gradle plugin. If your builder has no field for it, push stays off and nothing else breaks.
-5. In the app: Profile > Settings > turn on phone notifications (Android asks permission), then test with a second account.
+5. In the app: allow notifications when Olora asks (or Profile > Settings > Phone notifications). Then press **Send a test notice** in Settings: it says whether the server can send, how many of your devices are signed up, and how many the notice service accepted.
 
 Not covered: connection requests (they have no outbox row yet, so no push); iOS; verified delivery on a real device (not testable here).
 

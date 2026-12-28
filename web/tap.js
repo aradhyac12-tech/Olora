@@ -133,7 +133,7 @@
     var s = T.session, c = T.card, p = s.peer;
     var body = !c ? '<p class="meta" role="status">Loading their card…</p>' : c.error ? '<p class="empty" role="alert">Their card could not be loaded. You can still decide.</p>' :
       (c.headline ? '<p class="pc-line">' + esc(c.headline) + '</p>' : '') +
-      (c.evidence && c.evidence.length ? '<ul class="evidence">' + c.evidence.map(function (e) { return '<li class="ev ' + esc(e.kind) + '"><strong>' + esc(e.label) + (e.kind === 'affiliation' && e.detail ? ' · ' + esc(e.detail) : '') + '</strong></li>'; }).join('') + '</ul>' : '') +
+      (O.badges ? O.badges(c.evidence, 't:' + (p.username || '')) : '') +
       (c.locked ? '<p class="meta">More of their profile opens once you are connected.</p>' : '');
     var mine = s.youConfirmed, status = s.theyConfirmed && !mine ? '<p class="meta" role="status">' + esc(p.displayName) + ' would like to connect.</p>' : mine ? '<p class="meta" role="status">Waiting for ' + esc(p.displayName) + ' to confirm…</p>' : '';
     return '<article class="card tap-card" aria-label="' + esc(p.displayName) + '">' + who(p) + body + status +

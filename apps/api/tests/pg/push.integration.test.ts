@@ -56,3 +56,23 @@ test('push: with no FCM account configured nothing is attempted', { skip }, asyn
   const w = await world({ policy: true }); const a = await w.member('Ana');
   assert.equal(await new PushService(w.p, { configured: false, send: async () => 'sent' }).dispatch(), 0); void a;
 });
+
+test('push: status counts only this person\'s devices, and a test notice reaches them now and says what happened', { skip }, async () => {
+  const w = await world({ policy: true }); const a = await w.member('Asha'), b = await w.member('Bo');
+  await w.expect(401, null, 'GET', '/v1/devices/push/status');
+  await w.expect(401, null, 'POST', '/v1/devices/push/test', {});
+  await w.expect(200, a, 'PUT', '/v1/devices/push', { token: TOKEN('a') });
+  await w.expect(200, b, 'PUT', '/v1/devices/push', { token: TOKEN('b') });
+  const { sent, s } = fake(); const svc = new PushService(w.p, s);
+  assert.deepEqual((await svc.status(a.id)), { ok: true, value: { phone: true, browser: false, devices: 1 } });
+  const r = await svc.test(a.id);
+  assert.ok(r.ok); assert.deepEqual(r.ok && r.value, { phone: true, browser: false, devices: 1, sent: 1 });
+  assert.deepEqual(sent.map((m) => m.token), [TOKEN('a')], 'only Asha\'s own phone');
+  assert.ok(!/Asha|Bo/.test(sent[0]!.body), 'a fixed sentence, no names');
+  const dead = new PushService(w.p, { configured: true, send: async () => 'dead' });
+  const d = await dead.test(a.id); assert.ok(d.ok && d.value.sent === 0 && d.value.devices === 1);
+  assert.equal(await num('SELECT count(*)::int AS n FROM device_tokens WHERE user_id = $1', [a.id]), 0, 'a phone Google calls gone is forgotten');
+  const off = new PushService(w.p, { configured: false, send: async () => 'retry' });
+  const o = await off.status(b.id); assert.ok(o.ok && o.value.phone === false && o.value.devices === 1, 'a server with no Firebase key says so');
+  const ot = await off.test(b.id); assert.ok(ot.ok && ot.value.sent === 0);
+});
