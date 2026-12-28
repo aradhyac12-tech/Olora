@@ -1,5 +1,6 @@
 // Dependency-free web build: copies ./web to ./dist and writes dist/config.js from env.
 // API_BASE_URL (optional) is the default server address baked into the app; users can still change it in the UI.
+import { keepCode } from './app-version.mjs';
 import { assetlinks } from './assetlinks.mjs';
 import { cpSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -99,3 +100,4 @@ for (const f of ['sw.js', 'index.html', 'load.js', 'app.js', 'signin.js', 'phone
   if (!existsSync(resolve(out, f)) || statSync(resolve(out, f)).size === 0) { console.error(`dist/${f} missing or empty`); process.exit(1); }
 }
 console.log(`web build ok -> dist/ (api ${apiBase})`);
+keepCode(); // for the Android app's version, see scripts/app-version.mjs
