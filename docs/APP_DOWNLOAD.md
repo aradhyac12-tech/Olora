@@ -1,5 +1,10 @@
 # App download and app updates
 
+**By itself (since 2026-12-28):** every merge to `main` makes APKForge build the app. When it is ready APKForge calls `POST /v1/app/apkforge` (address in `apkforge.json`) with a private link. The server fetches the file only from APKForge's storage, and publishes it only when it carries a valid v2 signature by the key in `android-signing.json`, is `com.heyolora.app` and has a higher build number (`apps/api/src/admin/apkFile.ts`, `appRelease.ts`). There is no shared password: the signature is the proof.
+`scripts/app-version.mjs` runs after `cap sync` and gives each build a rising number (minutes since 1970) and a version such as `2026.12.28-1a2b3c4d`. The code at the end stands for the native part: an installed app with the same code is not asked to install anything, because web files arrive over the air. The website always offers the newest file.
+Before this, every APKForge build had build number 1, so a second upload would have been refused.
+The upload form below stays as the way by hand.
+
 **Website:** the home page shows "Download for Android" once an administrator has published an app file (Admin > App updates > Upload the app). Until then it says that the app cannot be downloaded yet. If the server is asleep the page asks again for about a minute.
 The upload form reads package, build number, version and signing key from the chosen file. It refuses another app, and a file signed with a key other than the one in `android-signing.json`. The file comes from APKForge: open the newest Olora build and download the APK.
 The GitHub check also builds an app file, but with a throw-away key, so it must not be published.

@@ -21,6 +21,7 @@
     "db:down": "docker compose -f docker-compose.test.yml down -v",
     "test:all": "npm run typecheck && npm test && npm run test:db && npm run test:pgstore && npm run test:pgtls",
     "build": "node scripts/build-web.mjs",
+    "capacitor:sync:after": "node scripts/app-version.mjs",
     "start": "node apps/api/src/server/main.ts"
   },
   "devDependencies": {

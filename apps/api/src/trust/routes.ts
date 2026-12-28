@@ -174,6 +174,11 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
     const limited = await g.hit(`apprel:${r.ip}`, 60, MIN); if (limited) return limited;
     return respond(await d.releases.latest(), 'result');
   } });
+  // APKForge calls this when a build of the main branch is ready. No password: the signature inside the file is the proof (admin/apkFile.ts).
+  routes.push({ method: 'POST', path: '/v1/app/apkforge', public: true, async handle(r) {
+    const limited = await g.hit(`apkforge:${r.ip}`, 20, HOUR); if (limited) return limited; const url = (r.body as { url?: unknown } | null)?.url;
+    return typeof url === 'string' && url.length < 2500 ? respond(await d.releases.fromForge(url), 'result') : { status: 400, body: { error: { code: 'INVALID_INPUT' } } };
+  } });
   // A stable download link: sends the browser to the newest app file the administrator uploaded.
   routes.push({ method: 'GET', path: '/v1/app/download', public: true, async handle(r) {
     const limited = await g.hit(`appdl:${r.ip}`, 30, MIN); if (limited) return limited;

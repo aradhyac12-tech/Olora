@@ -1,0 +1,4 @@
+{
+  "about": "Read by APKForge. After a build of the main branch it sends a private link to the signed app file here; the server checks the signature and offers the file on heyolora.com and in the installed app.",
+  "release": "https://olora-api.onrender.com/v1/app/apkforge"
+}
