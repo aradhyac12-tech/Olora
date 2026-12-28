@@ -1,4 +1,9 @@
-# UPDATE 2026-12-27 (Trust v2 audit) — newest, read first
+# UPDATE 2026-12-28 (documents, start, download) — newest, read first
+- **All kinds of documents** can be confirmed without a reviewer when nothing is in doubt: lines, barcode, or a page read twice (`trust/checks/page.ts`). Limits in docs/TRUST_CHECKS.md. Never tried with a real licence.
+- **Start:** a phone that finished the account steps once never waits for the server again (it did after 24 hours). A new phone says that Olora is waking up.
+- **Download:** the website needs one upload under Admin > App updates; the form reads the numbers from the file. docs/APP_DOWNLOAD.md. No migration.
+
+# UPDATE 2026-12-27 (Trust v2 audit)
 - **Fixed, each with a test that fails on the code before:** one document could confirm two accounts when both cases waited at the same time (`trust/checks/service.ts`); a small progressive JPEG or interlaced PNG could take the whole server's memory (`vision/prepare.ts`, `size.ts`); camera tickets were remembered in one process only and a repeated request lost its result; a picture note could be used for a second case (`source.ts`); without `IDV_FINGERPRINT_KEY` the duplicate check was silently off (now: no document check); many large uploads at once were all read into memory (`atOnce` in `server/app.ts`); start-up and `/readyz` did not check the constraints of 0062 and 0064, the deletion trigger or row level security (`server/coreSchema.ts`).
 - **Android gallery plugin:** photos over 7.9 MB or with too many pixels were refused on Android 7 and 8, and JPEGs over 64 million pixels on every version. Fixed in the plugin (**needs a new APK**) and in `web/checks.js` (arrives by itself).
 - **New files:** `database/check-trust-v2.sql` (read-only look at the live database), `database/supabase/0029_enable_rls_all_public.sql` with `database/tests/supabase-rls-sim.sh`. **No new migration.**

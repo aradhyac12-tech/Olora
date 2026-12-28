@@ -574,7 +574,7 @@ body.native .intro p:not(.tag),body.native .about section,body.native .intro .le
 .intro .tag{margin:0 0 var(--s2);font-size:1.0625rem;font-weight:550;color:var(--text)}
 .intro p{margin:var(--s2) 0;color:var(--text-2);font-size:.9375rem}
 .get-app{margin-top:var(--s1)}
-.get-app:empty{display:none}
+.get-app:empty{display:none}.get-app [hidden]{display:none}
 .public.about{max-width:var(--col);margin:var(--s2) auto 0;padding:0 20px 40px;color:var(--text-2)}
 .public.about h2{margin:28px 0 10px;font-size:.75rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3)}
 .public.about p,.public.about li{font-size:.875rem;line-height:1.55}

@@ -81,9 +81,15 @@ function colourless(p: Pixels): boolean {
   const a: number[] = [], b: number[] = []; for (let y = 4; y < p.height - 4; y += 24) for (let x = 4; x < p.width - 4; x += 24) { let r = 0, g = 0, u = 0; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const o = ((y + j) * p.width + x + i) * 4; r += p.data[o]!; g += p.data[o + 1]!; u += p.data[o + 2]!; } const s = Math.max(48, r + g + u); a.push((r - g) / s); b.push((u - g) / s); }
   const spread = (v: number[]): number => { const m = v.reduce((q, x) => q + x, 0) / v.length; return Math.sqrt(v.reduce((q, x) => q + (x - m) ** 2, 0) / v.length); }; return a.length > 50 && spread(a) + spread(b) < 0.018;
 }
-/** Dates in the printed text of a document without lines. */
-async function dates(p: Pixels): Promise<Ymd[]> {
-  const { datesIn } = await import('../trust/checks/printed.ts'), { m, api } = await use('eng'); for (const t of [0, 2]) { m.FS.writeFile('/input', grey(p, 0, t)); api.SetPageSegMode(11); if (api.SetImageFile(1, 0) === 1) continue; api.Recognize(null); const d = datesIn(api.GetUTF8Text()); m.FS.unlink('/input'); if (d.length) return d; } return [];
+/** The same picture with stronger contrast: paper white, ink black. A second, different look at the same words. */
+function stronger(pgm: Uint8Array): Uint8Array {
+  let at = 0, n = 0; while (n < 3) if (pgm[at++] === 10) n++; const o = pgm.slice(), h = new Array<number>(256).fill(0); for (let i = at; i < o.length; i++) h[o[i]!]!++;
+  const all = o.length - at; let lo = 0, hi = 255, s = 0; while (lo < 200 && (s += h[lo]!) < all * 0.02) lo++; s = 0; while (hi > 55 && (s += h[hi]!) < all * 0.4) hi--; hi = Math.max(hi, lo + 40); for (let i = at; i < o.length; i++) o[i] = Math.max(0, Math.min(255, ((o[i]! - lo) * 255) / (hi - lo))); return o;
+}
+/** The printed text of a document without lines, read twice in two ways, and the dates in it. Both readings go to trust/checks/page.ts, which trusts only what they agree on. */
+async function page(p: Pixels): Promise<{ dates: Ymd[]; texts: string[] }> {
+  const { datesIn } = await import('../trust/checks/printed.ts'), { m, api } = await use('eng'), say = (pgm: Uint8Array, mode: number): string => { m.FS.writeFile('/input', pgm); api.SetPageSegMode(mode); if (api.SetImageFile(1, 0) === 1) return ''; api.Recognize(null); const t = api.GetUTF8Text(); m.FS.unlink('/input'); return t; };
+  for (const t of [0, 2]) { const g = grey(p, 0, t), one = say(g, 11), d = datesIn(one); if (d.length) return { dates: d, texts: [one, say(stronger(g), 6)] }; } return { dates: [], texts: [] };
 }
 async function barcode(p: Pixels): Promise<string | null> {
   const z = await import('zxing-wasm/reader'), wasm = readFileSync(createRequire(import.meta.url).resolve('zxing-wasm/reader/zxing_reader.wasm')); z.prepareZXingModule({ overrides: { wasmBinary: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer } });
@@ -91,14 +97,14 @@ async function barcode(p: Pixels): Promise<string | null> {
 }
 /** In how many of its 64 points two picture hashes differ. */
 const apart = (a: string, b: string): number => [...a].reduce((n, c, i) => n + [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4][parseInt(c, 16) ^ parseInt(b[i] ?? '0', 16)]!, 0);
-async function read(front: Uint8Array, back: Uint8Array | null, parts: DocumentParts): Promise<{ readable: boolean; text: string; barcode: string | null; dates: Ymd[]; printed: Printed | null; colourless: boolean; sidesAlike: boolean; linesInFront: boolean }> {
+async function read(front: Uint8Array, back: Uint8Array | null, parts: DocumentParts): Promise<{ readable: boolean; text: string; barcode: string | null; dates: Ymd[]; printed: Printed | null; colourless: boolean; sidesAlike: boolean; linesInFront: boolean; page: string[] }> {
   const zone = await import('../trust/checks/mrz.ts'), b = back ? decode(back) : null; let text = '', turns = 0, linesInFront = false; const f = decode(front);
   let code: string | null = null;
   if (parts.barcode) for (const p of [b, f]) if (p && !code) try { code = await barcode(p); } catch { /* then it was not read */ }
   if (parts.lines && b) text = (await lines(b, zone)).text; if (parts.lines && !zone.readZone(text).ok && f) { const l = await lines(f, zone); text = l.text || text; turns = l.turns; linesInFront = !!b && zone.readZone(text).ok; }
-  const r = zone.readZone(text), known = r.ok ? r.zone : code ? (await import('../trust/checks/barcode.ts')).readLicence(code) : null; let seenDates: Ymd[] = [];
-  let more: Printed | null = null; if (f) try { if (known) more = await printed(f, turns, known); else seenDates = await dates(f); } catch { /* an extra, never a reason to fail */ }
-  return { readable: !!f && (!back || !!b), text, barcode: code, dates: seenDates, printed: more, colourless: !!f && colourless(f), sidesAlike: !!f && !!b && apart(dhash(f), dhash(b)) <= 4, linesInFront };
+  const r = zone.readZone(text), known = r.ok ? r.zone : code ? (await import('../trust/checks/barcode.ts')).readLicence(code) : null; let seenDates: Ymd[] = [], texts: string[] = [];
+  let more: Printed | null = null; if (f) try { if (known) more = await printed(f, turns, known); else ({ dates: seenDates, texts } = await page(f)); } catch { /* an extra, never a reason to fail */ }
+  return { readable: !!f && (!back || !!b), text, barcode: code, dates: seenDates, page: texts, printed: more, colourless: !!f && colourless(f), sidesAlike: !!f && !!b && apart(dhash(f), dhash(b)) <= 4, linesInFront };
 }
 function part(p: Pixels, x: number, y: number, w: number, h: number): Pixels { const x0 = Math.max(0, Math.floor(x)), y0 = Math.max(0, Math.floor(y)), W = Math.min(p.width - x0, Math.floor(w)), H = Math.min(p.height - y0, Math.floor(h)), data = new Uint8Array(W * H * 4); for (let r = 0; r < H; r++) data.set(p.data.subarray(((y0 + r) * p.width + x0) * 4, ((y0 + r) * p.width + x0 + W) * 4), r * W * 4); return { width: W, height: H, data }; }
 /** The small repeated photo of many passports: searched beside the main one, then looked at up close, because its points are too coarse from afar. */

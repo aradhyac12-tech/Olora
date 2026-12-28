@@ -1,6 +1,8 @@
 # App download and app updates
 
-**Website:** the home page shows "Download for Android" once an administrator has published an app file (Admin > Upload the app).
+**Website:** the home page shows "Download for Android" once an administrator has published an app file (Admin > App updates > Upload the app). Until then it says that the app cannot be downloaded yet. If the server is asleep the page asks again for about a minute.
+The upload form reads package, build number, version and signing key from the chosen file. It refuses another app, and a file signed with a key other than the one in `android-signing.json`. The file comes from APKForge: open the newest Olora build and download the APK.
+The GitHub check also builds an app file, but with a throw-away key, so it must not be published.
 The button links to `GET /v1/app/download`, which redirects to the newest uploaded file, so the link never changes.
 `GET /v1/app/release` (public, rate limited) returns the newest version, build, size and notes. `ANDROID_APK_URL`, if set at build time, is only a fallback shown before anything is published.
 

@@ -19,9 +19,9 @@ A passport is one possible document, never a requirement. Code: `trust/checks/do
 | Refugee, stateless or other travel document | all (one standard) | printed lines | printed text | yes |
 | National ID card | all, except where there is none (US, GB, CA, AU, NZ, DK, IE) and India | printed lines if the card has them; otherwise by hand | printed text | if ICAO |
 | Residence permit | EU and EEA countries in the list | printed lines | printed text | yes |
-| Driving licence, EU model | the same, and GB | dates only | reviewer types number, dates | no |
+| Driving licence, EU model | the same, and GB | numbered fields, read twice (`page.ts`) | nothing when both readings agree; otherwise number, dates | no |
 | Driver's license | US, CA | barcode on the back (AAMVA) | printed text | no |
-| Driving licence | IN | dates only | reviewer types number, dates | no |
+| Driving licence | IN | labelled fields, read twice (`page.ts`) | nothing when both readings agree; otherwise number, dates | no |
 
 Everything else is not listed and cannot be sent. **A reviewer decides every case.** Software never says that a document is genuine; only a signed chip proves its data.
 
