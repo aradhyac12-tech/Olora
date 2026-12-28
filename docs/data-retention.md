@@ -24,6 +24,8 @@ On a host that sleeps when idle (for example Render's free plan), the job runs o
 | Identity-check appeals | 730 days after decision |
 | Verification history | 730 days |
 | Trust audit events (identifiers and codes only) | 730 days |
+| Automatic problem reports (failed part of the program, phone model, versions; no content) | 30 days; removed with the account |
+| The kind of problem and how often it happened, without a person | 90 days after it was last seen |
 | Rate-limit counters | Until their window ends |
 | Banned-email hashes (permanent suspension, account later deleted) | 2 years from deletion |
 | Daily aggregate metrics | Kept; counts only, no person identifiers |

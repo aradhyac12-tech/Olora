@@ -1,4 +1,4 @@
-# Migration inventory (authoritative: current through 0065)
+# Migration inventory (authoritative: current through 0066)
 
 Source of truth is the folder `database/migrations/`: **46 forward migrations**, 0001 to 0054 (some numbers are unused), every one with a `.down.sql`. Generated from the folder on 2026-12-17; older documents that name a latest migration below 0053 are out of date.
 
@@ -18,6 +18,9 @@ Run `database/check-trust-v2.sql` in the Supabase SQL editor. It is read-only. E
 **Before 0029: which user does the API connect as?** Look at `DATABASE_URL` on Render, without copying it anywhere: the user name stands after `//` and before the next `.` or `:`. It must own the tables or have BYPASSRLS, otherwise the API reads no rows once row level security is on, and nothing in the log says why. `check-trust-v2.sql` has one row for this, for the user `postgres`; for another name, write it in the line `api(u)` first. If that row says `false`, do not run 0029: make that user the owner, or connect as the owner, first. After 0029, open the app once and check that your own profile still shows; to undo, run `ALTER TABLE <name> DISABLE ROW LEVEL SECURITY` for the table concerned (its rights for the public key stay revoked).
 
 **After 0029:** a new function can be run only by the role that made it. A later migration that adds a function for `olora_scan_worker` must grant it by name.
+
+## 0066 app problems
+**Not yet applied to the live database (2026-12-29).** `0066_app_problems.sql`: two new tables for what the app reports by itself, and one more kind of notice. Changes no existing row, and running it twice is safe. Until it is applied everything else works; phones keep their reports and send them later, and Admin > App problems says that this step is missing.
 
 ## 0065 picture source
 Adds `source`, `facts` and `received_at` to `case_files`. Existing pictures keep NULL ("not recorded"). No new table, index or policy: row level security and the revoked rights of the table stay. The rollback drops the three columns and keeps every picture. Without it the document check is not offered (before 2026-12-27: sending a document failed).

@@ -35,7 +35,7 @@ import { timingSafeEqual } from 'node:crypto';
 export interface TrustDeps {
   contact: ContactService; identity: IdentityService; directory: import('../directory/service.ts').DirectoryService; trust: TrustService; reports: ReportService; moderation: ModerationService;
   discovery: DiscoveryService; finding: FindingService; opportunities: OpportunityService; invites: InviteService; offnet: OffnetService; communities: CommunityService; onboarding: OnboardingService; outcomes: OutcomeService; analytics: AnalyticsService;
-  gate: Gate; checks: import('./checks/service.ts').ChecksService; feedback: import('../admin/feedback.ts').FeedbackService; tap: TapService; idv: IdentityVerificationService;
+  gate: Gate; checks: import('./checks/service.ts').ChecksService; feedback: import('../admin/feedback.ts').FeedbackService; problems: import('../admin/problems.ts').ProblemService; tap: TapService; idv: IdentityVerificationService;
   members: AdminMembersService; releases: AppReleaseService; phone: OwnContactService; push?: PushService; email?: import("../email/service.ts").EmailDispatchService;
   capabilities: { emailDelivery: boolean; phoneDelivery: boolean; telegramSecret: string; identityReview: 'manual' | 'provider' | 'unavailable'; requireVerifiedContact: boolean; requireAccountSetup: boolean };
 }
@@ -252,6 +252,13 @@ export function trustRoutes(d: TrustDeps, g: Guards): Route[] {
   write('POST', '/v1/feedback/bug', S.BugBody, 'feedback', (r, b) => d.feedback.bug(r.userId, b), { status: 201, limit: ['bug', 10, DAY] });
   get('/v1/admin/feedback', 'feedback', (r) => d.feedback.list(r.userId));
   write('POST', '/v1/admin/feedback/:id/done', S.Empty, 'feedback', (r, _b, id) => d.feedback.done(r.userId, id));
+  // Crashes and failures the app reports by itself, signed in or not (an app that cannot start is the worst case). Read by administrators only.
+  routes.push({ method: 'POST', path: '/v1/app/problems', public: true, bodyLimit: 48 * 1024, async handle(r) {
+    const who = r.userId && isUuid(r.userId) ? r.userId : null, limited = (await g.hit(`problemip:${r.ip}`, 60, HOUR)) ?? (who ? await g.hit(`problem:${who}`, 30, HOUR) : null); if (limited) return limited;
+    const b = parse(S.ProblemsBody, r.body); if (!b.ok) return b.res; return respond(await d.problems.report(who, b.data.reports), 'result', 201);
+  } });
+  get('/v1/admin/problems', 'problems', (r) => d.problems.list(r.userId));
+  write('POST', '/v1/admin/problems/:id/fixed', S.Empty, 'problem', (r, _b, id) => d.problems.fixed(r.userId, id));
   get('/v1/profile/gender', 'gender', (r) => d.checks.gender(r.userId));
   write('PUT', '/v1/profile/gender', S.GenderBody, 'gender', (r, b) => d.checks.setGender(r.userId, b));
   get('/v1/review/checks', 'review', (r) => d.checks.queue(r.userId));

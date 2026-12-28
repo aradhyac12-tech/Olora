@@ -50,6 +50,7 @@
     "olora-tap": "file:plugins/tap",
     "olora-touch": "file:plugins/touch",
     "olora-chip": "file:plugins/chip",
-    "olora-gallery": "file:plugins/gallery"
+    "olora-gallery": "file:plugins/gallery",
+    "olora-health": "file:plugins/health"
   }
 }

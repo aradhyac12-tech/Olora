@@ -24,6 +24,7 @@ import { AdminMembersService } from '../admin/members.ts';
 import { AppReleaseService } from '../admin/appRelease.ts';
 import { PushService } from '../push/service.ts';
 import { OwnContactService } from '../admin/contacts.ts';
+import { ProblemService } from '../admin/problems.ts';
 import { FeedbackService } from '../admin/feedback.ts';
 import { ChecksService } from './checks/service.ts';
 import { noVision } from '../vision/client.ts';
@@ -45,6 +46,7 @@ export function buildTrust(pool: SocialPool, cfg: TrustConfig, d: { connections:
     onboarding: new OnboardingService(pool, { logger, contactVerificationAvailable: cfg.mailer.configured }), outcomes: new OutcomeService(pool, logger), analytics: new AnalyticsService(pool, logger),
     idv: new IdentityVerificationService(pool, { cfg: cfg.idv ?? IDV_NONE, keyring: cfg.evidenceKeyring ?? (cfg.evidenceKey ? keyringOf(new Map([[1, cfg.evidenceKey]])) : null), logger, http: cfg.idvHttp }), gate: restrictionGate(pool),
     feedback: new FeedbackService(pool, logger),
+    problems: new ProblemService(pool, { mail: cfg.mailer.configured, phonePush: cfg.pusher?.configured === true, browserPush: cfg.webPusher?.configured === true, documents: cfg.vision?.configured === true && !!(cfg.evidenceKeyring ?? cfg.evidenceKey) && !!cfg.idv?.fingerprintKey, files: !!cfg.apkStorage }, logger),
     checks: new ChecksService(pool, { vision: cfg.vision ?? noVision, keyring: cfg.evidenceKeyring ?? (cfg.evidenceKey ? keyringOf(new Map([[1, cfg.evidenceKey]])) : null), fingerprintKey: cfg.idv?.fingerprintKey ?? null, logger, auto: cfg.autoVerify ?? 'off' }), tap: new TapService(pool, d.connections, logger),
     members: new AdminMembersService(pool, logger), releases: new AppReleaseService(pool, cfg.apkStorage ?? null, logger), email: new EmailDispatchService(pool, cfg.mailer, { baseUrl: cfg.appBaseUrl ?? 'https://heyolora.com', logger, apiUrl: process.env.RENDER_EXTERNAL_URL ?? null, webhookSecret: cfg.mailWebhookSecret ?? null }), push: new PushService(pool, cfg.pusher ?? { configured: false, send: async () => 'retry' }, logger, cfg.webPusher), phone: new OwnContactService(pool, cfg.texter, cfg.mailer, cfg.telegram, logger),
     capabilities: { emailDelivery: cfg.mailer.configured, phoneDelivery: cfg.texter.configured, telegramSecret: cfg.telegram.secret, identityReview: identity.reviewMode, requireVerifiedContact, requireAccountSetup: cfg.requireAccountSetup },

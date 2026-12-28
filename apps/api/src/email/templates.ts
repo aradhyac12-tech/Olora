@@ -74,6 +74,9 @@ export function checkDecided(base: string, name: string | null, stop: string | n
 export function checkWaiting(base: string, name: string | null, stop: string | null = null): Rendered {
   return render({ subject: 'A verification is waiting for you', preheader: 'A member asked for a check.', heading: 'A verification is waiting', stop, paragraphs: [hello(name), 'A member asked for a check and it needs a reviewer. The pictures are deleted after 14 days if nobody decides.'], cta: { label: 'Open Olora', url: base + '/?open=reviews' } }, base);
 }
+export function appProblem(base: string, name: string | null, stop: string | null = null): Rendered {
+  return render({ subject: 'Olora reported a problem', preheader: 'Something failed on a phone or in a browser.', heading: 'The app reported a problem', stop, paragraphs: [hello(name), 'Something failed on a phone or in a browser, and the app sent a report by itself. Admin shows what happened, on which kind of phone, and how often.'], cta: { label: 'Open the report', url: base + '/?open=problems' } }, base);
+}
 /** Account security notice (password changed, and the like). `lines` are fixed sentences chosen by our code, never user input. */
 export function securityNotice(base: string, subject: string, lines: string[]): Rendered {
   return render({ subject, preheader: lines[0] ?? subject, heading: subject, paragraphs: lines, note: 'If this was not you, reset your password right away from the sign-in screen.' }, base);
