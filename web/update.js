@@ -61,7 +61,9 @@
     if (!asked && Date.now() - (read(APKCHK) || 0) < EVERY) return Promise.resolve();
     return fetch(apiBase + '/v1/app/release', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
       write(APKCHK, Date.now()); var rel = j && j.result && j.result.release;
-      if (rel && Number(rel.build) > apk.build && /^https:\/\//.test(rel.url || '')) { status.newerApk = true; status.apkUrl = apiBase + '/v1/app/download'; status.apkDirect = rel.url; status.apkVersion = String(rel.version || ''); status.apkSize = Number(rel.sizeBytes) || 0; status.apkNotes = String(rel.notes || '').slice(0, 140); }
+      // Builds made by APKForge end in a code for the native part (scripts/app-version.mjs). Same code = only web files changed, and those arrive by themselves: no need to install anything.
+      var part = function (v) { var m = /-([0-9a-f]{8})$/.exec(String(v || '')); return m ? m[1] : ''; }, sameApp = !!rel && !!part(rel.version) && part(rel.version) === part(apk.version);
+      if (rel && !sameApp && Number(rel.build) > apk.build && /^https:\/\//.test(rel.url || '')) { status.newerApk = true; status.apkUrl = apiBase + '/v1/app/download'; status.apkDirect = rel.url; status.apkVersion = String(rel.version || ''); status.apkSize = Number(rel.sizeBytes) || 0; status.apkNotes = String(rel.notes || '').slice(0, 140); }
       else if (rel) status.newerApk = false;
       show();
     }).catch(function () { /* offline or not published: nothing to offer */ });

@@ -1,4 +1,7 @@
-# UPDATE 2026-12-28 (documents, start, download) — newest, read first
+# UPDATE 2026-12-28 (updates through APKForge) — newest, read first
+- A merge to `main` builds in APKForge and publishes itself on the website and to installed apps: `apkforge.json`, `POST /v1/app/apkforge`, `scripts/app-version.mjs`, docs/APP_DOWNLOAD.md. Needs the APKForge site version with `release-hook.server.ts` (commit "Hand finished builds of linked apps to the app's own server") to be published in Lovable. No migration.
+
+# UPDATE 2026-12-28 (documents, start, download)
 - **All kinds of documents** can be confirmed without a reviewer when nothing is in doubt: lines, barcode, or a page read twice (`trust/checks/page.ts`). Limits in docs/TRUST_CHECKS.md. Never tried with a real licence.
 - **Start:** a phone that finished the account steps once never waits for the server again (it did after 24 hours). A new phone says that Olora is waking up.
 - **Download:** the website needs one upload under Admin > App updates; the form reads the numbers from the file. docs/APP_DOWNLOAD.md. No migration.

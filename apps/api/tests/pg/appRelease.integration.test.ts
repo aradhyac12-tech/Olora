@@ -1,7 +1,12 @@
 // App releases: only administrators upload; the file must really be in storage; build numbers only go up; apps can read the newest.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { skip, q, closeDb, world } from './trustHarness.ts';
+import { Country } from '../support/chipMaker.ts';
+import { makeApk, signApk } from '../support/apkMaker.mjs';
 import { AppReleaseService } from '../../src/admin/appRelease.ts';
 
 after(closeDb);
@@ -58,4 +63,16 @@ test('app releases: anyone may read the newest, and the admin routes need an adm
   await w.refused(400, 'INVALID_INPUT', admin, 'POST', '/v1/admin/app/publish', { build: 3, version: 'x', notes: '' });
   const l = (await w.expect(200, admin, 'GET', '/v1/admin/app/releases')).result; assert.equal(l.enabled, false); assert.deepEqual(l.releases, []);
   await w.refused(503, 'DELIVERY_UNAVAILABLE', admin, 'POST', '/v1/admin/app/ticket', { build: 3 });
+});
+
+test('app releases: a finished build of APKForge publishes itself; a wrong file changes nothing', { skip }, async () => {
+  const w = await world({ policy: true }), c = new Country('AA'), d = new Country('BB'), key = (x: Country) => readFileSync(join(x.dir, 'ca.key')), keys = [createHash('sha256').update(c.cert).digest('hex').toUpperCase()], LINK = 'https://zqibtjfjyvekouyhhezn.supabase.co/storage/v1/object/sign/build-artifacts/user-1/build-1.apk?token=' + 'a'.repeat(40);
+  let file: Buffer = Buffer.alloc(0); const stored: Array<{ url: string; bytes: number }> = []; const http = async (url: string, init?: { method?: string; body?: Uint8Array }) => { if (url === LINK) return new Response(new Uint8Array(file)); if (url.includes('/object/apk/')) stored.push({ url, bytes: init!.body!.length }); return new Response('{}'); };
+  const svc = new AppReleaseService(w.p as never, STORE, undefined, http as never, keys), send = async (o: { pack?: string; build: number; version?: string; by?: Country }) => { file = await signApk(makeApk({ pack: o.pack ?? 'com.heyolora.app', build: o.build, version: o.version ?? '2026.12.28-aaaaaaaa' }), (o.by ?? c).cert, key(o.by ?? c)); const r = await svc.fromForge(LINK); assert.ok(r.ok); return r.value; }, n = async () => ((await q('SELECT count(*)::int AS n FROM app_releases'))[0] as { n: number }).n;
+  assert.deepEqual(await send({ build: 100, by: d }), { state: 'refused', why: 'other_signature' }); assert.deepEqual(await send({ build: 100, pack: 'com.other.app' }), { state: 'refused', why: 'other_app' }); assert.equal((await send({ build: 100, version: 'beta' })).why, 'version'); assert.equal(await n(), 0); assert.equal(stored.length, 0);
+  assert.deepEqual(await send({ build: 100 }), { state: 'published', build: 100, version: '2026.12.28-aaaaaaaa' }); assert.deepEqual(stored, [{ url: 'https://proj.supabase.co/storage/v1/object/apk/olora-100.apk', bytes: file.length }]); const l = await svc.latest(); assert.ok(l.ok && l.value.release?.build === 100 && l.value.release.sizeBytes === file.length && l.value.release.url.endsWith('/public/apk/olora-100.apk'));
+  assert.equal((await send({ build: 100 })).state, 'already'); assert.equal((await send({ build: 99 })).why, 'not_newer'); assert.equal(await n(), 1); assert.equal((await send({ build: 101 })).state, 'published');
+  assert.equal(((await q(`SELECT count(*)::int AS n FROM trust_audit_events WHERE event_type = 'app_release_published' AND actor_id IS NULL`))[0] as { n: number }).n, 2);
+  for (const u of ['https://127.0.0.1/x.apk?token=' + 'a'.repeat(40), LINK.replace('/user-1/', '/../user-1/')]) { const r = await svc.fromForge(u); assert.ok(!r.ok && r.code === 'INVALID_INPUT'); } c.done(); d.done();
+  assert.equal((await w.call(null, 'POST', '/v1/app/apkforge', { url: 'https://evil.test/a.apk' })).status, 503, 'storage is off in this test server, so nothing is fetched'); assert.equal((await w.call(null, 'POST', '/v1/app/apkforge', {})).status, 400);
 });
