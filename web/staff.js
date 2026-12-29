@@ -499,7 +499,7 @@
       while (p < end - 24) { var id = u(p + 8), size = u(p); if (id === 0x7109871a || id === 0xf05368c0) { var data = p + 12 + 4 + 4 + 4, certs = data + 4 + u(data), one = certs + 4; return new Uint8Array(v.buffer.slice(v.byteOffset + one + 4, v.byteOffset + one + 4 + u(one))); } p += 8 + size; }
     } catch (e) { /* not readable */ } return null;
   }
-  O.APK_INFO = apkInfo; var OWN_KEYS = ['D31CF2F41D9634DDBEF767161BFB4A3C9B7760C15B2383B977A0BC63A72022BA']; // the same list as android-signing.json (a test compares them)
+  O.APK_INFO = apkInfo; var OWN_KEYS = ['D31CF2F41D9634DDBEF767161BFB4A3C9B7760C15B2383B977A0BC63A72022BA', '612AC19B64D73038D39FAD428E7AEAE4F04D8B2A13C0560B6C9D908E5D16DB09']; // the same list as android-signing.json (a test compares them)
   document.addEventListener('change', function (ev) {
     if (!ev.target || ev.target.id !== 'rf') return; var f = ev.target.files && ev.target.files[0]; if (!f) return;
     var say = function (x) { REL.note = x; var e = document.getElementById('rs'); if (e) e.textContent = x; }, set = function (id, x) { var i = document.getElementById(id); if (i) { i.value = x; i.dispatchEvent(new Event('input', { bubbles: true })); } };
