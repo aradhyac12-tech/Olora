@@ -14,8 +14,8 @@ export interface ApkStorage { url: string; serviceKey: string; bucket: string }
 export interface ReleaseItem { build: number; version: string; url: string; sizeBytes: number; notes: string; createdAt: string }
 type Fetcher = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array<ArrayBuffer>; redirect?: 'error'; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; headers: { get(n: string): string | null }; json(): Promise<unknown>; body?: ReadableStream<Uint8Array<ArrayBuffer>> | null }>;
 const MIN_APK_BYTES = 1_000_000, MAX_APK_BYTES = 80_000_000, PACK = 'com.heyolora.app';
-/** Where APKForge keeps finished builds. The address alone proves nothing; it only stops this server from being sent elsewhere. */
-export const FORGE_FILES = /^https:\/\/zqibtjfjyvekouyhhezn\.supabase\.co\/storage\/v1\/object\/sign\/build-artifacts\/[A-Za-z0-9/_.-]{10,200}\.apk\?token=[A-Za-z0-9_.-]{20,2000}$/;
+/** Where APKForge keeps finished builds: its storage since 2026-12-29, and the one before it. The address alone proves nothing; it only stops this server from being sent elsewhere. */
+export const FORGE_FILES = /^https:\/\/(?:wyemhakcjbbxqkiixdto|zqibtjfjyvekouyhhezn)\.supabase\.co\/storage\/v1\/object\/sign\/build-artifacts\/[A-Za-z0-9/_.-]{10,200}\.apk\?token=[A-Za-z0-9_.-]{20,2000}$/;
 export type ForgeAnswer = { state: 'published' | 'already' | 'refused'; build?: number; version?: string; why?: string };
 const ourKeys = (): string[] => (JSON.parse(readFileSync(new URL('../../../../android-signing.json', import.meta.url), 'utf8')) as { sha256: string[] }).sha256.map((x) => x.replace(/:/g, '').toUpperCase());
 const row = (r: Record<string, unknown>): ReleaseItem => ({ build: Number(r.build), version: asStr(r.version), url: asStr(r.url), sizeBytes: Number(r.size_bytes), notes: asStr(r.notes), createdAt: iso(r.created_at)! });

@@ -499,14 +499,14 @@
       while (p < end - 24) { var id = u(p + 8), size = u(p); if (id === 0x7109871a || id === 0xf05368c0) { var data = p + 12 + 4 + 4 + 4, certs = data + 4 + u(data), one = certs + 4; return new Uint8Array(v.buffer.slice(v.byteOffset + one + 4, v.byteOffset + one + 4 + u(one))); } p += 8 + size; }
     } catch (e) { /* not readable */ } return null;
   }
-  O.APK_INFO = apkInfo; var OWN_KEY = 'D31CF2F41D9634DDBEF767161BFB4A3C9B7760C15B2383B977A0BC63A72022BA'; // android-signing.json
+  O.APK_INFO = apkInfo; var OWN_KEYS = ['D31CF2F41D9634DDBEF767161BFB4A3C9B7760C15B2383B977A0BC63A72022BA']; // the same list as android-signing.json (a test compares them)
   document.addEventListener('change', function (ev) {
     if (!ev.target || ev.target.id !== 'rf') return; var f = ev.target.files && ev.target.files[0]; if (!f) return;
     var say = function (x) { REL.note = x; var e = document.getElementById('rs'); if (e) e.textContent = x; }, set = function (id, x) { var i = document.getElementById(id); if (i) { i.value = x; i.dispatchEvent(new Event('input', { bubbles: true })); } };
     REL.bad = ''; say('Reading the file…');
     apkInfo(f).then(function (i) {
       if (i.pack !== 'com.heyolora.app') REL.bad = 'This is another app (' + i.pack + '), not Olora.';
-      else if (i.key && i.key !== OWN_KEY) REL.bad = 'This file is signed with another key. Phones that have Olora could not update to it. Use the file from APKForge.';
+      else if (i.key && OWN_KEYS.indexOf(i.key) < 0) REL.bad = 'This file is signed with another key. Phones that have Olora could not update to it. Use the file from APKForge.';
       if (REL.bad) { say(REL.bad); return; }
       if (!(i.build >= 1)) throw new Error('build');
       set('rb', String(i.build)); if (i.version) set('rv', i.version); say('Olora ' + (i.version || '') + ', build ' + i.build + '. Ready to upload.');

@@ -23,8 +23,12 @@ test('no signature, another key, a borrowed certificate, one changed byte or som
   for (const f of [Buffer.alloc(0), Buffer.alloc(100), Buffer.concat([good, Buffer.from('x')]), good.subarray(0, 700_000)]) assert.notEqual(why(f), 'ok');
 });
 test('only finished builds of APKForge are fetched', () => {
-  const t = '?token=' + 'a'.repeat(40), ok = 'https://zqibtjfjyvekouyhhezn.supabase.co/storage/v1/object/sign/build-artifacts/user-1/build-1.apk' + t; assert.ok(FORGE_FILES.test(ok));
+  const t = '?token=' + 'a'.repeat(40), ok = 'https://zqibtjfjyvekouyhhezn.supabase.co/storage/v1/object/sign/build-artifacts/user-1/build-1.apk' + t; assert.ok(FORGE_FILES.test(ok)); assert.ok(FORGE_FILES.test(ok.replace('zqibtjfjyvekouyhhezn', 'wyemhakcjbbxqkiixdto')), 'the new storage');
   for (const bad of [ok.replace('zqibt', 'aaaaa'), ok.replace('https', 'http'), ok.replace('.co/', '.co.evil.test/'), ok.replace('build-artifacts', 'build-sources'), 'https://127.0.0.1/a.apk' + t, ok.replace('https://', 'https://x@'), ok + '&x=1#y']) assert.ok(!FORGE_FILES.test(bad), bad);
+});
+test('the upload form knows the same signing keys as the server and the website', () => {
+  const keys = (JSON.parse(readFileSync(new URL('../../../android-signing.json', import.meta.url), 'utf8')) as { sha256: string[] }).sha256.map((x) => x.replace(/:/g, '')), form = /OWN_KEYS = \[([^\]]*)\]/.exec(readFileSync(new URL('../../../web/staff.js', import.meta.url), 'utf8'))![1]!;
+  assert.ok(keys.length > 0 && keys.every((x) => /^[0-9A-F]{64}$/.test(x)) && new Set(keys).size === keys.length); assert.deepEqual([...form.matchAll(/'([0-9A-F]{64})'/g)].map((x) => x[1]), keys);
 });
 test('every build gets a higher number; the version names the day and the native part', () => {
   const g = 'defaultConfig {\n        versionCode 1\n        versionName "1.0"\n }', a = stamp(g, new Date('2026-12-28T01:09:00Z'), 'abcdef01'), b = stamp(a.text, new Date('2026-12-28T01:10:30Z'), 'abcdef01');

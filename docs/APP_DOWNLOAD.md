@@ -2,6 +2,7 @@
 
 **By itself (since 2026-12-28):** every merge to `main` makes APKForge build the app. When it is ready APKForge calls `POST /v1/app/apkforge` (address in `apkforge.json`) with a private link. The server fetches the file only from APKForge's storage, and publishes it only when it carries a valid v2 signature by the key in `android-signing.json`, is `com.heyolora.app` and has a higher build number (`apps/api/src/admin/apkFile.ts`, `appRelease.ts`). There is no shared password: the signature is the proof.
 `scripts/app-version.mjs` runs after `cap sync` and gives each build a rising number (minutes since 1970) and a version such as `2026.12.28-1a2b3c4d`. The code at the end stands for the native part: an installed app with the same code is not asked to install anything, because web files arrive over the air. The website always offers the newest file.
+**A new signing key:** run `node scripts/add-signing-key.mjs <fingerprint>` (APKForge's build log prints it as “Certificate SHA-256”). Without it passkeys in the app fail and its builds are refused as updates. An app signed with the old key has to be uninstalled once. Keep the old key in the list while such apps are installed.
 Before this, every APKForge build had build number 1, so a second upload would have been refused.
 The upload form below stays as the way by hand.
 
