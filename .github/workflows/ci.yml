@@ -1,0 +1,140 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail: a failing command on the left of a pipe fails the step
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45   # measured locally 2026-12-05: unit 7 s, db 11 s, pgstore 2m53, e2e 5m37-9m16, + installs; 15 was below the measured total
+    services:
+      postgres:
+        image: postgres:16   # Debian image: glibc locales, so lower()/normalize() behave like production PostgreSQL (parity tests depend on it)
+        env:
+          POSTGRES_USER: wcim_test
+          POSTGRES_PASSWORD: wcim_test_password
+          POSTGRES_DB: wcim_test
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.UTF-8"
+        ports: ["55432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U wcim_test -d wcim_test"
+          --health-interval 2s --health-timeout 3s --health-retries 20
+    env:
+      DATABASE_URL: postgres://wcim_test:wcim_test_password@localhost:55432/wcim_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: psql available (DB harness needs it)
+        run: |
+          if ! command -v psql >/dev/null; then sudo apt-get update && sudo apt-get install -y postgresql-client; fi
+          psql --version
+      - name: Wait for PostgreSQL
+        run: |
+          for i in $(seq 1 30); do psql "$DATABASE_URL" -X -q -c 'select 1' >/dev/null 2>&1 && exit 0; sleep 1; done
+          echo "PostgreSQL not reachable"; exit 1
+      - name: Versions (recorded in the log for the report)
+        run: |
+          node -v; npm -v; psql --version
+          psql "$DATABASE_URL" -X -At -c 'select version()' -c 'show server_encoding' -c "select datctype from pg_database where datname = current_database()"
+      - name: Type-check
+        run: npm run typecheck
+      - name: Unit tests (no skips allowed)
+        run: |
+          npm test 2>&1 | tee "$RUNNER_TEMP/unit.log"
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/unit.log" 354   # clean run 2026-12-23: 308/308 (since the university tests were removed, so 322 could never pass)
+      - name: Migrations - apply, constraint tests, rollback, re-apply
+        run: bash database/run-db-tests.sh 2>&1 | tee "$RUNNER_TEMP/db.log"
+      - name: PostgreSQL store tests (separate group; no skips allowed)
+        run: |
+          npm run test:pgstore 2>&1 | tee "$RUNNER_TEMP/pgstore.log"
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgstore.log" 427   # minimum = the count found by a clean local run on 2026-12-23; before: 346 on 2026-12-07 (375 on 2026-12-10, Phase 4.2); raise it when tests are added. 427 = 412 + the 15 of bridge.integration (2027-01-01, not yet seen on CI). tls.integration is NOT in this group
+      - name: PostgreSQL server binaries (TLS group starts its own throwaway server)
+        run: |
+          if [ ! -x "$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1)/initdb" ]; then sudo apt-get update && sudo apt-get install -y postgresql; fi
+          ls -d /usr/lib/postgresql/*/bin
+      - name: PostgreSQL TLS tests (separate group; own server, own log, no skips allowed)
+        run: |
+          # run-pgtls-tests.sh creates throwaway CAs and a TLS-only server on 55433 and removes both on exit (trap). Exit 3 = NOT RUN, which fails this step.
+          npm run test:pgtls 2>&1 | tee "$RUNNER_TEMP/pgtls.log"
+          bash ci/assert-no-skips.sh "$RUNNER_TEMP/pgtls.log" 6
+          for t in "verify + the right CA connects" "verify + a different CA is refused" "verify with no CA is refused" "no-verify still connects" "verify + NODE_EXTRA_CA_CERTS with the right CA connects" "verify + NODE_EXTRA_CA_CERTS with a different CA is refused"; do grep -q "^ok .* - $t" "$RUNNER_TEMP/pgtls.log" || { echo "TLS test did not run/pass: $t"; exit 1; }; done
+      - name: Stop any leftover TLS PostgreSQL
+        if: always()
+        run: pkill -f 'postgres.*-p 55433' || true
+      - name: Browser e2e (Playwright + real PostgreSQL)
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+          # every journey must report PASSED (the list mirrors ALL in run-e2e.sh)
+          for t in $(grep -oP '^ALL="\K[^"]+' apps/api/tests/e2e/run-e2e.sh); do grep -qE "E2E $t PASSED|^$t e2e: PASSED" "$RUNNER_TEMP/e2e.log" || { echo "E2E journey missing: $t"; exit 1; }; done
+        env:
+          E2E_SHOTS: ${{ runner.temp }}/e2e-shots
+      - name: Production web build
+        run: npm run build 2>&1 | tee "$RUNNER_TEMP/build.log"
+      # There is no lint script in package.json, so there is no lint step: adding an invented one would be a check that checks nothing.
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs
+          path: |
+            ${{ runner.temp }}/*.log
+            /tmp/wcim_dbtest_*.log
+            ${{ runner.temp }}/e2e-shots/
+          if-no-files-found: ignore
+
+  # Builds the Android app once, without signing or keeping it: Olora's own native plugins (the passport chip reader above all) must at least compile.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18.0
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install (lockfile only)
+        run: npm ci
+      - name: Web build and Android project
+        run: |
+          npm run build
+          npx cap add android
+          npx cap sync android
+          grep -q olora-chip android/capacitor.settings.gradle
+          grep -q olora-gallery android/capacitor.settings.gradle
+      - name: Build the app
+        working-directory: android
+        run: | # the public library server sometimes answers "too many requests": what was already fetched is kept, so trying again is cheap
+          for i in 1 2 3; do ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tail -150 && exit 0; sleep 60; done; exit 1
+      - name: The chip reader and its libraries are inside
+        run: |
+          apk=$(ls android/app/build/outputs/apk/debug/*.apk | head -1); ls -la "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" | grep -q android.permission.NFC
+          # one photo is chosen in the system picker: the app must never hold a right to the whole gallery
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$apk" > /tmp/perms; if grep -E "READ_MEDIA|READ_EXTERNAL|MANAGE_EXTERNAL" /tmp/perms; then echo "gallery permission found"; exit 1; fi
+          # declared, or Android refuses without asking (this was missing until 2026-12-25)
+          grep -q android.permission.CAMERA /tmp/perms || { echo "camera permission missing"; exit 1; }
+          mkdir -p /tmp/apk && unzip -q -o "$apk" 'classes*.dex' -d /tmp/apk
+          for c in com/heyolora/chip/OloraChipPlugin com/heyolora/gallery/OloraGalleryPlugin org/jmrtd/PassportService net/sf/scuba/smartcards/IsoDepCardService org/bouncycastle/jce/provider/BouncyCastleProvider; do grep -aqF "$c" /tmp/apk/classes*.dex || { echo "missing in the app: $c"; exit 1; }; done

@@ -1,0 +1,5 @@
+{
+  "about": "Public fingerprint of the key that signs the Olora Android app (APKForge keystore; printed in every APK build log). Not a secret: the website publishes it so Android lets the app use passkeys. If the signing key changes, add the new value here.",
+  "domain": "heyolora.com",
+  "sha256": ["D3:1C:F2:F4:1D:96:34:DD:BE:F7:67:16:1B:FB:4A:3C:9B:77:60:C1:5B:23:83:B9:77:A0:BC:63:A7:20:22:BA"]
+}

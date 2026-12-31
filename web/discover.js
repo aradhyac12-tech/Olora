@@ -1,0 +1,154 @@
+// Slice 5.5: people worth knowing (with the reason for each), finding someone by what you need, the weekly summary, and the optional skills-and-interests profile.
+// Everything shown comes from real data. Skills, interests and help offers are self-declared and are labelled that way. There is no AI matching here.
+(function (O) {
+  'use strict';
+  var esc = O.esc, call = O.call, state = O.state, busy = O.isBusy, val = O.val;
+  var NEEDS = [['', 'Anyone'], ['career', 'Career'], ['education', 'Education'], ['business', 'Business'], ['projects', 'Projects'], ['expertise', 'Professional expertise'], ['mentorship', 'Mentorship'], ['collaboration', 'Collaboration'], ['skills', 'A specific skill'], ['networking', 'General networking']];
+  var dd = { worth: undefined, found: null, err: '' };
+  O.resetHooks.push(function () { dd = { worth: undefined, found: null, err: '' }; });
+  O.discoverRetry = function () { if (dd.worth === 'err') dd.worth = undefined; dd.at = 0; };
+
+  /** One person card for every list in the app (Home suggestions, search results, need-based results).
+   *  Portrait or initial, name with @username, ONE strongest reason, a second reason only when it says something different, honest evidence labels, one action.
+   *  c = { person: {displayName, username, avatarUrl}, line, why: [{text, selfDeclared, kind}], tags: [text], action: html, more: html } */
+  O.personCard = function (c) {
+    var p = c.person, why = (c.why || []).filter(Boolean), first = why[0], second = why[1] && why[1].kind !== (first && first.kind) ? why[1] : null;
+    function reason(r) { return '<p class="pc-why why">' + esc(r.text) + (r.selfDeclared ? ' <span class="sr">(self-declared)</span>' : '') + '</p>'; }
+    if (first && first.kind === 'discoverable') first = null;
+    return '<article class="route result pcard" aria-label="' + esc(p.displayName) + '"><div class="pc-main">' + O.avatar(p) +
+      '<div class="pc-body"><h3 class="pc-name">' + esc(p.displayName) + '</h3>' + (p.username ? '<p class="pc-handle">@' + esc(p.username) + '</p>' : '') + (c.line ? '<p class="pc-line">' + esc(c.line) + '</p>' : '') + (c.extra || []).map(function (x) { return '<p class="pc-line">' + esc(x) + '</p>'; }).join('') + '</div></div>' +
+      (first ? reason(first) : '') + (second ? reason(second) : '') +
+      ((c.tags || []).length ? '<p class="pc-tags">' + c.tags.map(function (t) { return '<span class="pill mute">' + esc(t) + '</span>'; }).join(' ') + '</p>' : '') +
+      '<div class="pc-acts">' + c.action + (c.more || '') + '</div></article>';
+  };
+  /** Portrait card (Home): large photo, name over it, one honest reason, handle and one primary action. Never connects by itself. */
+  function portrait(p) {
+    p.suggestion = true;
+    var r = (p.reasons || [])[0], tone = Math.abs(String(p.username).split('').reduce(function (a, c) { return a * 31 + c.charCodeAt(0); }, 7)) % 8;
+    var letter = esc(String(p.displayName).trim().charAt(0).toUpperCase()), src = O.avatarUrl(p.avatarUrl); // an uploaded photo is a path on the API: in the phone app the server's name has to go in front of it
+    var pic = src ? '<img class="ph-img" src="' + esc(src) + '" alt="" referrerpolicy="no-referrer" loading="lazy" decoding="async" data-in="' + letter + '" data-ph="ph-init ph-h' + tone + '">' : '<span class="ph-init ph-h' + tone + '" aria-hidden="true">' + letter + '</span>';
+    return '<article class="phcard" aria-label="' + esc(p.displayName) + '"><div class="ph-photo">' + pic + '<h3 class="ph-name">' + esc(p.displayName) + '</h3>' +
+      (r && r.kind !== 'discoverable' ? '<p class="ph-why">' + esc(r.text) + '</p>' : '') + '</div>' +
+      '<div class="ph-foot"><span class="ph-handle">@' + esc(p.username) + '</span><button type="button" class="ph-go" data-do="openProfile" data-id="' + esc(p.username) + '" aria-label="View profile of ' + esc(p.displayName) + '">View profile</button></div>' +
+      (p.headline ? '<p class="ph-line">' + esc(p.headline) + '</p>' : '') + fbMenu(p) + '</article>';
+  }
+  function row(p) { return O.personCard({ person: p, line: p.headline || '', why: p.reasons, action: '<button type="button" class="sec pc-go" data-do="openProfile" data-id="' + esc(p.username) + '">View profile</button>' }); }
+  function load() {
+    if (dd.worth !== undefined && Date.now() - dd.at < 300000) return; var first = dd.worth === undefined; if (first) { var kept = O.warmGet('people'); if (Array.isArray(kept) && kept.length) { dd.worth = kept; first = false; } else dd.worth = 'loading'; } dd.at = Date.now(); // refreshed every five minutes and after a change; more often would reshuffle the list while someone is looking at it
+    call('POST', '/v1/discover/people', {}).then(function (j) { var all = (j.result.people || []).concat(j.result.discoverable || []); var same = JSON.stringify(dd.worth) === JSON.stringify(all); dd.worth = all; dd.at = Date.now(); if (all.length) O.warmSet('people', all.slice(0, 24)); if (!same) O.render(); }, function () { dd.at = 0; if (first) { dd.worth = 'err'; O.render(); } }); // a failed refresh keeps what was shown; a failed first load says so instead of claiming there are none
+  }
+  function needCard() {
+    var f = dd.found;
+    return '<form class="card" id="needForm"><p class="sub">Olora looks at what people wrote about themselves and chose to show.</p>' +
+      '<label for="nd">I am looking for help with</label><select id="nd">' + NEEDS.map(function (n) { return '<option value="' + n[0] + '">' + esc(n[1]) + '</option>'; }).join('') + '</select>' +
+      '<label for="nq">Who would you like to meet?</label><textarea id="nq" rows="2" maxlength="200" placeholder="For example: someone experienced in biotechnology startups"></textarea>' +
+      '<button type="submit"' + (busy('need') ? ' disabled' : '') + '>' + O.spin(busy('need'), 'Show people') + '</button>' +
+      (dd.err ? '<p class="empty" role="alert">' + esc(dd.err) + '</p>' : '') +
+      (f ? (f.people.length ? '<div class="pgrid" aria-live="polite">' + f.people.map(row).join('') + '</div><p class="meta">Matched on: ' + esc(f.terms.join(', ')) + '</p>' : '<p class="empty" role="status">Nobody who chose to publish matching details was found. Try other words, or invite someone who may know the right person.</p>') : '') + '</form>';
+  }
+  /** Home: the same real suggestions, as a short preview (`limit` people, three on Home) with one clear way to find more. */
+  O.DO.discoverMore = function () {
+    if (dd.busy || dd.done || !Array.isArray(dd.worth)) return; dd.busy = true; O.render();
+    var seen = dd.worth.map(function (p) { return p.username; });
+    call('POST', '/v1/discover/people', { limit: 12, exclude: seen.slice(-80) }).then(function (j) {
+      var more = (j.result.discoverable || []).filter(function (p) { return seen.indexOf(p.username) < 0; }); dd.busy = false; if (!more.length) dd.done = true; else dd.worth = dd.worth.concat(more); O.render();
+    }, function () { dd.busy = false; O.toast('Could not load more', false); O.render(); });
+  };
+  O.peoplePreview = function () {
+    load();
+    var w = dd.worth, head = '<section class="card home-sec" aria-labelledby="hwTitle"><h2 id="hwTitle">People on Olora</h2>';
+    if (w === 'err' && O.waking()) w = 'loading'; // not a failure yet: the server is still waking up
+    if (w === 'err') return head + '<p class="empty" role="alert">Could not load people.</p><div class="actions"><button type="button" class="sec" data-do="worthRetry">Try again</button></div></section>';
+    if (w === 'loading' || w === undefined) return head + '<div class="skeleton" role="status"><span class="sr">Loading…</span><span class="sk w80"></span><span class="sk w55"></span><span class="sk w35"></span></div></section>';
+    if (!w || !w.length) return head + '<p class="empty">Nobody new to suggest right now. New people appear here as they join, and as your connections grow.</p></section>';
+    var per = w.filter(function (p) { return p.tier !== 'discoverable'; }), dis = w.filter(function (p) { return p.tier === 'discoverable'; });
+    var grid = function (id, title, sub, list) { return list.length ? (title ? '<h3 class="sect" id="' + id + '">' + title + '</h3>' : '') + (sub ? '<p class="sub">' + sub + '</p>' : '') + '<div class="phgrid" role="group" aria-labelledby="' + (title ? id : 'hwTitle') + '">' + list.map(portrait).join('') + '</div>' : ''; };
+    return head + grid('hwKnow', 'Suggested for you', 'Because of someone or something you share.', per) +
+      grid('hwMeet', per.length ? 'Also on Olora' : '', '', dis) +
+      '<div class="actions"><button type="button" class="sec" data-do="discoverMore"' + (dd.busy || dd.done ? ' disabled' : '') + '>' + (dd.done ? 'That is everyone for now' : dd.busy ? 'Loading…' : 'Show more people') + '</button></div></section>';
+  };
+
+  /** Home: what actually happened in the last seven days, in a few lines, only when something did. Anything waiting for an answer is shown above, not here. */
+  O.recentActivity = function () {
+    var w = O.res('week', '/v1/insights/week', 'week'); if (!w) return '';
+    var lines = [];
+    if (w.newConnections > 0) lines.push([w.newConnections + (w.newConnections === 1 ? ' new confirmed connection' : ' new confirmed connections'), 'connections']);
+    if (w.introductionsCompleted > 0) lines.push([w.introductionsCompleted + (w.introductionsCompleted === 1 ? ' introduction accepted' : ' introductions accepted'), 'introductions']);
+    if (w.invitationsAccepted > 0) lines.push([w.invitationsAccepted + (w.invitationsAccepted === 1 ? ' invitation accepted' : ' invitations accepted'), 'connections']);
+    if (w.communitiesJoined > 0) lines.push([w.communitiesJoined + (w.communitiesJoined === 1 ? ' community joined' : ' communities joined'), 'connections']);
+    if (!lines.length) return '';
+    return '<section class="card home-sec" aria-labelledby="hkTitle"><h2 id="hkTitle">Recent activity</h2><ul class="plain brief">' + lines.slice(0, 3).map(function (x) {
+      return '<li><span>' + esc(x[0]) + ' <span class="meta">this week</span></span><button type="button" class="link" data-do="tab" data-k="' + x[1] + '">Open</button></li>';
+    }).join('') + '</ul></section>';
+  };
+  // The standalone Relationship Journal screen (O.views.journal) and its Home card are retired: the Connections timeline and the Introduction inbox already hold the same history.
+  // GET /v1/journal and the server code stay in place.
+  /** "More ways to connect": one secondary destination for everything that is not a plain search. Nothing here asks for location or contacts until a button inside it is pressed. */
+  var MORE = [['Communities', 'Groups you belong to.', 'communities'], ['Nearby and contacts', 'Nothing is read until you choose.', 'finding'], ['By what you need', 'For example: someone who knows startups.', 'moreNeeds'], ['Invitations', 'Invite someone you know with a private link.', 'invites']];
+  O.views.more = function () {
+    return O.subHeader('', 'Other ways to find people', 'For when you do not have a name.') +
+      '<div class="card list">' + MORE.map(function (m) { return '<button type="button" class="rowlink stack" data-do="go" data-to="' + m[2] + '"><span><strong>' + esc(m[0]) + '</strong><small>' + esc(m[1]) + '</small></span></button>'; }).join('') + '</div>';
+  };
+  O.views.moreNeeds = function () { return O.subHeader('', 'By what you need') + needCard(); };
+  // Private feedback: the other person is never told. Every choice is reversible (Reset) and expires on its own. One quiet menu per card.
+  var FB = [['not_interested', 'Not interested'], ['know_them', 'I already know them']];
+  function fbMenu(p) {
+    return '<details class="pc-fb"><summary aria-label="More options for ' + esc(p.displayName) + '"><span aria-hidden="true">⋯</span></summary><div class="pc-menu" role="group" aria-label="Options for this person">' +
+      FB.map(function (f) { return '<button type="button" class="link" data-do="feedback" data-k="' + f[0] + '" data-id="' + esc(p.username) + '">' + f[1] + '</button>'; }).join('') +
+      '<button type="button" class="link" data-do="blockPerson" data-id="' + esc(p.username) + '" data-name="' + esc(p.displayName) + '">Block</button><p class="meta">They are never told.</p></div></details>';
+  }
+  O.DO.blockPerson = function (el) {
+    var u = el.getAttribute('data-id'), n = el.getAttribute('data-name');
+    O.sure('Block ' + n + '? They will no longer appear for you or see you, and they are not told. You can unblock them under Profile > Blocked people.', 'Block', function () {
+      if (Array.isArray(dd.worth)) dd.worth = dd.worth.filter(function (p) { return p.username !== u; }); O.warmSet('people', dd.worth);
+      O.render();
+      call('POST', '/v1/discover/block', { username: u }).then(function () { O.toast('Blocked', true); O.stale && O.stale('blocks'); }, function () { dd.at = 0; O.toast('Could not block just now', false); O.render(); });
+    });
+  };
+  O.DO.feedback = function (el) {
+    var u = el.getAttribute('data-id'), k = el.getAttribute('data-k'), r = el.getAttribute('data-r'), body = { username: u, kind: k };
+    if (k === 'fewer') body.reasonKind = r;
+    if (k !== 'relevant' && k !== 'fewer' && Array.isArray(dd.worth)) dd.worth = dd.worth.filter(function (p) { return p.username !== u; }); O.warmSet('people', dd.worth);
+    O.render();
+    call('POST', '/v1/discover/feedback', body).then(function () { O.toast('You will not see them here for a while', true); }, function () { dd.at = 0; });
+  };
+  O.DO.feedbackReset = function () { call('DELETE', '/v1/discover/feedback').then(function () { dd.worth = undefined; O.warmSet('people', []); O.render(); }, function () { dd.at = 0; }); };
+  O.DO.dismissPerson = function (el) {
+    var u = el.getAttribute('data-id'); if (Array.isArray(dd.worth)) dd.worth = dd.worth.filter(function (p) { return p.username !== u; }); O.warmSet('people', dd.worth); O.render(); // gone at once; the server remembers it for 90 days
+    call('POST', '/v1/discover/dismiss', { username: u }).catch(function () { dd.at = 0; });
+  };
+  O.DO.worthRetry = function () { dd.worth = undefined; O.render(); };
+  O.FORMS.needForm = function () {
+    dd.err = '';
+    O.run(function () {
+      return call('POST', '/v1/discover/people', { need: val('nd') || undefined, q: val('nq').trim() || undefined }).then(function (j) { dd.found = j.result; }, function (e) { dd.found = null; dd.err = 'Could not search right now.'; throw e; });
+    }, 'need');
+  };
+
+  // ---- the optional profile: skills, interests, what you can help with, who you want to meet. Each part has its own visibility switch.
+  function list(v) { return String(v || '').split(/[,\n]/).map(function (x) { return x.trim(); }).filter(Boolean); }
+  /** Skills and interests live inside Edit profile as an optional section. Every part is hidden from other people until its own switch is turned on. */
+  O.discoveryBlock = function () {
+    return '<h2 class="sect">Skills and interests (optional)</h2><p class="meta">What you say about yourself. Olora has not checked any of it, and it is shown as self-declared.</p>' +
+      O.loaded('Your details', [['mydisc', '/v1/profile/discovery', 'discovery']], function (d) {
+        function part(id, label, hint, field, on, key, multi) {
+          return '<div class="card inner"><label for="' + id + '">' + label + '</label>' + (multi ? '<input id="' + id + '" maxlength="500" value="' + esc(field.join(', ')) + '" placeholder="' + esc(hint) + '">' : '<textarea id="' + id + '" rows="2" maxlength="300" placeholder="' + esc(hint) + '">' + esc(field || '') + '</textarea>') +
+            '<label class="switch"><input type="checkbox" id="' + key + '"' + (on ? ' checked' : '') + '> <span><strong>Show this to people looking for someone</strong><br><span class="meta">Shown as self-declared. Off means nobody can find you with it.</span></span></label></div>';
+        }
+        return '<form data-form="discForm" id="discForm">' + part('ds', 'Skills (up to 10, separated by commas)', 'For example: biotechnology, grant writing', d.skills, d.showSkills, 'dsS', true) +
+          part('di', 'Areas of interest (up to 10)', 'For example: startups, education', d.interests, d.showInterests, 'diS', true) +
+          '<div class="card inner"><label for="dgi">Industry</label><input id="dgi" maxlength="80" value="' + esc(d.industry || '') + '"><label for="dge">Education</label><input id="dge" maxlength="200" value="' + esc(d.education || '') + '"><label for="dgx">Experience</label><input id="dgx" maxlength="300" value="' + esc(d.experience || '') + '">' +
+            '<label class="switch"><input type="checkbox" id="dgS"' + (d.showBackground ? ' checked' : '') + '> <span><strong>Show this to people looking for someone</strong><br><span class="meta">Shown as self-declared. Not checked by Olora.</span></span></label></div>' +
+          part('dh', 'What I can help others with', 'A sentence or two', d.canHelp, d.showCanHelp, 'dhS', false) + part('dw', 'The kind of people I would like to meet', 'A sentence or two', d.wantsToMeet, d.showWants, 'dwS', false) +
+          '<button type="submit"' + (busy('disc') ? ' disabled' : '') + '>' + O.spin(busy('disc'), 'Save skills and interests') + '</button><p class="meta">Skills and job titles you list are never shown as verified.</p></form>';
+      });
+  };
+  O.views.discoveryInfo = function () { return O.subHeader('', 'Skills and interests', 'All optional. Each part is hidden until you choose to show it.') + O.discoveryBlock(); };
+  O.FORMS.discForm = function () {
+    var on = function (id) { var e = document.getElementById(id); return !!(e && e.checked); };
+    O.run(function () {
+      return call('PUT', '/v1/profile/discovery', { skills: list(val('ds')).slice(0, 10), interests: list(val('di')).slice(0, 10), canHelp: val('dh').trim() || null, wantsToMeet: val('dw').trim() || null, showSkills: on('dsS'), showInterests: on('diS'), industry: val('dgi').trim() || null, education: val('dge').trim() || null, experience: val('dgx').trim() || null, showBackground: on('dgS'), showCanHelp: on('dhS'), showWants: on('dwS') })
+        .then(function () { O.stale('mydisc'); dd.worth = undefined; dd.found = null; O.toast('Saved', true); });
+    }, 'disc');
+  };
+}(window.Olora));

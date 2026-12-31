@@ -1,0 +1,1 @@
+Measured with the ORIGINAL per-row VIA_PATH query (before the VIA_SET change). 100/320/1000 users completed. At 5000 users the browse endpoint answered 500 INTERNAL on the first call (see below); no 5000 figures exist for the original query.

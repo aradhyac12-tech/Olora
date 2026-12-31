@@ -1,0 +1,6 @@
+{
+ "face_detection_yunet_2023mar_320.onnx": "d4914077f9b91524e9c52e34507abe9ea7fe274ad484038af8d16eede887803c",
+ "face_recognition_sface_2021dec_int8.onnx": "2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a",
+ "ocrb_int.traineddata": "814f0d862538249d4122db8d41807b08fd7c31181455df7f596a2ed5ce4434ee",
+ "eng_fast.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+}

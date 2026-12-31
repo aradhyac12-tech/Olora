@@ -1,0 +1,10 @@
+ALTER TABLE verification_providers DROP CONSTRAINT IF EXISTS providers_no_unbuilt_assertions;
+ALTER TABLE verification_providers DROP COLUMN IF EXISTS issuer_verifiable;
+ALTER TABLE affiliation_evidence DROP CONSTRAINT IF EXISTS evidence_confirmed_two_reviewers_proof;
+ALTER TABLE affiliation_evidence DROP COLUMN IF EXISTS identity_basis, DROP COLUMN IF EXISTS first_reviewer_id, DROP COLUMN IF EXISTS issuer, DROP COLUMN IF EXISTS evidence_reference, DROP COLUMN IF EXISTS verification_source, DROP COLUMN IF EXISTS signature_result, DROP COLUMN IF EXISTS confirmed_at;
+DROP FUNCTION IF EXISTS wcim_can_connect_through(uuid);
+DROP FUNCTION IF EXISTS wcim_discovery_eligible(uuid, uuid);
+ALTER TABLE users ALTER COLUMN discoverable SET DEFAULT false;
+ALTER TABLE users ALTER COLUMN findable_by_name SET DEFAULT false;
+ALTER TABLE users DROP COLUMN IF EXISTS discovery_notice_pending;
+COMMENT ON COLUMN users.findable_by_name IS NULL;

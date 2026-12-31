@@ -1,0 +1,269 @@
+{
+  "runsPerCell": 5,
+  "results": [
+    {
+      "profile": "unthrottled",
+      "screen": "signed-out landing",
+      "cache": "cold",
+      "old": {
+        "FCP": 56,
+        "LCP": 56,
+        "DCL": 115.7,
+        "load": 115.8,
+        "appReady": 115.6,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 21.4,
+        "apiFirstMs": 7.9,
+        "apiMaxMs": 7.9,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 64,
+        "LCP": 64,
+        "DCL": 33,
+        "load": 88.3,
+        "appReady": 86.7,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 19.7,
+        "apiFirstMs": 5.5,
+        "apiMaxMs": 5.5,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "unthrottled",
+      "screen": "signed-out landing",
+      "cache": "warm",
+      "old": {
+        "FCP": 48,
+        "LCP": 48,
+        "DCL": 91.2,
+        "load": 91.5,
+        "appReady": 90.7,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 5.2,
+        "apiFirstMs": 4.8,
+        "apiMaxMs": 4.8,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 40,
+        "LCP": 40,
+        "DCL": 31.6,
+        "load": 73.3,
+        "appReady": 72,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 8.5,
+        "apiFirstMs": 10.2,
+        "apiMaxMs": 10.2,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "unthrottled",
+      "screen": "signed-in home",
+      "cache": "cold",
+      "old": {
+        "FCP": 116,
+        "LCP": 192,
+        "DCL": 102.6,
+        "load": 120.2,
+        "appReady": 102.5,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 20.8,
+        "apiFirstMs": 18.6,
+        "apiMaxMs": 57.5,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 88,
+        "LCP": 148,
+        "DCL": 23.9,
+        "load": 80.2,
+        "appReady": 69.2,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 22.1,
+        "apiFirstMs": 14.4,
+        "apiMaxMs": 43.3,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "unthrottled",
+      "screen": "signed-in home",
+      "cache": "warm",
+      "old": {
+        "FCP": 100,
+        "LCP": 152,
+        "DCL": 77.7,
+        "load": 86.9,
+        "appReady": 77.6,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 5.6,
+        "apiFirstMs": 12.3,
+        "apiMaxMs": 43.9,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 84,
+        "LCP": 140,
+        "DCL": 37.7,
+        "load": 86,
+        "appReady": 75.2,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 8.2,
+        "apiFirstMs": 16.4,
+        "apiMaxMs": 55.7,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "phone-ish (slow 4G, 4x CPU)",
+      "screen": "signed-out landing",
+      "cache": "cold",
+      "old": {
+        "FCP": 732,
+        "LCP": 732,
+        "DCL": 6689.5,
+        "load": 6692,
+        "appReady": 6689,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 96.8,
+        "apiFirstMs": 160.1,
+        "apiMaxMs": 160.1,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 748,
+        "LCP": 748,
+        "DCL": 738.5,
+        "load": 3636.6,
+        "appReady": 3632.8,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 80.4,
+        "apiFirstMs": 159.7,
+        "apiMaxMs": 159.7,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "phone-ish (slow 4G, 4x CPU)",
+      "screen": "signed-out landing",
+      "cache": "warm",
+      "old": {
+        "FCP": 684,
+        "LCP": 684,
+        "DCL": 6548.3,
+        "load": 6550.1,
+        "appReady": 6548.2,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 23.8,
+        "apiFirstMs": 161.8,
+        "apiMaxMs": 161.8,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 696,
+        "LCP": 696,
+        "DCL": 693.7,
+        "load": 3562.8,
+        "appReady": 3555.2,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 31,
+        "apiFirstMs": 160.3,
+        "apiMaxMs": 160.3,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "phone-ish (slow 4G, 4x CPU)",
+      "screen": "signed-in home",
+      "cache": "cold",
+      "old": {
+        "FCP": 6632,
+        "LCP": 7008,
+        "DCL": 6605.9,
+        "load": 6868.7,
+        "appReady": 6605.2,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 96.4,
+        "apiFirstMs": 171.8,
+        "apiMaxMs": 345,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 3532,
+        "LCP": 3904,
+        "DCL": 705.8,
+        "load": 3766.1,
+        "appReady": 3511.9,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 87.4,
+        "apiFirstMs": 173,
+        "apiMaxMs": 349.2,
+        "phoneLibFetched": false
+      }
+    },
+    {
+      "profile": "phone-ish (slow 4G, 4x CPU)",
+      "screen": "signed-in home",
+      "cache": "warm",
+      "old": {
+        "FCP": 6560,
+        "LCP": 6904,
+        "DCL": 6544.3,
+        "load": 6794.3,
+        "appReady": 6543.9,
+        "jsTransferKB": 727.7,
+        "jsDecodedKB": 723.3,
+        "jsFiles": 15,
+        "scriptExecMs": 33,
+        "apiFirstMs": 177.1,
+        "apiMaxMs": 346.2,
+        "phoneLibFetched": true
+      },
+      "new": {
+        "FCP": 3444,
+        "LCP": 3816,
+        "DCL": 690.3,
+        "load": 3677.4,
+        "appReady": 3429.9,
+        "jsTransferKB": 483.6,
+        "jsDecodedKB": 479.2,
+        "jsFiles": 15,
+        "scriptExecMs": 30.9,
+        "apiFirstMs": 172.5,
+        "apiMaxMs": 350.4,
+        "phoneLibFetched": false
+      }
+    }
+  ]
+}

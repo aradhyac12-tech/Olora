@@ -1,0 +1,7 @@
+.legal{max-width:680px;margin:0 auto;padding:32px 20px 64px}
+.legal h1{margin:24px 0 6px}
+.legal h2{margin:32px 0 8px}
+.legal p,.legal li{margin:0 0 10px;color:var(--text-2);font-size:1rem;line-height:1.65}
+.legal ul,.legal ol{padding-left:22px;margin:0 0 10px}
+.legal strong{color:var(--text)}
+.legal .meta{color:var(--text-3);font-size:.875rem}

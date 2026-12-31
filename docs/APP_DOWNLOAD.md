@@ -1,0 +1,13 @@
+# App download and app updates
+
+**Website:** the home page shows "Download for Android" once an administrator has published an app file (Admin > Upload the app).
+The button links to `GET /v1/app/download`, which redirects to the newest uploaded file, so the link never changes.
+`GET /v1/app/release` (public, rate limited) returns the newest version, build, size and notes. `ANDROID_APK_URL`, if set at build time, is only a fallback shown before anything is published.
+
+**Installed app:** it compares its own build number with the newest release (at start, when reopened, every 30 min). If a newer one exists a card offers "Update the app".
+Tapping it downloads the file over https (size checked) and opens Android's installer. The `OloraInstaller` plugin (`plugins/installer`) does this.
+
+**Limits, honestly:** Android never lets an app install itself silently. The person must tap Update and confirm in the system installer, and allow "Install unknown apps" for Olora once.
+The new file must be signed with the same key as the installed app, or Android refuses it. Each upload needs a higher build number than the last (the existing rule), and that number must match the `versionCode` inside the APK, or apps will keep offering the same update.
+The installer plugin is new native code: it needs one new app build (Android Studio / Gradle sync) before installed apps get the in-app installer. Until then they open the download in the browser instead.
+Not tested: the plugin has not been compiled or run on a phone; the public endpoints and web button are covered by tests.

@@ -1,0 +1,587 @@
+{
+  "size": 320,
+  "generated": "2026-12-06T15:48:39.403Z",
+  "dataset": {
+    "users": 320,
+    "visible": 236,
+    "rels": 645,
+    "pub_interests": 161,
+    "priv_interests": 87,
+    "pub_skills": 140,
+    "priv_skills": 108,
+    "memberships": 445,
+    "exposures": 96,
+    "dismissals": 7,
+    "feedback": 13
+  },
+  "candidateRowsBeforeLimit": 29,
+  "limit": 300,
+  "rowsReturnedByQuery": 29,
+  "sql": {
+    "executionMs": 179.62,
+    "planningMs": 3.3,
+    "allRunsMs": [
+      178.5,
+      179.4,
+      179.6,
+      179.8,
+      181.1
+    ],
+    "sharedHit": 133973,
+    "sharedRead": 0,
+    "tempWritten": 0,
+    "scans": [
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "users",
+        "index": null,
+        "actualRows": 227,
+        "loops": 1,
+        "removed": 9
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "users_name_search_idx",
+        "index": "users_name_search_idx",
+        "actualRows": 236,
+        "loops": 1,
+        "removed": 0
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "recommendation_dismissals",
+        "index": null,
+        "actualRows": 2,
+        "loops": 1,
+        "removed": 5
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "recommendation_feedback",
+        "index": null,
+        "actualRows": 6,
+        "loops": 1,
+        "removed": 7
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "profile_discovery",
+        "index": null,
+        "actualRows": 248,
+        "loops": 1,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 12,
+        "loops": 227,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 24,
+        "loops": 227,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 0,
+        "loops": 227,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 2724,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 2724,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 4,
+        "loops": 2724,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 4,
+        "loops": 2724,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 4,
+        "loops": 2724,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 11304,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 11304,
+        "removed": 0
+      },
+      {
+        "type": "Index Scan",
+        "relation": "users",
+        "index": "users_pkey",
+        "actualRows": 0,
+        "loops": 11304,
+        "removed": 1
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "communities",
+        "index": null,
+        "actualRows": 20,
+        "loops": 148,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "community_members",
+        "index": null,
+        "actualRows": 1,
+        "loops": 227,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "community_members_user_idx",
+        "index": "community_members_user_idx",
+        "actualRows": 1,
+        "loops": 227,
+        "removed": 0
+      },
+      {
+        "type": "Index Scan",
+        "relation": "community_members",
+        "index": "community_members_pkey",
+        "actualRows": 0,
+        "loops": 221,
+        "removed": 0
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 143,
+        "removed": 1
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 197,
+        "removed": 2
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "recommendation_exposure",
+        "index": null,
+        "actualRows": 96,
+        "loops": 1,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 12,
+        "loops": 1,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 24,
+        "loops": 1,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 0,
+        "loops": 1,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 12,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 12,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 12,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 24,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 3,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 3,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 3,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 1176,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 1176,
+        "removed": 0
+      },
+      {
+        "type": "Index Scan",
+        "relation": "users",
+        "index": "users_pkey",
+        "actualRows": 0,
+        "loops": 1176,
+        "removed": 1
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "communities",
+        "index": null,
+        "actualRows": 20,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "community_members",
+        "index": null,
+        "actualRows": 2,
+        "loops": 29,
+        "removed": 1
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "community_members_user_idx",
+        "index": "community_members_user_idx",
+        "actualRows": 2,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Index Scan",
+        "relation": "community_members",
+        "index": "community_members_pkey",
+        "actualRows": 1,
+        "loops": 47,
+        "removed": 0
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 23,
+        "removed": 1
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 2
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 12,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 24,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationships",
+        "index": null,
+        "actualRows": 3,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_target_live_idx",
+        "index": "relationships_target_live_idx",
+        "actualRows": 3,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "relationships_source_live_idx",
+        "index": "relationships_source_live_idx",
+        "actualRows": 3,
+        "loops": 348,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "relationship_confirmations",
+        "index": null,
+        "actualRows": 2,
+        "loops": 1176,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "conf_one_per_user",
+        "index": "conf_one_per_user",
+        "actualRows": 2,
+        "loops": 1176,
+        "removed": 0
+      },
+      {
+        "type": "Index Scan",
+        "relation": "users",
+        "index": "users_pkey",
+        "actualRows": 0,
+        "loops": 1176,
+        "removed": 1
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "communities",
+        "index": null,
+        "actualRows": 20,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Bitmap Heap Scan",
+        "relation": "community_members",
+        "index": null,
+        "actualRows": 2,
+        "loops": 29,
+        "removed": 1
+      },
+      {
+        "type": "Bitmap Index Scan",
+        "relation": "community_members_user_idx",
+        "index": "community_members_user_idx",
+        "actualRows": 2,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Index Scan",
+        "relation": "community_members",
+        "index": "community_members_pkey",
+        "actualRows": 1,
+        "loops": 47,
+        "removed": 0
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 23,
+        "removed": 1
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 0
+      },
+      {
+        "type": "Function Scan",
+        "relation": null,
+        "index": null,
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 2
+      },
+      {
+        "type": "Seq Scan",
+        "relation": "recommendation_feedback",
+        "index": null,
+        "actualRows": 0,
+        "loops": 29,
+        "removed": 13
+      }
+    ]
+  },
+  "endpoint": {
+    "browse": {
+      "p50": 174.94,
+      "p95": 178.66,
+      "max": 197.66,
+      "n": 40
+    },
+    "search": {
+      "p50": 8.56,
+      "p95": 12.12,
+      "max": 12.9,
+      "n": 40
+    },
+    "directory": {
+      "p50": 2.92,
+      "p95": 3.79,
+      "max": 7.02,
+      "n": 30
+    }
+  },
+  "rss": {
+    "beforeMB": 218,
+    "afterMB": 190,
+    "note": "Node test process incl. the API, not the database server"
+  },
+  "rotation": {
+    "pagesChecked": 10,
+    "distinctPeopleSeen": 29,
+    "maxPerReasonKindOnAPage": 4
+  },
+  "planText": 83839
+}

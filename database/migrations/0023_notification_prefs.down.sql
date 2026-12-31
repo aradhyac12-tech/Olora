@@ -1,0 +1,4 @@
+BEGIN;
+ALTER TABLE IF EXISTS profile_discovery DROP COLUMN IF EXISTS industry, DROP COLUMN IF EXISTS education, DROP COLUMN IF EXISTS experience, DROP COLUMN IF EXISTS show_background;
+DROP TABLE IF EXISTS notification_prefs;
+COMMIT;

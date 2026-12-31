@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only the optional "find people through my contacts" feature uses this. Apps targeting Android 17 (API 37) must declare why the system Contact Picker is not enough:
+         see docs/contacts-permission-and-play-policy.md. Removing the olora-contacts plugin removes the permission and the feature falls back to invitation links and username search. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+</manifest>

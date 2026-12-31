@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Capacitor's WebView asks for both when a page uses navigator.geolocation (BridgeWebChromeClient.onGeolocationPermissionsShowPrompt), so both are declared; on Android 12+ the person can still grant "approximate" only.
+         Olora uses only a rough area (the app rounds to about 1 km before sending) and never tracks in the background. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+</manifest>
